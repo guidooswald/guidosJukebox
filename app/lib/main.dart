@@ -8,6 +8,7 @@ import 'audio/dual_deck_orchestrator.dart';
 import 'audio/soloud_audio_engine.dart';
 import 'data/jukebox_database.dart';
 import 'data/library_scanner.dart';
+import 'domain/artwork_resolver.dart';
 import 'domain/lyrics_resolver.dart';
 import 'domain/queue_governance_engine.dart';
 import 'server/lan_server.dart';
@@ -26,19 +27,25 @@ Future<void> main() async {
   final database = await JukeboxDatabase.open(
     p.join(dataRoot.path, 'jukebox.db'),
   );
+  final artworkDir = Directory(p.join(dataRoot.path, 'artwork'));
   final scanner = LibraryScanner(
     database: database,
-    artworkDirectory: Directory(p.join(dataRoot.path, 'artwork')),
+    artworkDirectory: artworkDir,
   );
   final audioEngine = SoLoudAudioEngine();
   final queueEngine = QueueGovernanceEngine();
   final lyricsResolver = LyricsResolver(database: database);
+  final artworkResolver = ArtworkResolver(
+    database: database,
+    artworkDirectory: artworkDir,
+  );
 
   final orchestrator = DualDeckOrchestrator(
     database: database,
     audioEngine: audioEngine,
     queueEngine: queueEngine,
     lyricsResolver: lyricsResolver,
+    artworkResolver: artworkResolver,
   );
   await orchestrator.initialize();
 

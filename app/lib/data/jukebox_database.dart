@@ -270,6 +270,13 @@ class JukeboxDatabase {
     }
   }
 
+  void updateTrackArtwork(String trackId, String artworkPath) {
+    _db.execute(
+      'UPDATE tracks SET artwork_path = ? WHERE id = ?;',
+      [artworkPath, trackId],
+    );
+  }
+
   LyricsData? getCachedLyrics(String trackId) {
     final res = _db.select(
       'SELECT * FROM lyrics_cache WHERE track_id = ? LIMIT 1;',

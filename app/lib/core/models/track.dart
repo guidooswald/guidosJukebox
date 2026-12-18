@@ -48,6 +48,29 @@ class Track {
     return artist;
   }
 
+  Track copyWith({
+    String? artworkPath,
+    String? embeddedLyrics,
+  }) {
+    return Track(
+      id: id,
+      filePath: filePath,
+      title: title,
+      artist: artist,
+      album: album,
+      genre: genre,
+      durationMs: durationMs,
+      artworkPath: artworkPath ?? this.artworkPath,
+      embeddedLyrics: embeddedLyrics ?? this.embeddedLyrics,
+      replayGainDb: replayGainDb,
+      fadeInCueMs: fadeInCueMs,
+      fadeOutCueMs: fadeOutCueMs,
+      sourceType: sourceType,
+      fileMtimeMs: fileMtimeMs,
+      addedAtMs: addedAtMs,
+    );
+  }
+
   Map<String, Object?> toJson() => {
         'id': id,
         'title': title,

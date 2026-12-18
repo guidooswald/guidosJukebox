@@ -566,14 +566,25 @@ class _JukeboxShellState extends State<JukeboxShell> {
             height: 165,
           ),
           const SizedBox(height: 16),
-          Text(
-            'SONG LYRICS',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.7,
-              color: pal.textMuted,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'SONG LYRICS',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7,
+                  color: pal.textMuted,
+                ),
+              ),
+              if (snap.currentLyrics != null)
+                _pill(
+                  pal,
+                  snap.currentLyrics!.sourceLabel,
+                  highlighted: snap.currentLyrics!.hasLyrics,
+                ),
+            ],
           ),
           const SizedBox(height: 8),
           Expanded(
@@ -975,6 +986,14 @@ class _JukeboxShellState extends State<JukeboxShell> {
                           ],
                         ),
                       ),
+                      if (snap.currentLyrics != null) ...[
+                        _pill(
+                          pal,
+                          snap.currentLyrics!.sourceLabel,
+                          highlighted: snap.currentLyrics!.hasLyrics,
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       if (snap.nextTrack != null)
                         _pill(pal, 'Up Next: ${snap.nextTrack!.title}'),
                       const SizedBox(width: 12),

@@ -8,6 +8,7 @@ import '../core/models/playback_state.dart';
 import '../core/models/queue_entry.dart';
 import '../core/models/track.dart';
 import '../data/jukebox_database.dart';
+import '../domain/artwork_resolver.dart';
 import '../domain/lyrics_resolver.dart';
 import '../domain/queue_governance_engine.dart';
 import 'blendover_curve.dart';
@@ -20,12 +21,14 @@ class DualDeckOrchestrator extends ChangeNotifier {
     required this.audioEngine,
     required this.queueEngine,
     required this.lyricsResolver,
+    required this.artworkResolver,
   });
 
   final JukeboxDatabase database;
   final SoLoudAudioEngine audioEngine;
   final QueueGovernanceEngine queueEngine;
   final LyricsResolver lyricsResolver;
+  final ArtworkResolver artworkResolver;
 
   PlaybackSnapshot _snapshot = const PlaybackSnapshot();
   PlaybackSnapshot get snapshot => _snapshot;
@@ -124,6 +127,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _events.add('track_changed');
 
     unawaited(_resolveAndAttachCurrentLyrics(track));
+    unawaited(_resolveAndAttachArtwork(track));
   }
 
   Future<void> _resolveAndAttachCurrentLyrics(Track track) async {
@@ -135,6 +139,31 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _snapshot = _snapshot.copyWith(currentLyrics: lyrics);
       notifyListeners();
       _events.add('lyrics_sync');
+    }
+  }
+
+  Future<void> _resolveAndAttachArtwork(Track track) async {
+    final path = await artworkResolver.resolveArtwork(
+      track,
+      allowOnlineLookup: _snapshot.onlineLyricsEnabled,
+    );
+    if (path == null) return;
+    final updated = track.copyWith(artworkPath: path);
+    var changed = false;
+    if (_snapshot.currentTrack?.id == track.id) {
+      _snapshot = _snapshot.copyWith(currentTrack: updated);
+      changed = true;
+    }
+    if (_preloadedTrack?.id == track.id) {
+      _preloadedTrack = updated;
+      if (_snapshot.nextTrack?.id == track.id) {
+        _snapshot = _snapshot.copyWith(nextTrack: updated);
+      }
+      changed = true;
+    }
+    if (changed) {
+      notifyListeners();
+      _events.add('track_changed');
     }
   }
 
@@ -424,6 +453,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       incoming,
       allowOnlineLookup: _snapshot.onlineLyricsEnabled,
     );
+    unawaited(_resolveAndAttachArtwork(incoming));
 
     _snapshot = _snapshot.copyWith(
       isPlaying: true,

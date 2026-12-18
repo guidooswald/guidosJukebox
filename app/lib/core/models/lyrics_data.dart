@@ -46,6 +46,14 @@ class LyricsData {
 
   bool get hasLyrics => lines.isNotEmpty || plainText.trim().isNotEmpty;
 
+  String get sourceLabel => switch (source) {
+        LyricsSource.embedded => isSynced ? 'Embedded (Synced)' : 'Embedded',
+        LyricsSource.localLrc => isSynced ? 'Local .lrc (Synced)' : 'Local file',
+        LyricsSource.lrclib =>
+          isSynced ? 'Online • LRCLIB (Synced)' : 'Online • LRCLIB',
+        LyricsSource.none => 'No lyrics found',
+      };
+
   Map<String, Object?> toJson() => {
         'trackId': trackId,
         'source': source.name,

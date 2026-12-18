@@ -133,9 +133,9 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Online Synced Lyrics (LRCLIB)'),
+                      title: const Text('Online Lyrics & Cover Art'),
                       subtitle: const Text(
-                        'Fallback lookup when embedded or .lrc tags are missing',
+                        'Fallback lookup (LRCLIB / iTunes / Cover Art Archive) when missing locally',
                       ),
                       value: snap.onlineLyricsEnabled,
                       onChanged: widget.orchestrator.setOnlineLyricsEnabled,

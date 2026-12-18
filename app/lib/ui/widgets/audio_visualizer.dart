@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../audio/soloud_audio_engine.dart';
+import '../../audio/spectrum_mapper.dart';
 import '../../core/models/playback_state.dart';
 import '../core/jukebox_themes.dart';
 
@@ -138,21 +139,23 @@ class _VisualizerPainter extends CustomPainter {
       canvas.drawLine(Offset(padX, y), Offset(size.width - padX, y), gridPaint);
     }
 
+    final logBands = isPlaying
+        ? SpectrumMapper.mapLogSpectrum(frame.fft, barCount)
+        : List<double>.filled(barCount, 0.0);
+
     for (var i = 0; i < barCount; i++) {
-      final idx = ((i / barCount) * 200).floor().clamp(0, 255);
-      final raw = isPlaying ? frame.fft[idx] : 0.0;
-      final amp = math.pow(raw, 0.72).toDouble().clamp(0.02, 1.0);
+      final amp = logBands[i].clamp(0.02, 1.0);
       if (amp > peaks[i]) {
         peaks[i] = amp;
       } else {
-        peaks[i] = math.max(0.02, peaks[i] - 0.018);
+        peaks[i] = math.max(0.02, peaks[i] - 0.015);
       }
 
       final bh = amp * usableH;
       final x = padX + i * slotW + 2.0;
       final y = size.height - padY - bh;
 
-      final barColor = i >= 24 ? palette.secondaryAccent : palette.accent;
+      final barColor = i >= 22 ? palette.secondaryAccent : palette.accent;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(x, y, barW, bh),
@@ -206,17 +209,81 @@ class _VisualizerPainter extends CustomPainter {
 
   void _paintTurntableHalo(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final baseRadius = math.min(size.width, size.height) * 0.28;
+    final baseRadius = math.min(size.height * 0.34, size.width * 0.14);
     final pulse = isPlaying ? frame.beatPulse * 10.0 : 0.0;
+    const padX = 18.0;
 
-    // Radial FFT spikes
+    // Subtle full-width baseline rails & orbital beat arcs
+    final railPaint = Paint()
+      ..color = palette.border.withValues(alpha: 0.65)
+      ..strokeWidth = 1;
+    canvas.drawLine(
+      Offset(padX, center.dy),
+      Offset(size.width - padX, center.dy),
+      railPaint,
+    );
+
+    final haloOuterMax = baseRadius + 28 + pulse;
+    final wingStartOffset = haloOuterMax + 14;
+    final wingWidth = (size.width / 2) - wingStartOffset - padX;
+
+    // Symmetrical full-width horizontal logarithmic spectrum wings
+    if (wingWidth > 24) {
+      const wingBars = 24;
+      final wingBands = isPlaying
+          ? SpectrumMapper.mapLogSpectrum(frame.fft, wingBars)
+          : List<double>.filled(wingBars, 0.0);
+      final slotW = wingWidth / wingBars;
+      final barW = math.max(2.0, slotW - 3.0);
+      final maxHalfH = (size.height / 2) - 14.0;
+
+      for (var i = 0; i < wingBars; i++) {
+        final amp = wingBands[i].clamp(0.03, 1.0);
+        final halfH = math.max(3.0, amp * maxHalfH);
+        final barColor = i >= 16 ? palette.secondaryAccent : palette.accent;
+        final paint = Paint()
+          ..color = barColor.withValues(alpha: 0.78 - (i / wingBars) * 0.25);
+
+        // Right wing (low-to-high moving outward)
+        final rx = center.dx + wingStartOffset + i * slotW;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(rx + barW / 2, center.dy),
+              width: barW,
+              height: halfH * 2,
+            ),
+            const Radius.circular(2),
+          ),
+          paint,
+        );
+
+        // Left wing (mirrored symmetrically)
+        final lx = center.dx - wingStartOffset - (i + 1) * slotW + (slotW - barW);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(lx + barW / 2, center.dy),
+              width: barW,
+              height: halfH * 2,
+            ),
+            const Radius.circular(2),
+          ),
+          paint,
+        );
+      }
+    }
+
+    // Radial logarithmic FFT spokes around central platter
     const spokes = 48;
+    final spokeBands = isPlaying
+        ? SpectrumMapper.mapLogSpectrum(frame.fft, spokes)
+        : List<double>.filled(spokes, 0.0);
     for (var i = 0; i < spokes; i++) {
       final angle = (i / spokes) * 2 * math.pi - math.pi / 2;
-      final fftIdx = ((i / spokes) * 180).floor().clamp(0, 255);
-      final amp = isPlaying ? frame.fft[fftIdx] : 0.0;
-      final innerR = baseRadius + 8 + pulse * 0.35;
-      final outerR = innerR + 6 + amp * (baseRadius * 0.85);
+      final amp = spokeBands[i];
+      final innerR = baseRadius + 6 + pulse * 0.35;
+      final outerR = innerR + 5 + amp * (baseRadius * 0.52);
       final p0 = Offset(
         center.dx + math.cos(angle) * innerR,
         center.dy + math.sin(angle) * innerR,
@@ -230,8 +297,8 @@ class _VisualizerPainter extends CustomPainter {
         p1,
         Paint()
           ..color = (i % 4 == 0 ? palette.secondaryAccent : palette.accent)
-              .withValues(alpha: 0.82)
-          ..strokeWidth = 2.4
+              .withValues(alpha: 0.85)
+          ..strokeWidth = 2.2
           ..strokeCap = StrokeCap.round,
       );
     }

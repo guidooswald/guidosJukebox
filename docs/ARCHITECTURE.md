@@ -361,12 +361,13 @@ sequenceDiagram
 1. **Priority 1 — Embedded Tags:** Inspect ID3v2 (`SYLT` synced, `USLT` unsynced), MP4 `©lyr`, or FLAC/Vorbis `LYRICS`/`SYNCEDLYRICS`.
 2. **Priority 2 — Local Sidecar:** Check `<audio_basename>.lrc` (or `.txt`) in the same directory.
 3. **Priority 3 — LRCLIB API Fallback:** If online and enabled in settings, query `https://lrclib.net/api/get` using `(track_name, artist_name, album_name, duration)`. Prefer `syncedLyrics`; fall back to `plainLyrics`.
-4. **Local Cache:** Store resolved payload + format (`lrc` vs `plain` vs `none`) in SQLite `lyrics_cache` keyed by `track_id` (plus TTL for `none` entries so newly added community lyrics can be rechecked later).
-5. **Transition Choreography:** During a `4–10s` blendover, Deck A's lyrics gently dim and slide out as its gain drops below `35%`, while Deck B's lyrics fade in smoothly synchronized to Deck B's playback clock (`positionMs`).
+4. **Local Cache & Source Transparency:** Store resolved payload + format (`lrc` vs `plain` vs `none`) in SQLite `lyrics_cache` keyed by `track_id` (plus TTL for `none` entries so newly added community lyrics can be rechecked later). Display a source badge (**Embedded**, **Local .lrc**, or **Online • LRCLIB**) in the UI.
+5. **Online Cover Art Fallback (`ArtworkResolver`):** When a track lacks embedded cover art, query iTunes Search API (600×600) with MusicBrainz/Cover Art Archive fallback and cache the image locally in SQLite + `artwork/`.
+6. **Transition Choreography:** During a `4–10s` blendover, Deck A's lyrics gently dim and slide out as its gain drops below `35%`, while Deck B's lyrics fade in smoothly synchronized to Deck B's playback clock (`positionMs`).
 
 ### Audio Visualizer & Album-Art Color Morphing
 - **Real-Time Audio Data (`AudioFrame`):** Sampled at display refresh (`60 Hz` locally via `flutter_soloud` FFT/waveform):
-  - `fft[256]`: Logarithmic frequency spectrum (`20 Hz – 20 kHz`).
+  - `fft[256]`: Mapped through `SpectrumMapper` (logarithmic frequency spacing + pink-noise treble tilt + dB/log amplitude compression) so bass does not overpower mids and highs.
   - `waveform[256]`: Time-domain normalized PCM samples.
   - `bassEnergy`, `midEnergy`, `highEnergy`, `beatOnset`: Computed per frame using rolling energy variance for snappy beat pulses.
 - **Album-Art Color Morphing:** On preload (`T - 15s`), `ColorPaletteExtractor` extracts 3–4 vibrant/accent colors from the incoming track's artwork (cached in `tracks`). During the crossfade (`t: 0.0 -> 1.0`), shader color uniforms linearly interpolate in **OKLab/HSLuv perceptual color space** from `paletteA` to `paletteB` so the room's lighting mood transitions organically with the music.

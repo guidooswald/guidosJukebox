@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 import '../core/models/playback_state.dart';
+import 'spectrum_mapper.dart';
 
 /// Real-time audio analysis frame fed to 60fps local visualizers and `/ws/stage`.
 class AudioFrame {
@@ -124,21 +125,10 @@ class SoLoudAudioEngine {
   }
 
   static List<int> _downsample24(Float32List fft) {
-    const count = 24;
-    final out = List<int>.filled(count, 0);
-    for (var b = 0; b < count; b++) {
-      // Logarithmic bin mapping for musical spectrum spacing
-      final t0 = math.pow(b / count, 1.75);
-      final t1 = math.pow((b + 1) / count, 1.75);
-      final i0 = (t0 * 220).floor().clamp(0, 254);
-      final i1 = math.max(i0 + 1, (t1 * 220).ceil()).clamp(1, 255);
-      var peak = 0.0;
-      for (var i = i0; i < i1; i++) {
-        if (fft[i] > peak) peak = fft[i];
-      }
-      out[b] = (peak * 255).round().clamp(0, 255);
-    }
-    return out;
+    final mapped = SpectrumMapper.mapLogSpectrum(fft, 24);
+    return mapped
+        .map((v) => (v * 255).round().clamp(0, 255))
+        .toList(growable: false);
   }
 
   void setVisualizationActive(bool enabled) {
