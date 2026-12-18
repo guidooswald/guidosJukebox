@@ -109,6 +109,10 @@ class _GuidosJukeboxAppState extends State<GuidosJukeboxApp> {
       title: "Guido's Jukebox",
       debugShowCheckedModeBanner: false,
       theme: JukeboxThemes.buildThemeData(_activePalette),
+      builder: (context, child) {
+        final content = child ?? const SizedBox.shrink();
+        return Platform.isWindows ? ExcludeSemantics(child: content) : content;
+      },
       home: JukeboxShell(
         database: widget.database,
         scanner: widget.scanner,

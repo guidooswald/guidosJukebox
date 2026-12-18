@@ -30,6 +30,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
   PlaybackSnapshot _snapshot = const PlaybackSnapshot();
   PlaybackSnapshot get snapshot => _snapshot;
 
+  /// High-frequency notifiers decoupled from full shell rebuilds.
+  final ValueNotifier<int> positionNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<double> blendProgressNotifier = ValueNotifier<double>(0.0);
+
   Timer? _tickTimer;
   bool _preloadingNext = false;
   DeckSlot? _preloadedSlot;
@@ -114,6 +118,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
       queue: queueEngine.entries,
     );
     _clearPreload();
+    positionNotifier.value = track.fadeInCueMs;
+    blendProgressNotifier.value = 0.0;
     notifyListeners();
     _events.add('track_changed');
 
@@ -228,7 +234,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     if (_snapshot.currentTrack == null) return;
     await audioEngine.seekDeck(_snapshot.activeDeck, positionMs);
     _snapshot = _snapshot.copyWith(positionMs: positionMs);
-    notifyListeners();
+    positionNotifier.value = positionMs;
   }
 
   void setVolume(double volume) {
@@ -338,6 +344,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
           durationMs: 0,
           queue: queueEngine.entries,
         );
+        positionNotifier.value = 0;
+        blendProgressNotifier.value = 0.0;
         notifyListeners();
         _events.add('state_sync');
       }
@@ -424,6 +432,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       nextTrack: incoming,
       incomingLyrics: _incomingLyrics,
     );
+    blendProgressNotifier.value = 0.0;
     notifyListeners();
     _events.add('transition_started');
   }
@@ -455,7 +464,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
         positionMs: posMs,
         blendProgress: t,
       );
-      notifyListeners();
+      positionNotifier.value = posMs;
+      blendProgressNotifier.value = t;
 
       if (t >= 1.0) {
         unawaited(_finishTransition());
@@ -463,8 +473,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
       return;
     }
 
-    // Normal playback tick
+    // Normal playback tick (updates lightweight ValueNotifier without full shell rebuild)
     _snapshot = _snapshot.copyWith(positionMs: posMs);
+    positionNotifier.value = posMs;
 
     final blendMs = (_snapshot.blendDurationSec * 1000).round();
     final triggerMs = BlendoverCurve.computeTriggerPositionMs(
@@ -486,8 +497,6 @@ class DualDeckOrchestrator extends ChangeNotifier {
       unawaited(blendNext(manualSkip: false));
       return;
     }
-
-    notifyListeners();
   }
 
   void _preloadNextCandidate() {
@@ -544,6 +553,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
       queue: queueEngine.entries,
     );
     _clearPreload();
+    positionNotifier.value = _snapshot.positionMs;
+    blendProgressNotifier.value = 0.0;
     notifyListeners();
     _events.add('track_changed');
   }
@@ -559,6 +570,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
   @override
   Future<void> dispose() async {
     _tickTimer?.cancel();
+    positionNotifier.dispose();
+    blendProgressNotifier.dispose();
     await _events.close();
     await audioEngine.dispose();
     super.dispose();

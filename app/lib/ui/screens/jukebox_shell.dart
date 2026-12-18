@@ -458,7 +458,6 @@ class _JukeboxShellState extends State<JukeboxShell> {
   Widget _buildNowPlayingPane(JukeboxPalette pal, PlaybackSnapshot snap) {
     final track = snap.currentTrack;
     final dur = snap.durationMs > 0 ? snap.durationMs : 1;
-    final pos = snap.positionMs.clamp(0, dur);
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -480,15 +479,23 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   children: [
                     Row(
                       children: [
-                        _pill(
-                          pal,
-                          snap.isBlending
-                              ? 'BLENDING ${(snap.blendProgress * 100).round()}%'
-                              : (snap.activeDeck == DeckSlot.deckA
-                                  ? 'DECK A'
-                                  : 'DECK B'),
-                          highlighted: true,
-                        ),
+                        snap.isBlending
+                            ? ValueListenableBuilder<double>(
+                                valueListenable:
+                                    widget.orchestrator.blendProgressNotifier,
+                                builder: (context, prog, _) => _pill(
+                                  pal,
+                                  'BLENDING ${(prog * 100).round()}%',
+                                  highlighted: true,
+                                ),
+                              )
+                            : _pill(
+                                pal,
+                                snap.activeDeck == DeckSlot.deckA
+                                    ? 'DECK A'
+                                    : 'DECK B',
+                                highlighted: true,
+                              ),
                         const SizedBox(width: 8),
                         if (snap.currentRequestedBy != null)
                           _pill(pal, 'By ${snap.currentRequestedBy}'),
@@ -576,50 +583,63 @@ class _JukeboxShellState extends State<JukeboxShell> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: pal.border),
               ),
-              child: LyricsPanel(
-                lyrics: snap.currentLyrics,
-                positionMs: snap.positionMs,
+              child: ValueListenableBuilder<int>(
+                valueListenable: widget.orchestrator.positionNotifier,
+                builder: (context, posMs, _) => LyricsPanel(
+                  lyrics: snap.currentLyrics,
+                  positionMs: posMs,
+                ),
               ),
             ),
           ),
           const SizedBox(height: 14),
-          Slider(
-            value: pos.toDouble(),
-            min: 0,
-            max: dur.toDouble(),
-            onChanged: track == null
-                ? null
-                : (v) => widget.orchestrator.seekTo(v.round()),
-          ),
-          Row(
-            children: [
-              Text(
-                _formatDuration(snap.positionMs),
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  color: pal.textSecondary,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                'Blend: ${snap.blendDurationSec.toStringAsFixed(1)}s Equal-Power',
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 11.5,
-                  color: pal.textMuted,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                _formatDuration(snap.durationMs),
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  color: pal.textSecondary,
-                ),
-              ),
-            ],
+          ValueListenableBuilder<int>(
+            valueListenable: widget.orchestrator.positionNotifier,
+            builder: (context, posMs, _) {
+              final clampedPos = posMs.clamp(0, dur);
+              return Column(
+                children: [
+                  Slider(
+                    value: clampedPos.toDouble(),
+                    min: 0,
+                    max: dur.toDouble(),
+                    onChanged: track == null
+                        ? null
+                        : (v) => widget.orchestrator.seekTo(v.round()),
+                  ),
+                  Row(
+                    children: [
+                      Text(
+                        _formatDuration(posMs),
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'Blend: ${snap.blendDurationSec.toStringAsFixed(1)}s Equal-Power',
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11.5,
+                          color: pal.textMuted,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        _formatDuration(snap.durationMs),
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          color: pal.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 10),
           Row(
@@ -967,10 +987,13 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   ),
                   const SizedBox(height: 24),
                   Expanded(
-                    child: LyricsPanel(
-                      lyrics: snap.currentLyrics,
-                      positionMs: snap.positionMs,
-                      stageMode: true,
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: widget.orchestrator.positionNotifier,
+                      builder: (context, posMs, _) => LyricsPanel(
+                        lyrics: snap.currentLyrics,
+                        positionMs: posMs,
+                        stageMode: true,
+                      ),
                     ),
                   ),
                 ],
