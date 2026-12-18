@@ -15,6 +15,19 @@ enum VisualizerPreset {
   final String label;
 }
 
+/// Curated click-to-cycle color palettes for all 3 visualizer presets.
+enum VisualizerColorScheme {
+  themeMatch('Theme Match'),
+  studioVu('Studio VU'),
+  warmTube('Warm Tube'),
+  nordicIce('Nordic Ice'),
+  emeraldTape('Emerald Tape'),
+  monochrome('Monochrome');
+
+  const VisualizerColorScheme(this.label);
+  final String label;
+}
+
 /// Immutable UI & server snapshot of the jukebox playback state.
 class PlaybackSnapshot {
   const PlaybackSnapshot({
@@ -34,6 +47,7 @@ class PlaybackSnapshot {
     this.onlineLyricsEnabled = true,
     this.guestUploadsEnabled = true,
     this.activePreset = VisualizerPreset.studioSpectrum,
+    this.activeColorScheme = VisualizerColorScheme.themeMatch,
     this.isStageMode = false,
     this.hostPinEnabled = false,
     this.hostPinUnlocked = true,
@@ -58,6 +72,7 @@ class PlaybackSnapshot {
   final bool onlineLyricsEnabled;
   final bool guestUploadsEnabled;
   final VisualizerPreset activePreset;
+  final VisualizerColorScheme activeColorScheme;
   final bool isStageMode;
   final bool hostPinEnabled;
   final bool hostPinUnlocked;
@@ -86,6 +101,7 @@ class PlaybackSnapshot {
     bool? onlineLyricsEnabled,
     bool? guestUploadsEnabled,
     VisualizerPreset? activePreset,
+    VisualizerColorScheme? activeColorScheme,
     bool? isStageMode,
     bool? hostPinEnabled,
     bool? hostPinUnlocked,
@@ -115,6 +131,7 @@ class PlaybackSnapshot {
       onlineLyricsEnabled: onlineLyricsEnabled ?? this.onlineLyricsEnabled,
       guestUploadsEnabled: guestUploadsEnabled ?? this.guestUploadsEnabled,
       activePreset: activePreset ?? this.activePreset,
+      activeColorScheme: activeColorScheme ?? this.activeColorScheme,
       isStageMode: isStageMode ?? this.isStageMode,
       hostPinEnabled: hostPinEnabled ?? this.hostPinEnabled,
       hostPinUnlocked: hostPinUnlocked ?? this.hostPinUnlocked,

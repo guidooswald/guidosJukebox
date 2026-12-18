@@ -1,5 +1,6 @@
 #include "win32_window.h"
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <flutter_windows.h>
 #include <windowsx.h>
@@ -52,6 +53,36 @@ void EnableFullDpiSupportIfAvailable(HWND hwnd) {
     enable_non_client_dpi_scaling(hwnd);
   }
   FreeLibrary(user32_module);
+}
+
+// Forwards outer-edge WM_NCHITTEST from the child FlutterView HWND to the
+// top-level Win32Window so borderless edge/corner resizing works smoothly.
+LRESULT CALLBACK ChildResizeSubclassProc(HWND hwnd,
+                                         UINT msg,
+                                         WPARAM wparam,
+                                         LPARAM lparam,
+                                         UINT_PTR uIdSubclass,
+                                         DWORD_PTR dwRefData) {
+  if (msg == WM_NCHITTEST) {
+    HWND parent = reinterpret_cast<HWND>(dwRefData);
+    if (parent != nullptr && !IsZoomed(parent)) {
+      RECT win_rect{};
+      GetWindowRect(parent, &win_rect);
+      const int x = GET_X_LPARAM(lparam);
+      const int y = GET_Y_LPARAM(lparam);
+      const int border = Scale(7, FlutterDesktopGetDpiForHWND(parent) / 96.0);
+      const bool on_edge = (x >= win_rect.left && x < win_rect.left + border) ||
+                           (x <= win_rect.right && x > win_rect.right - border) ||
+                           (y >= win_rect.top && y < win_rect.top + border) ||
+                           (y <= win_rect.bottom && y > win_rect.bottom - border);
+      if (on_edge) {
+        return HTTRANSPARENT;
+      }
+    }
+  } else if (msg == WM_NCDESTROY) {
+    RemoveWindowSubclass(hwnd, ChildResizeSubclassProc, uIdSubclass);
+  }
+  return DefSubclassProc(hwnd, msg, wparam, lparam);
 }
 
 }  // namespace
@@ -211,7 +242,7 @@ Win32Window::MessageHandler(HWND hwnd,
         GetWindowRect(hwnd, &win_rect);
         const int x = GET_X_LPARAM(lparam);
         const int y = GET_Y_LPARAM(lparam);
-        const int border = Scale(6, FlutterDesktopGetDpiForHWND(hwnd) / 96.0);
+        const int border = Scale(7, FlutterDesktopGetDpiForHWND(hwnd) / 96.0);
         const bool left = x >= win_rect.left && x < win_rect.left + border;
         const bool right = x <= win_rect.right && x > win_rect.right - border;
         const bool top = y >= win_rect.top && y < win_rect.top + border;
@@ -294,6 +325,9 @@ void Win32Window::SetChildContent(HWND content) {
 
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
+
+  SetWindowSubclass(content, ChildResizeSubclassProc, 1,
+                    reinterpret_cast<DWORD_PTR>(window_handle_));
 
   SetFocus(child_content_);
 }

@@ -69,6 +69,11 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final autoDj = database.getSetting('auto_dj');
     final onlineLyrics = database.getSetting('online_lyrics');
     final guestUploads = database.getSetting('guest_uploads');
+    final visSchemeId = database.getSetting('visualizer_color_scheme');
+    final visScheme = VisualizerColorScheme.values.firstWhere(
+      (s) => s.name == visSchemeId,
+      orElse: () => VisualizerColorScheme.themeMatch,
+    );
     final pin = database.getSetting('host_pin');
     _hostPinCode = (pin != null && pin.isNotEmpty) ? pin : null;
 
@@ -79,6 +84,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       autoDjEnabled: autoDj != 'false',
       onlineLyricsEnabled: onlineLyrics != 'false',
       guestUploadsEnabled: guestUploads != 'false',
+      activeColorScheme: visScheme,
       hostPinEnabled: _hostPinCode != null,
       hostPinUnlocked: _hostPinCode == null,
     );
@@ -334,6 +340,15 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
   void setVisualizerPreset(VisualizerPreset preset) {
     _snapshot = _snapshot.copyWith(activePreset: preset);
+    notifyListeners();
+  }
+
+  void cycleVisualizerColorScheme() {
+    const values = VisualizerColorScheme.values;
+    final nextIdx = (values.indexOf(_snapshot.activeColorScheme) + 1) % values.length;
+    final next = values[nextIdx];
+    database.setSetting('visualizer_color_scheme', next.name);
+    _snapshot = _snapshot.copyWith(activeColorScheme: next);
     notifyListeners();
   }
 

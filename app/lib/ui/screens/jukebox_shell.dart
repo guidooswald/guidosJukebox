@@ -53,6 +53,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
   String? _scanBanner;
   int _rightTab = 0; // 0 = Up Next Queue, 1 = Library Browser
   bool _largeCoverMode = false;
+  bool _userHidLyrics = false;
   bool _isMaximized = false;
 
   @override
@@ -518,6 +519,12 @@ class _JukeboxShellState extends State<JukeboxShell> {
         snap.nextTrack ?? (snap.queue.isNotEmpty ? snap.queue.first.track : null);
     final dur = snap.durationMs > 0 ? snap.durationMs : 1;
 
+    final hasResolvedLyrics = snap.currentLyrics?.hasLyrics ?? false;
+    final autoHiddenNoLyrics = track != null &&
+        snap.currentLyrics != null &&
+        !hasResolvedLyrics;
+    final showLyrics = !_userHidLyrics && !autoHiddenNoLyrics;
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -528,73 +535,96 @@ class _JukeboxShellState extends State<JukeboxShell> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_largeCoverMode) ...[
+          if (!showLyrics && _largeCoverMode) ...[
+            // Large cover + compact NEXT UP + full-height expanded visualizer when lyrics are hidden
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildClickableArtwork(pal, track, 192, expanded: true),
-                const SizedBox(width: 16),
                 Expanded(
-                  child: SizedBox(
-                    height: 192,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  _buildDeckBadgeRow(pal, snap),
-                                  const SizedBox(height: 8),
-                                  SmartMarqueeText(
-                                    track?.title ?? 'No track playing',
-                                    style: TextStyle(
-                                      color: pal.textPrimary,
-                                      fontSize: 21,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: -0.4,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  SmartMarqueeText(
-                                    track?.displaySubtitle ??
-                                        'Click "Scan Music" or "Add Folder" to load tracks',
-                                    style: TextStyle(
-                                      color: pal.textSecondary,
-                                      fontSize: 13.5,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            _buildNextTrackMiniCard(pal, nextUpTrack, height: 80),
-                          ],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildDeckBadgeRow(pal, snap),
+                      const SizedBox(height: 8),
+                      SmartMarqueeText(
+                        track?.title ?? 'No track playing',
+                        style: TextStyle(
+                          color: pal.textPrimary,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
                         ),
-                        const Spacer(),
-                        _buildVisualizerHeader(pal, snap, compact: true),
-                        const SizedBox(height: 6),
-                        AudioVisualizer(
-                          frameListenable:
-                              widget.orchestrator.audioEngine.frameNotifier,
-                          preset: snap.activePreset,
-                          isPlaying: snap.isPlaying,
-                          height: 76,
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 3),
+                      SmartMarqueeText(
+                        track?.displaySubtitle ??
+                            'Click "Scan Music" or "Add Folder" to load tracks',
+                        style: TextStyle(color: pal.textSecondary, fontSize: 13.5),
+                      ),
+                    ],
                   ),
                 ),
+                const SizedBox(width: 12),
+                _buildNextTrackMiniCard(pal, nextUpTrack, height: 80),
               ],
             ),
-          ] else ...[
+            const SizedBox(height: 16),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final coverSize = constraints.maxHeight
+                      .clamp(120.0, constraints.maxWidth * 0.44);
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Align(
+                        alignment: Alignment.center,
+                        child: _buildClickableArtwork(
+                          pal,
+                          track,
+                          coverSize,
+                          expanded: true,
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildVisualizerHeader(
+                              pal,
+                              snap,
+                              compact: true,
+                              showLyrics: showLyrics,
+                              autoHiddenNoLyrics: autoHiddenNoLyrics,
+                            ),
+                            const SizedBox(height: 8),
+                            Expanded(
+                              child: AudioVisualizer(
+                                frameListenable: widget
+                                    .orchestrator.audioEngine.frameNotifier,
+                                preset: snap.activePreset,
+                                colorScheme: snap.activeColorScheme,
+                                isPlaying: snap.isPlaying,
+                                onTap: widget
+                                    .orchestrator.cycleVisualizerColorScheme,
+                                expandHeight: true,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ] else if (!showLyrics) ...[
+            // Normal cover + full-canvas expanded visualizer when lyrics are hidden
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                _buildClickableArtwork(pal, track, 88, expanded: false),
+                _buildClickableArtwork(pal, track, 96, expanded: false),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -625,89 +655,228 @@ class _JukeboxShellState extends State<JukeboxShell> {
               ],
             ),
             const SizedBox(height: 16),
-            _buildVisualizerHeader(pal, snap),
-            const SizedBox(height: 10),
-            AudioVisualizer(
-              frameListenable: widget.orchestrator.audioEngine.frameNotifier,
-              preset: snap.activePreset,
-              isPlaying: snap.isPlaying,
-              height: 165,
+            _buildVisualizerHeader(
+              pal,
+              snap,
+              showLyrics: showLyrics,
+              autoHiddenNoLyrics: autoHiddenNoLyrics,
             ),
-          ],
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Text(
-                'SONG LYRICS',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.7,
-                  color: pal.textMuted,
-                ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: AudioVisualizer(
+                frameListenable: widget.orchestrator.audioEngine.frameNotifier,
+                preset: snap.activePreset,
+                colorScheme: snap.activeColorScheme,
+                isPlaying: snap.isPlaying,
+                onTap: widget.orchestrator.cycleVisualizerColorScheme,
+                expandHeight: true,
               ),
-              const Spacer(),
-              if (snap.currentLyrics?.isSynced ?? false)
-                ValueListenableBuilder<int>(
-                  valueListenable: widget.orchestrator.lyricsOffsetNotifier,
-                  builder: (context, offsetMs, _) {
-                    final sec = offsetMs / 1000.0;
-                    final label = offsetMs == 0
-                        ? 'Sync 0.0s'
-                        : 'Sync ${sec > 0 ? '+' : ''}${sec.toStringAsFixed(1)}s';
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
+            ),
+          ] else ...[
+            if (_largeCoverMode) ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildClickableArtwork(pal, track, 192, expanded: true),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: SizedBox(
+                      height: 192,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _buildDeckBadgeRow(pal, snap),
+                                    const SizedBox(height: 8),
+                                    SmartMarqueeText(
+                                      track?.title ?? 'No track playing',
+                                      style: TextStyle(
+                                        color: pal.textPrimary,
+                                        fontSize: 21,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: -0.4,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    SmartMarqueeText(
+                                      track?.displaySubtitle ??
+                                          'Click "Scan Music" or "Add Folder" to load tracks',
+                                      style: TextStyle(
+                                        color: pal.textSecondary,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              _buildNextTrackMiniCard(
+                                pal,
+                                nextUpTrack,
+                                height: 80,
+                              ),
+                            ],
+                          ),
+                          const Spacer(),
+                          _buildVisualizerHeader(
+                            pal,
+                            snap,
+                            compact: true,
+                            showLyrics: showLyrics,
+                            autoHiddenNoLyrics: autoHiddenNoLyrics,
+                          ),
+                          const SizedBox(height: 6),
+                          AudioVisualizer(
+                            frameListenable:
+                                widget.orchestrator.audioEngine.frameNotifier,
+                            preset: snap.activePreset,
+                            colorScheme: snap.activeColorScheme,
+                            isPlaying: snap.isPlaying,
+                            onTap:
+                                widget.orchestrator.cycleVisualizerColorScheme,
+                            height: 76,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ] else ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _buildClickableArtwork(pal, track, 88, expanded: false),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _nudgeBtn(
-                          pal,
-                          '-0.5s',
-                          () => widget.orchestrator.nudgeLyricsOffset(-500),
+                        _buildDeckBadgeRow(pal, snap),
+                        const SizedBox(height: 8),
+                        SmartMarqueeText(
+                          track?.title ?? 'No track playing',
+                          style: TextStyle(
+                            color: pal.textPrimary,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
                         ),
-                        const SizedBox(width: 4),
-                        GestureDetector(
-                          onTap: widget.orchestrator.resetLyricsOffset,
-                          child: _pill(pal, label),
+                        const SizedBox(height: 3),
+                        SmartMarqueeText(
+                          track?.displaySubtitle ??
+                              'Click "Scan Music" or "Add Folder" to load tracks',
+                          style: TextStyle(
+                            color: pal.textSecondary,
+                            fontSize: 13.5,
+                          ),
                         ),
-                        const SizedBox(width: 4),
-                        _nudgeBtn(
-                          pal,
-                          '+0.5s',
-                          () => widget.orchestrator.nudgeLyricsOffset(500),
-                        ),
-                        const SizedBox(width: 8),
                       ],
-                    );
-                  },
-                ),
-              if (snap.currentLyrics != null)
-                _pill(
-                  pal,
-                  snap.currentLyrics!.sourceLabel,
-                  highlighted: snap.currentLyrics!.hasLyrics,
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                color: pal.canvas,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: pal.border),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  _buildNextTrackMiniCard(pal, nextUpTrack, height: 84),
+                ],
               ),
-              child: ValueListenableBuilder<int>(
-                valueListenable: widget.orchestrator.positionNotifier,
-                builder: (context, posMs, _) => ValueListenableBuilder<int>(
-                  valueListenable: widget.orchestrator.lyricsOffsetNotifier,
-                  builder: (context, offsetMs, _) => LyricsPanel(
-                    lyrics: snap.currentLyrics,
-                    positionMs: posMs,
-                    offsetMs: offsetMs,
+              const SizedBox(height: 16),
+              _buildVisualizerHeader(
+                pal,
+                snap,
+                showLyrics: showLyrics,
+                autoHiddenNoLyrics: autoHiddenNoLyrics,
+              ),
+              const SizedBox(height: 10),
+              AudioVisualizer(
+                frameListenable: widget.orchestrator.audioEngine.frameNotifier,
+                preset: snap.activePreset,
+                colorScheme: snap.activeColorScheme,
+                isPlaying: snap.isPlaying,
+                onTap: widget.orchestrator.cycleVisualizerColorScheme,
+                height: 165,
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Text(
+                  'SONG LYRICS',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                    color: pal.textMuted,
+                  ),
+                ),
+                const Spacer(),
+                if (snap.currentLyrics?.isSynced ?? false)
+                  ValueListenableBuilder<int>(
+                    valueListenable: widget.orchestrator.lyricsOffsetNotifier,
+                    builder: (context, offsetMs, _) {
+                      final sec = offsetMs / 1000.0;
+                      final label = offsetMs == 0
+                          ? 'Sync 0.0s'
+                          : 'Sync ${sec > 0 ? '+' : ''}${sec.toStringAsFixed(1)}s';
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _nudgeBtn(
+                            pal,
+                            '-0.5s',
+                            () => widget.orchestrator.nudgeLyricsOffset(-500),
+                          ),
+                          const SizedBox(width: 4),
+                          GestureDetector(
+                            onTap: widget.orchestrator.resetLyricsOffset,
+                            child: _pill(pal, label),
+                          ),
+                          const SizedBox(width: 4),
+                          _nudgeBtn(
+                            pal,
+                            '+0.5s',
+                            () => widget.orchestrator.nudgeLyricsOffset(500),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                      );
+                    },
+                  ),
+                if (snap.currentLyrics != null)
+                  _pill(
+                    pal,
+                    snap.currentLyrics!.sourceLabel,
+                    highlighted: snap.currentLyrics!.hasLyrics,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: pal.canvas,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: pal.border),
+                ),
+                child: ValueListenableBuilder<int>(
+                  valueListenable: widget.orchestrator.positionNotifier,
+                  builder: (context, posMs, _) => ValueListenableBuilder<int>(
+                    valueListenable: widget.orchestrator.lyricsOffsetNotifier,
+                    builder: (context, offsetMs, _) => LyricsPanel(
+                      lyrics: snap.currentLyrics,
+                      positionMs: posMs,
+                      offsetMs: offsetMs,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+          ],
           const SizedBox(height: 14),
           ValueListenableBuilder<int>(
             valueListenable: widget.orchestrator.positionNotifier,
@@ -1042,6 +1211,12 @@ class _JukeboxShellState extends State<JukeboxShell> {
 
   Widget _buildStageMode(JukeboxPalette pal, PlaybackSnapshot snap) {
     final track = snap.currentTrack;
+    final hasResolvedLyrics = snap.currentLyrics?.hasLyrics ?? false;
+    final autoHiddenNoLyrics = track != null &&
+        snap.currentLyrics != null &&
+        !hasResolvedLyrics;
+    final showLyrics = !_userHidLyrics && !autoHiddenNoLyrics;
+
     return Scaffold(
       backgroundColor: pal.canvas,
       body: Stack(
@@ -1050,12 +1225,14 @@ class _JukeboxShellState extends State<JukeboxShell> {
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Opacity(
-                opacity: 0.48,
+                opacity: showLyrics ? 0.48 : 0.92,
                 child: AudioVisualizer(
                   frameListenable: widget.orchestrator.audioEngine.frameNotifier,
                   preset: snap.activePreset,
+                  colorScheme: snap.activeColorScheme,
                   isPlaying: snap.isPlaying,
-                  height: double.infinity,
+                  onTap: widget.orchestrator.cycleVisualizerColorScheme,
+                  expandHeight: true,
                 ),
               ),
             ),
@@ -1121,20 +1298,51 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   ),
                   const SizedBox(height: 24),
                   Expanded(
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: widget.orchestrator.positionNotifier,
-                      builder: (context, posMs, _) =>
-                          ValueListenableBuilder<int>(
-                        valueListenable:
-                            widget.orchestrator.lyricsOffsetNotifier,
-                        builder: (context, offsetMs, _) => LyricsPanel(
-                          lyrics: snap.currentLyrics,
-                          positionMs: posMs,
-                          offsetMs: offsetMs,
-                          stageMode: true,
-                        ),
-                      ),
-                    ),
+                    child: showLyrics
+                        ? ValueListenableBuilder<int>(
+                            valueListenable:
+                                widget.orchestrator.positionNotifier,
+                            builder: (context, posMs, _) =>
+                                ValueListenableBuilder<int>(
+                              valueListenable:
+                                  widget.orchestrator.lyricsOffsetNotifier,
+                              builder: (context, offsetMs, _) => LyricsPanel(
+                                lyrics: snap.currentLyrics,
+                                positionMs: posMs,
+                                offsetMs: offsetMs,
+                                stageMode: true,
+                              ),
+                            ),
+                          )
+                        : Center(
+                            child: IgnorePointer(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _buildArtworkBox(pal, track, 220),
+                                  const SizedBox(height: 18),
+                                  Text(
+                                    track?.title ?? "Guido's Jukebox",
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: pal.textPrimary,
+                                      fontSize: 32,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    track?.displaySubtitle ?? '',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: pal.textSecondary,
+                                      fontSize: 18,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                   ),
                 ],
               ),
@@ -1169,11 +1377,12 @@ class _JukeboxShellState extends State<JukeboxShell> {
     JukeboxPalette pal,
     PlaybackSnapshot snap, {
     bool compact = false,
+    bool showLyrics = true,
+    bool autoHiddenNoLyrics = false,
   }) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        if (!compact)
+        if (!compact) ...[
           Text(
             'AUDIO VISUALIZER',
             style: TextStyle(
@@ -1183,15 +1392,43 @@ class _JukeboxShellState extends State<JukeboxShell> {
               color: pal.textMuted,
             ),
           ),
+          const SizedBox(width: 8),
+        ],
+        const Spacer(),
+        if (autoHiddenNoLyrics)
+          _pill(pal, 'No Lyrics')
+        else
+          OutlinedButton.icon(
+            onPressed: () => setState(() => _userHidLyrics = !_userHidLyrics),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              minimumSize: const Size(0, 30),
+              visualDensity: VisualDensity.compact,
+            ),
+            icon: Icon(
+              showLyrics
+                  ? Icons.subtitles_off_outlined
+                  : Icons.subtitles_outlined,
+              size: 14,
+            ),
+            label: Text(
+              showLyrics ? 'Hide Lyrics' : 'Show Lyrics',
+              style: const TextStyle(fontSize: 11),
+            ),
+          ),
+        const SizedBox(width: 8),
         SegmentedButton<VisualizerPreset>(
           showSelectedIcon: false,
+          style: const ButtonStyle(
+            visualDensity: VisualDensity.compact,
+          ),
           segments: VisualizerPreset.values
               .map(
                 (p) => ButtonSegment<VisualizerPreset>(
                   value: p,
                   label: Text(
                     p.label,
-                    style: const TextStyle(fontSize: 11.5),
+                    style: const TextStyle(fontSize: 11),
                   ),
                 ),
               )

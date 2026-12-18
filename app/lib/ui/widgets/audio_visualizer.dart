@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -8,20 +9,26 @@ import '../../audio/spectrum_mapper.dart';
 import '../../core/models/playback_state.dart';
 import '../core/jukebox_themes.dart';
 
-/// 60fps tactile audio visualizer supporting 3 industrial presets with smooth ballistics.
+/// 60fps tactile audio visualizer supporting 3 presets & click-to-cycle color schemes.
 class AudioVisualizer extends StatefulWidget {
   const AudioVisualizer({
     super.key,
     required this.frameListenable,
     required this.preset,
+    required this.colorScheme,
     required this.isPlaying,
+    this.onTap,
     this.height = 170,
+    this.expandHeight = false,
   });
 
   final ValueListenable<AudioFrame> frameListenable;
   final VisualizerPreset preset;
+  final VisualizerColorScheme colorScheme;
   final bool isPlaying;
+  final VoidCallback? onTap;
   final double height;
+  final bool expandHeight;
 
   @override
   State<AudioVisualizer> createState() => _AudioVisualizerState();
@@ -35,6 +42,8 @@ class _AudioVisualizerState extends State<AudioVisualizer>
   final List<double> _smoothedWing24 = List<double>.filled(24, 0.0);
   final List<double> _smoothedSpokes48 = List<double>.filled(48, 0.0);
   double _agcPeak = 0.55;
+  bool _showSchemePill = false;
+  Timer? _pillTimer;
 
   @override
   void initState() {
@@ -98,6 +107,18 @@ class _AudioVisualizerState extends State<AudioVisualizer>
     }
   }
 
+  void _handleTap() {
+    if (widget.onTap == null) return;
+    widget.onTap!.call();
+    _pillTimer?.cancel();
+    setState(() => _showSchemePill = true);
+    _pillTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) {
+        setState(() => _showSchemePill = false);
+      }
+    });
+  }
+
   @override
   void didUpdateWidget(covariant AudioVisualizer oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -114,6 +135,7 @@ class _AudioVisualizerState extends State<AudioVisualizer>
 
   @override
   void dispose() {
+    _pillTimer?.cancel();
     widget.frameListenable.removeListener(_onAudioFrame);
     _rotationCtrl.dispose();
     super.dispose();
@@ -122,8 +144,8 @@ class _AudioVisualizerState extends State<AudioVisualizer>
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    return Container(
-      height: widget.height,
+    final box = Container(
+      height: widget.expandHeight ? null : widget.height,
       width: double.infinity,
       decoration: BoxDecoration(
         color: p.canvas,
@@ -131,26 +153,127 @@ class _AudioVisualizerState extends State<AudioVisualizer>
         border: Border.all(color: p.border, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
-      child: AnimatedBuilder(
-        animation: Listenable.merge([widget.frameListenable, _rotationCtrl]),
-        builder: (context, _) {
-          final frame = widget.frameListenable.value;
-          return CustomPaint(
-            painter: _VisualizerPainter(
-              frame: frame,
-              preset: widget.preset,
-              palette: p,
-              spinAngle: _rotationCtrl.value * 2 * math.pi,
-              peaks: _peaks,
-              bars32: _smoothedBars32,
-              wing24: _smoothedWing24,
-              spokes48: _smoothedSpokes48,
-              isPlaying: widget.isPlaying,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AnimatedBuilder(
+            animation: Listenable.merge([widget.frameListenable, _rotationCtrl]),
+            builder: (context, _) {
+              final frame = widget.frameListenable.value;
+              return CustomPaint(
+                painter: _VisualizerPainter(
+                  frame: frame,
+                  preset: widget.preset,
+                  colorScheme: widget.colorScheme,
+                  palette: p,
+                  spinAngle: _rotationCtrl.value * 2 * math.pi,
+                  peaks: _peaks,
+                  bars32: _smoothedBars32,
+                  wing24: _smoothedWing24,
+                  spokes48: _smoothedSpokes48,
+                  isPlaying: widget.isPlaying,
+                ),
+              );
+            },
+          ),
+          if (widget.onTap != null)
+            Positioned(
+              top: 8,
+              right: 10,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _showSchemePill ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 220),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.surface.withValues(alpha: 0.90),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Text(
+                      widget.colorScheme.label,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-          );
-        },
+        ],
       ),
     );
+
+    if (widget.onTap == null) return box;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: _handleTap,
+        child: box,
+      ),
+    );
+  }
+}
+
+class _VisColors {
+  const _VisColors({
+    required this.low,
+    required this.mid,
+    required this.high,
+    required this.peak,
+  });
+
+  final Color low;
+  final Color mid;
+  final Color high;
+  final Color peak;
+
+  static _VisColors resolve(VisualizerColorScheme scheme, JukeboxPalette pal) {
+    return switch (scheme) {
+      VisualizerColorScheme.themeMatch => _VisColors(
+          low: pal.accent,
+          mid: pal.accent,
+          high: pal.secondaryAccent,
+          peak: pal.textPrimary,
+        ),
+      VisualizerColorScheme.studioVu => _VisColors(
+          low: const Color(0xFF2EB872),
+          mid: const Color(0xFFE6A73A),
+          high: const Color(0xFFE04848),
+          peak: pal.textPrimary,
+        ),
+      VisualizerColorScheme.warmTube => _VisColors(
+          low: const Color(0xFFD96A32),
+          mid: const Color(0xFFE59B38),
+          high: const Color(0xFFF2CF7E),
+          peak: const Color(0xFFFBF2DC),
+        ),
+      VisualizerColorScheme.nordicIce => _VisColors(
+          low: const Color(0xFF2E6FD1),
+          mid: const Color(0xFF47A3DC),
+          high: const Color(0xFF7CD3C5),
+          peak: const Color(0xFFEBF6FC),
+        ),
+      VisualizerColorScheme.emeraldTape => _VisColors(
+          low: const Color(0xFF1F8F6B),
+          mid: const Color(0xFF34C18B),
+          high: const Color(0xFF8BE2B7),
+          peak: const Color(0xFFE6FBF0),
+        ),
+      VisualizerColorScheme.monochrome => _VisColors(
+          low: pal.textMuted,
+          mid: pal.textSecondary,
+          high: pal.textPrimary,
+          peak: pal.textPrimary,
+        ),
+    };
   }
 }
 
@@ -158,6 +281,7 @@ class _VisualizerPainter extends CustomPainter {
   _VisualizerPainter({
     required this.frame,
     required this.preset,
+    required this.colorScheme,
     required this.palette,
     required this.spinAngle,
     required this.peaks,
@@ -169,6 +293,7 @@ class _VisualizerPainter extends CustomPainter {
 
   final AudioFrame frame;
   final VisualizerPreset preset;
+  final VisualizerColorScheme colorScheme;
   final JukeboxPalette palette;
   final double spinAngle;
   final List<double> peaks;
@@ -179,17 +304,18 @@ class _VisualizerPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final colors = _VisColors.resolve(colorScheme, palette);
     switch (preset) {
       case VisualizerPreset.studioSpectrum:
-        _paintSpectrum(canvas, size);
+        _paintSpectrum(canvas, size, colors);
       case VisualizerPreset.oscilloscopeWave:
-        _paintOscilloscope(canvas, size);
+        _paintOscilloscope(canvas, size, colors);
       case VisualizerPreset.turntableHalo:
-        _paintTurntableHalo(canvas, size);
+        _paintTurntableHalo(canvas, size, colors);
     }
   }
 
-  void _paintSpectrum(Canvas canvas, Size size) {
+  void _paintSpectrum(Canvas canvas, Size size, _VisColors colors) {
     const barCount = 32;
     const padX = 16.0;
     final padY = size.height < 100 ? 8.0 : 14.0;
@@ -207,6 +333,13 @@ class _VisualizerPainter extends CustomPainter {
       canvas.drawLine(Offset(padX, y), Offset(size.width - padX, y), gridPaint);
     }
 
+    final verticalGradient = LinearGradient(
+      begin: Alignment.bottomCenter,
+      end: Alignment.topCenter,
+      colors: [colors.low, colors.mid, colors.high],
+      stops: const [0.0, 0.62, 1.0],
+    ).createShader(Rect.fromLTWH(padX, padY, usableW, usableH));
+
     for (var i = 0; i < barCount; i++) {
       final amp = (isPlaying ? bars32[i] : 0.0).clamp(0.02, 1.0);
       if (amp > peaks[i]) {
@@ -219,30 +352,40 @@ class _VisualizerPainter extends CustomPainter {
       final x = padX + i * slotW + 2.0;
       final y = size.height - padY - bh;
 
-      final barColor = i >= 22 ? palette.secondaryAccent : palette.accent;
+      final barPaint = Paint();
+      if (colorScheme == VisualizerColorScheme.themeMatch) {
+        final c = i >= 22 ? colors.high : colors.low;
+        barPaint.color = c.withValues(alpha: 0.88);
+      } else {
+        barPaint.shader = verticalGradient;
+      }
+
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(x, y, barW, bh),
           const Radius.circular(2),
         ),
-        Paint()..color = barColor.withValues(alpha: 0.88),
+        barPaint,
       );
 
       // Precision peak-hold tick
       final peakY = size.height - padY - peaks[i] * usableH;
       canvas.drawRect(
         Rect.fromLTWH(x, peakY - 2, barW, 2),
-        Paint()..color = palette.textPrimary.withValues(alpha: 0.72),
+        Paint()..color = colors.peak.withValues(alpha: 0.78),
       );
     }
   }
 
-  void _paintOscilloscope(Canvas canvas, Size size) {
+  void _paintOscilloscope(Canvas canvas, Size size, _VisColors colors) {
     final midY = size.height / 2;
-    final axisPaint = Paint()
-      ..color = palette.border
-      ..strokeWidth = 1;
-    canvas.drawLine(Offset(14, midY), Offset(size.width - 14, midY), axisPaint);
+    canvas.drawLine(
+      Offset(14, midY),
+      Offset(size.width - 14, midY),
+      Paint()
+        ..color = palette.border
+        ..strokeWidth = 1,
+    );
 
     final wave = frame.wave;
     final count = wave.length;
@@ -253,7 +396,7 @@ class _VisualizerPainter extends CustomPainter {
     for (var i = 0; i < count; i++) {
       final sample = isPlaying ? wave[i] : 0.0;
       final x = 14 + i * stepX;
-      final y = midY + sample * (size.height * 0.40);
+      final y = midY + sample * (size.height * 0.42);
       if (i == 0) {
         path.moveTo(x, y);
       } else {
@@ -261,17 +404,30 @@ class _VisualizerPainter extends CustomPainter {
       }
     }
 
+    final shader = LinearGradient(
+      colors: [colors.low, colors.mid, colors.high],
+    ).createShader(Rect.fromLTWH(14, 0, size.width - 28, size.height));
+
+    // Subtle secondary echo line
     canvas.drawPath(
       path,
       Paint()
-        ..color = palette.accent
+        ..color = colors.high.withValues(alpha: 0.18)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
+        ..strokeWidth = 6.0
+        ..strokeJoin = StrokeJoin.round,
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..shader = shader
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
         ..strokeJoin = StrokeJoin.round,
     );
   }
 
-  void _paintTurntableHalo(Canvas canvas, Size size) {
+  void _paintTurntableHalo(Canvas canvas, Size size, _VisColors colors) {
     final center = Offset(size.width / 2, size.height / 2);
     final baseRadius = math.min(size.height * 0.34, size.width * 0.14);
     final pulse = isPlaying ? frame.beatPulse * 8.0 : 0.0;
@@ -300,9 +456,11 @@ class _VisualizerPainter extends CustomPainter {
       for (var i = 0; i < wingBars; i++) {
         final amp = (isPlaying ? wing24[i] : 0.0).clamp(0.03, 1.0);
         final halfH = math.max(2.5, amp * maxHalfH);
-        final barColor = i >= 16 ? palette.secondaryAccent : palette.accent;
-        final paint = Paint()
-          ..color = barColor.withValues(alpha: 0.80 - (i / wingBars) * 0.25);
+        final t = i / (wingBars - 1);
+        final barColor = t < 0.5
+            ? Color.lerp(colors.low, colors.mid, t * 2)!
+            : Color.lerp(colors.mid, colors.high, (t - 0.5) * 2)!;
+        final paint = Paint()..color = barColor.withValues(alpha: 0.85 - t * 0.22);
 
         final rx = center.dx + wingStartOffset + i * slotW;
         canvas.drawRRect(
@@ -347,12 +505,12 @@ class _VisualizerPainter extends CustomPainter {
         center.dx + math.cos(angle) * outerR,
         center.dy + math.sin(angle) * outerR,
       );
+      final spokeColor = i % 4 == 0 ? colors.high : colors.low;
       canvas.drawLine(
         p0,
         p1,
         Paint()
-          ..color = (i % 4 == 0 ? palette.secondaryAccent : palette.accent)
-              .withValues(alpha: 0.85)
+          ..color = spokeColor.withValues(alpha: 0.85)
           ..strokeWidth = 2.2
           ..strokeCap = StrokeCap.round,
       );
@@ -374,12 +532,12 @@ class _VisualizerPainter extends CustomPainter {
     canvas.drawCircle(
       Offset.zero,
       baseRadius * 0.36,
-      Paint()..color = palette.accent,
+      Paint()..color = colors.low,
     );
     canvas.drawCircle(
       Offset(baseRadius * 0.22, 0),
       2.5,
-      Paint()..color = palette.accentText,
+      Paint()..color = palette.canvas,
     );
     canvas.drawCircle(Offset.zero, 4, Paint()..color = palette.canvas);
     canvas.restore();
