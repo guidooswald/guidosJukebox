@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgLight" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F7F5F0"/>
+      <stop offset="100%" stop-color="#E7E3DA"/>
+    </linearGradient>
+    <radialGradient id="platterLight" cx="44%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#272A30"/>
+      <stop offset="100%" stop-color="#17191D"/>
+    </radialGradient>
+    <linearGradient id="armMetalLight" x1="398" y1="90" x2="318" y2="346" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3A3F47"/>
+      <stop offset="100%" stop-color="#23272D"/>
+    </linearGradient>
+    <filter id="armShadowLight" x="280" y="70" width="175" height="310" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="-4" dy="8" stdDeviation="6" flood-color="#161719" flood-opacity="0.24"/>
+    </filter>
+  </defs>
+
+  <!-- Daylight Ceramic Chassis -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgLight)" stroke="#D5D0C5" stroke-width="2"/>
+  <path d="M 132 25.5 H 380" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.5" stroke-linecap="round"/>
+
+  <!-- Machined Recessed Well & Charcoal Vinyl Disc -->
+  <circle cx="232" cy="264" r="164" fill="#DCD8CE"/>
+  <circle cx="232" cy="264" r="158" fill="url(#platterLight)" stroke="#383D46" stroke-width="1.5"/>
+
+  <!-- Subtle Concentric Grooves -->
+  <circle cx="232" cy="264" r="140" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1.5"/>
+  <circle cx="232" cy="264" r="120" stroke="#FFFFFF" stroke-opacity="0.065" stroke-width="1.5"/>
+  <circle cx="232" cy="264" r="100" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1.5"/>
+  <circle cx="232" cy="264" r="80" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1.5"/>
+
+  <!-- Braun Signal Orange Center Label -->
+  <circle cx="232" cy="264" r="58" fill="#E54D1F"/>
+  <circle cx="232" cy="264" r="52" stroke="#161719" stroke-opacity="0.14" stroke-width="1.5"/>
+  <!-- Spindle Collar & Hole -->
+  <circle cx="232" cy="264" r="20" fill="#F2EFE8"/>
+  <circle cx="232" cy="264" r="14" fill="#464C56"/>
+  <circle cx="232" cy="264" r="6" fill="#17191D"/>
+
+  <!-- Hardware Status Indicator Dot -->
+  <circle cx="80" cy="432" r="9" fill="#E54D1F"/>
+
+  <!-- Precision Tonearm Assembly -->
+  <g filter="url(#armShadowLight)">
+    <!-- Counterweight -->
+    <rect x="392" y="74" width="32" height="24" rx="6" transform="rotate(14 408 86)" fill="#6C727D"/>
+    <!-- Pivot Base -->
+    <circle cx="398" cy="126" r="32" fill="#DAD5CA" stroke="#B9B3A7" stroke-width="2"/>
+    <circle cx="398" cy="126" r="18" fill="#2F343C"/>
+    <!-- Tonearm Tube -->
+    <path d="M 405 98 L 352 308 L 324 342" stroke="url(#armMetalLight)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Cartridge Headshell -->
+    <rect x="307" y="328" width="26" height="38" rx="6" transform="rotate(36 320 347)" fill="#E54D1F" stroke="#23272D" stroke-width="2"/>
+    <!-- Pivot Cap -->
+    <circle cx="398" cy="126" r="7" fill="#E7E3DA"/>
+  </g>
+</svg>

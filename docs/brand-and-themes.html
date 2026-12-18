@@ -1,0 +1,1099 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Guido's Jukebox — App Icon &amp; Color Schemes</title>
+  <style>
+    :root {
+      --canvas: #111214;
+      --surface: #181A1D;
+      --raised: #212428;
+      --border: #2B2F36;
+      --text-primary: #F2F3F5;
+      --text-secondary: #9EA4AE;
+      --text-muted: #666D77;
+      --accent: #F05A28;
+      --accent-text: #FFFFFF;
+      --secondary-accent: #E0A44B;
+      --success: #34B37E;
+      --warning: #E5A038;
+      --danger: #E55353;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "SF Pro Text", Roboto, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      transition: background-color 0.2s ease, color 0.2s ease;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Sticky Theme Bar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-lockup svg {
+      width: 36px;
+      height: 36px;
+      flex-shrink: 0;
+    }
+
+    .brand-lockup h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-lockup p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .theme-groups {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .theme-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .group-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-right: 2px;
+    }
+
+    .scheme-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--raised);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .scheme-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--text-muted);
+    }
+
+    .scheme-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+
+    .swatch-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 1px solid rgba(128, 128, 128, 0.45);
+      flex-shrink: 0;
+    }
+
+    main {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 36px;
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .section-header h2 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .section-header p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .surface-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+    }
+
+    /* Section 1: Icons */
+    .icon-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    @media (max-width: 920px) {
+      .icon-grid { grid-template-columns: 1fr; }
+    }
+
+    .icon-tile {
+      background: var(--raised);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .icon-stage {
+      width: 100%;
+      height: 196px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--border);
+    }
+    .icon-stage.dark-wall { background: #141619; }
+    .icon-stage.light-wall { background: #EFECE5; }
+    .icon-stage.mid-wall { background: #D7D9DE; }
+
+    .icon-stage svg {
+      width: 140px;
+      height: 140px;
+    }
+
+    .icon-caption {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .icon-caption strong {
+      font-size: 13.5px;
+    }
+    .icon-caption span {
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+    }
+
+    .scale-strip {
+      margin-top: 18px;
+      background: var(--raised);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .scale-items {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 24px;
+    }
+
+    .scale-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .scale-item span {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+    }
+
+    /* Section 2: Live App UI Mockup */
+    .mockup-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .toggle-pill {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--raised);
+      color: var(--text-primary);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .toggle-pill.active {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .app-window {
+      background: var(--canvas);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.24);
+    }
+
+    .app-titlebar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .app-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+
+    .search-box {
+      flex: 1;
+      max-width: 380px;
+      min-width: 190px;
+      background: var(--raised);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .app-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-ui {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--raised);
+      color: var(--text-primary);
+      padding: 6px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-ui.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+
+    .app-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.95fr);
+      min-height: 450px;
+    }
+    @media (max-width: 920px) {
+      .app-body { grid-template-columns: 1fr; }
+    }
+
+    .now-playing-pane {
+      padding: 24px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+      position: relative;
+      transition: background 0.25s ease;
+    }
+    @media (max-width: 920px) {
+      .now-playing-pane { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+
+    .now-playing-pane.tinted {
+      background: linear-gradient(155deg, rgba(217, 119, 6, 0.12), transparent 55%);
+    }
+
+    .np-top {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+
+    .album-cover {
+      width: 112px;
+      height: 112px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+      background: linear-gradient(145deg, #2D2A26 0%, #8C4A27 52%, #D9913B 100%);
+      display: grid;
+      place-items: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .album-cover::after {
+      content: "";
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.65);
+    }
+
+    .np-meta h3 {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .np-meta .artist {
+      margin: 4px 0 8px;
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    .meta-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .mini-badge {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: var(--raised);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    .mini-badge.accent {
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .lyrics-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .lyric-dim {
+      font-size: 13.5px;
+      color: var(--text-muted);
+    }
+
+    .lyric-active {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .spectrum-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 38px;
+      padding: 0 2px;
+    }
+
+    .spectrum-bar {
+      flex: 1;
+      background: var(--accent);
+      border-radius: 2px 2px 0 0;
+      opacity: 0.88;
+      transition: height 0.14s ease;
+    }
+    .spectrum-bar.sec {
+      background: var(--secondary-accent);
+      opacity: 0.72;
+    }
+
+    .transport-block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .progress-track {
+      height: 6px;
+      background: var(--raised);
+      border-radius: 999px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .progress-fill {
+      width: 68%;
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+    }
+
+    .transport-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+    }
+
+    .queue-pane {
+      background: var(--surface);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .queue-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .queue-head h4 {
+      margin: 0;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+    }
+
+    .q-row {
+      background: var(--raised);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .q-info strong {
+      display: block;
+      font-size: 13.5px;
+    }
+    .q-info span {
+      display: block;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .vote-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-primary);
+      padding: 5px 9px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      cursor: pointer;
+    }
+    .vote-btn.voted {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    /* Section 3: Tokens & Comparison */
+    .tokens-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 12px;
+    }
+
+    .token-card {
+      background: var(--raised);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .token-card:hover {
+      border-color: var(--accent);
+    }
+
+    .token-swatch {
+      height: 44px;
+      border-radius: 7px;
+      border: 1px solid rgba(128, 128, 128, 0.28);
+      margin-bottom: 10px;
+    }
+
+    .token-name {
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .token-hex {
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+      margin-top: 3px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .compare-grid {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 12px;
+    }
+
+    .compare-card {
+      border-radius: 11px;
+      padding: 14px;
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    .compare-card:hover { transform: translateY(-2px); }
+
+    .compare-bars {
+      display: flex;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .compare-bars span {
+      height: 16px;
+      flex: 1;
+      border-radius: 4px;
+    }
+
+    .copied-banner {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--raised);
+      color: var(--text-primary);
+      border: 1px solid var(--accent);
+      padding: 9px 14px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-family: var(--font-mono);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+      z-index: 60;
+    }
+    .copied-banner.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div class="brand-lockup">
+        <div id="headerIcon"></div>
+        <div>
+          <h1>Guido's Jukebox &mdash; Brand &amp; Theme Studio</h1>
+          <p id="activeThemeMeta">Obsidian Studio (Dark) &bull; Mastering Desk / Matte Hi-Fi Hardware</p>
+        </div>
+      </div>
+
+      <div class="theme-groups">
+        <div class="theme-group" id="darkButtons">
+          <span class="group-label">Dark</span>
+        </div>
+        <div class="theme-group" id="brightButtons">
+          <span class="group-label">Bright</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- SECTION 1: APP ICON -->
+    <section>
+      <div class="section-header">
+        <div>
+          <h2>1. Precision Turntable App Icon</h2>
+          <p>Tactile industrial geometry inspired by classic Hi-Fi hardware (Braun / Teenage Engineering / Sonos) &mdash; built to stay crisp from 512px down to 16px.</p>
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <div class="icon-grid">
+          <div class="icon-tile">
+            <div class="icon-stage dark-wall" id="iconDarkHero"></div>
+            <div class="icon-caption">
+              <strong>Primary Dark Icon</strong>
+              <span>app-icon-dark.svg</span>
+            </div>
+          </div>
+          <div class="icon-tile">
+            <div class="icon-stage light-wall" id="iconLightHero"></div>
+            <div class="icon-caption">
+              <strong>Daylight Ceramic Icon</strong>
+              <span>app-icon-light.svg</span>
+            </div>
+          </div>
+          <div class="icon-tile">
+            <div class="icon-stage mid-wall" id="iconMonoHero"></div>
+            <div class="icon-caption">
+              <strong>Monochrome Adaptive / Tray</strong>
+              <span>app-icon-mono.svg</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="scale-strip">
+          <div>
+            <strong style="font-size:13.5px;display:block;">Multi-Platform Scale Check</strong>
+            <span style="font-size:12px;color:var(--text-secondary);">Active icon adapts automatically to the selected Dark/Bright scheme.</span>
+          </div>
+          <div class="scale-items" id="scaleItems"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: LIVE APP MOCKUP -->
+    <section>
+      <div class="section-header">
+        <div>
+          <h2>2. Live Jukebox Split-View Preview</h2>
+          <p>Switch Dark and Bright color schemes in the top bar to evaluate contrast, warmth, and readability in real context.</p>
+        </div>
+        <div class="mockup-toolbar">
+          <button class="toggle-pill active" id="tintToggle">Restrained Album Tint (12%): ON</button>
+        </div>
+      </div>
+
+      <div class="app-window">
+        <div class="app-titlebar">
+          <div class="app-brand">
+            <div id="appSmallIcon" style="width:24px;height:24px;"></div>
+            <span>Guido's Jukebox</span>
+            <span class="mini-badge">HOST</span>
+          </div>
+          <div class="search-box">
+            <span>Search 14,280 tracks, artists, albums...</span>
+            <span class="kbd">Ctrl+K</span>
+          </div>
+          <div class="app-actions">
+            <button class="btn-ui">Guest QR</button>
+            <button class="btn-ui">Stage View</button>
+            <button class="btn-ui primary">Host PIN</button>
+          </div>
+        </div>
+
+        <div class="app-body">
+          <div class="now-playing-pane tinted" id="nowPlayingPane">
+            <div class="np-top">
+              <div class="album-cover"></div>
+              <div class="np-meta">
+                <div class="meta-badges" style="margin-bottom:6px;">
+                  <span class="mini-badge accent">DECK A &bull; -14.0 LUFS</span>
+                  <span class="mini-badge">FLAC 24-bit</span>
+                </div>
+                <h3>Something About Us</h3>
+                <div class="artist">Daft Punk &bull; Discovery (2001)</div>
+                <div class="meta-badges">
+                  <span class="mini-badge">Requested by Alice</span>
+                  <span class="mini-badge">Next Blend @ 03:41</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="lyrics-card">
+              <div class="lyric-dim">It might not be the right time</div>
+              <div class="lyric-active">I might not be the right one</div>
+              <div class="lyric-dim">But there's something about us I want to say</div>
+            </div>
+
+            <div>
+              <div class="spectrum-bars" id="spectrumBars"></div>
+            </div>
+
+            <div class="transport-block">
+              <div class="progress-track"><div class="progress-fill"></div></div>
+              <div class="transport-row">
+                <span>02:31</span>
+                <span>Dynamic Blendover: 6.0s Equal-Power</span>
+                <span>03:51</span>
+              </div>
+            </div>
+          </div>
+
+          <aside class="queue-pane">
+            <div class="queue-head">
+              <h4>Up Next (Fair Round-Robin)</h4>
+              <button class="btn-ui">+ Add Track</button>
+            </div>
+            <div id="mockQueueList" style="display:flex;flex-direction:column;gap:9px;"></div>
+            <div style="margin-top:auto;padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);">
+              <span>Auto-DJ: Ready (420 tracks)</span>
+              <span>3 Guests on LAN</span>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: TOKENS & COMPARISON -->
+    <section>
+      <div class="section-header">
+        <div>
+          <h2>3. Color Tokens &amp; All 6 Schemes</h2>
+          <p>Click any swatch to copy its hex code, or click a comparison card below to switch schemes.</p>
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <div class="tokens-grid" id="tokensGrid"></div>
+        <div class="compare-grid" id="compareGrid"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="copied-banner" id="copiedBanner">Copied</div>
+
+  <script>
+    const ICON_DARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none"><defs><linearGradient id="bgD" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#1A1D21"/><stop offset="100%" stop-color="#101215"/></linearGradient><radialGradient id="plD" cx="44%" cy="38%" r="65%"><stop offset="0%" stop-color="#282C33"/><stop offset="100%" stop-color="#1B1E23"/></radialGradient><linearGradient id="amD" x1="398" y1="90" x2="318" y2="346" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#F1F3F6"/><stop offset="100%" stop-color="#B9C0CA"/></linearGradient></defs><rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgD)" stroke="#2A2E35" stroke-width="2"/><path d="M 132 25.5 H 380" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5" stroke-linecap="round"/><circle cx="232" cy="264" r="164" fill="#0B0C0E"/><circle cx="232" cy="264" r="158" fill="url(#plD)" stroke="#323740" stroke-width="1.5"/><circle cx="232" cy="264" r="140" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="1.5"/><circle cx="232" cy="264" r="120" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1.5"/><circle cx="232" cy="264" r="100" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="1.5"/><circle cx="232" cy="264" r="80" stroke="#FFFFFF" stroke-opacity="0.055" stroke-width="1.5"/><circle cx="232" cy="264" r="58" fill="#F05A28"/><circle cx="232" cy="264" r="20" fill="#181A1D"/><circle cx="232" cy="264" r="14" fill="#D8DDE6"/><circle cx="232" cy="264" r="6" fill="#101215"/><circle cx="80" cy="432" r="9" fill="#F05A28"/><rect x="392" y="74" width="32" height="24" rx="6" transform="rotate(14 408 86)" fill="#8B929E"/><circle cx="398" cy="126" r="32" fill="#252930" stroke="#3B414C" stroke-width="2"/><circle cx="398" cy="126" r="18" fill="#D6DCE5"/><path d="M 405 98 L 352 308 L 324 342" stroke="url(#amD)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/><rect x="307" y="328" width="26" height="38" rx="6" transform="rotate(36 320 347)" fill="#181A1D" stroke="#D8DDE6" stroke-width="2"/><circle cx="398" cy="126" r="7" fill="#16181B"/></svg>`;
+
+    const ICON_LIGHT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none"><defs><linearGradient id="bgL" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#F7F5F0"/><stop offset="100%" stop-color="#E7E3DA"/></linearGradient><radialGradient id="plL" cx="44%" cy="38%" r="65%"><stop offset="0%" stop-color="#272A30"/><stop offset="100%" stop-color="#17191D"/></radialGradient></defs><rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgL)" stroke="#D5D0C5" stroke-width="2"/><path d="M 132 25.5 H 380" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.5" stroke-linecap="round"/><circle cx="232" cy="264" r="164" fill="#DCD8CE"/><circle cx="232" cy="264" r="158" fill="url(#plL)" stroke="#383D46" stroke-width="1.5"/><circle cx="232" cy="264" r="140" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1.5"/><circle cx="232" cy="264" r="120" stroke="#FFFFFF" stroke-opacity="0.065" stroke-width="1.5"/><circle cx="232" cy="264" r="100" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1.5"/><circle cx="232" cy="264" r="80" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1.5"/><circle cx="232" cy="264" r="58" fill="#E54D1F"/><circle cx="232" cy="264" r="20" fill="#F2EFE8"/><circle cx="232" cy="264" r="14" fill="#464C56"/><circle cx="232" cy="264" r="6" fill="#17191D"/><circle cx="80" cy="432" r="9" fill="#E54D1F"/><rect x="392" y="74" width="32" height="24" rx="6" transform="rotate(14 408 86)" fill="#6C727D"/><circle cx="398" cy="126" r="32" fill="#DAD5CA" stroke="#B9B3A7" stroke-width="2"/><circle cx="398" cy="126" r="18" fill="#2F343C"/><path d="M 405 98 L 352 308 L 324 342" stroke="#2B3038" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/><rect x="307" y="328" width="26" height="38" rx="6" transform="rotate(36 320 347)" fill="#E54D1F" stroke="#23272D" stroke-width="2"/><circle cx="398" cy="126" r="7" fill="#E7E3DA"/></svg>`;
+
+    const ICON_MONO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none"><rect x="28" y="28" width="456" height="456" rx="104" stroke="#16181B" stroke-width="24"/><circle cx="232" cy="264" r="146" stroke="#16181B" stroke-width="20"/><circle cx="232" cy="264" r="102" stroke="#16181B" stroke-width="8" stroke-opacity="0.35"/><circle cx="232" cy="264" r="56" fill="#16181B"/><circle cx="232" cy="264" r="16" fill="#FFFFFF"/><circle cx="84" cy="428" r="11" fill="#16181B"/><circle cx="398" cy="126" r="24" fill="#16181B"/><path d="M 398 126 L 350 308 L 324 340" stroke="#16181B" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/><rect x="309" y="328" width="24" height="34" rx="5" transform="rotate(36 321 345)" fill="#16181B"/></svg>`;
+
+    const SCHEMES = [
+      {
+        id: "obsidian-studio",
+        name: "Obsidian Studio",
+        mode: "dark",
+        tagline: "Mastering Desk / Matte Hi-Fi Hardware",
+        iconVariant: "dark",
+        tokens: {
+          canvas: "#111214", surface: "#181A1D", raised: "#212428", border: "#2B2F36",
+          textPrimary: "#F2F3F5", textSecondary: "#9EA4AE", textMuted: "#666D77",
+          accent: "#F05A28", accentText: "#FFFFFF", secondaryAccent: "#E0A44B",
+          success: "#34B37E", warning: "#E5A038", danger: "#E55353"
+        }
+      },
+      {
+        id: "midnight-vinyl",
+        name: "Midnight Vinyl",
+        mode: "dark",
+        tagline: "Warm Nocturnal Listening Bar",
+        iconVariant: "dark",
+        tokens: {
+          canvas: "#141210", surface: "#1D1A17", raised: "#27231F", border: "#352F29",
+          textPrimary: "#F4EFE8", textSecondary: "#B3A89C", textMuted: "#7B7065",
+          accent: "#D9913B", accentText: "#141210", secondaryAccent: "#C86B58",
+          success: "#5FA876", warning: "#E0A03B", danger: "#D95B5B"
+        }
+      },
+      {
+        id: "nordic-slate",
+        name: "Nordic Slate",
+        mode: "dark",
+        tagline: "Architectural Cool Dark (Bang & Olufsen / Sonos)",
+        iconVariant: "dark",
+        tokens: {
+          canvas: "#0F1419", surface: "#161D24", raised: "#1F2832", border: "#2B3642",
+          textPrimary: "#EEF2F6", textSecondary: "#96A4B3", textMuted: "#627282",
+          accent: "#3B8EEA", accentText: "#FFFFFF", secondaryAccent: "#3BB793",
+          success: "#3BB793", warning: "#E0A646", danger: "#E05D6F"
+        }
+      },
+      {
+        id: "dieter-ceramic",
+        name: "Dieter Ceramic",
+        mode: "bright",
+        tagline: "Braun / Swiss Industrial Daylight",
+        iconVariant: "light",
+        tokens: {
+          canvas: "#F5F4F0", surface: "#FFFFFF", raised: "#EAE8E1", border: "#DCD9D0",
+          textPrimary: "#161719", textSecondary: "#5A5E66", textMuted: "#8A8F98",
+          accent: "#E54D1F", accentText: "#FFFFFF", secondaryAccent: "#3C6E57",
+          success: "#2F855A", warning: "#C87D1A", danger: "#C93B3B"
+        }
+      },
+      {
+        id: "sunlit-linen",
+        name: "Sunlit Linen",
+        mode: "bright",
+        tagline: "Warm Living Room / Editorial Bright",
+        iconVariant: "light",
+        tokens: {
+          canvas: "#FAF6F0", surface: "#FFFDF9", raised: "#EFE8DD", border: "#DFD5C6",
+          textPrimary: "#1F1B17", textSecondary: "#665B50", textMuted: "#95887A",
+          accent: "#C45335", accentText: "#FFFFFF", secondaryAccent: "#4E7A62",
+          success: "#3E7C59", warning: "#BF7A22", danger: "#C24141"
+        }
+      },
+      {
+        id: "alabaster-cobalt",
+        name: "Alabaster Cobalt",
+        mode: "bright",
+        tagline: "Crisp Native Daylight (macOS / Windows Mica)",
+        iconVariant: "light",
+        tokens: {
+          canvas: "#F4F6F9", surface: "#FFFFFF", raised: "#E8EDF3", border: "#D6DEE8",
+          textPrimary: "#111827", textSecondary: "#4F5B6B", textMuted: "#8592A3",
+          accent: "#2563EB", accentText: "#FFFFFF", secondaryAccent: "#0D9488",
+          success: "#15803D", warning: "#B45309", danger: "#DC2626"
+        }
+      }
+    ];
+
+    let activeId = "obsidian-studio";
+    const mockVotes = [
+      { id: 1, title: "Fleetwood Mac — Dreams", sub: "Bob • Round 1 • 04:17", votes: 3, voted: true },
+      { id: 2, title: "Parcels — Tieduprightnow", sub: "Charlie • Round 1 • 03:09", votes: 2, voted: false },
+      { id: 3, title: "Justice — D.A.N.C.E.", sub: "Alice • Round 2 • 04:02", votes: 1, voted: false },
+      { id: 4, title: "Khruangbin — Time (You and I)", sub: "Kiosk • Round 2 • 05:42", votes: 0, voted: false }
+    ];
+
+    document.getElementById("iconDarkHero").innerHTML = ICON_DARK;
+    document.getElementById("iconLightHero").innerHTML = ICON_LIGHT;
+    document.getElementById("iconMonoHero").innerHTML = ICON_MONO;
+
+    function buildButtons() {
+      const darkWrap = document.getElementById("darkButtons");
+      const brightWrap = document.getElementById("brightButtons");
+      SCHEMES.forEach(s => {
+        const btn = document.createElement("button");
+        btn.className = "scheme-btn";
+        btn.dataset.id = s.id;
+        btn.innerHTML = `<span class="swatch-dot" style="background:${s.tokens.accent};"></span><span>${s.name}</span>`;
+        btn.addEventListener("click", () => applyScheme(s.id));
+        (s.mode === "dark" ? darkWrap : brightWrap).appendChild(btn);
+      });
+    }
+
+    function renderScaleStrip(iconSvg) {
+      const sizes = [
+        { px: 128, label: "128px macOS" },
+        { px: 72, label: "72px Android" },
+        { px: 48, label: "48px Desktop" },
+        { px: 32, label: "32px Taskbar" },
+        { px: 16, label: "16px Tab" }
+      ];
+      document.getElementById("scaleItems").innerHTML = sizes.map(sz => `
+        <div class="scale-item">
+          <div style="width:${sz.px}px;height:${sz.px}px;">${iconSvg}</div>
+          <span>${sz.label}</span>
+        </div>
+      `).join("");
+    }
+
+    function renderQueue() {
+      document.getElementById("mockQueueList").innerHTML = mockVotes.map(q => `
+        <div class="q-row">
+          <div class="q-info">
+            <strong>${q.title}</strong>
+            <span>${q.sub}</span>
+          </div>
+          <button class="vote-btn ${q.voted ? "voted" : ""}" onclick="toggleMockVote(${q.id})">&#9650; ${q.votes}</button>
+        </div>
+      `).join("");
+    }
+
+    window.toggleMockVote = function(id) {
+      const item = mockVotes.find(v => v.id === id);
+      if (!item) return;
+      item.voted = !item.voted;
+      item.votes += item.voted ? 1 : -1;
+      renderQueue();
+    };
+
+    function renderTokens(scheme) {
+      const entries = [
+        ["Canvas", scheme.tokens.canvas],
+        ["Surface", scheme.tokens.surface],
+        ["Raised", scheme.tokens.raised],
+        ["Border", scheme.tokens.border],
+        ["Text Primary", scheme.tokens.textPrimary],
+        ["Text Secondary", scheme.tokens.textSecondary],
+        ["Text Muted", scheme.tokens.textMuted],
+        ["Primary Accent", scheme.tokens.accent],
+        ["Secondary Accent", scheme.tokens.secondaryAccent],
+        ["Success", scheme.tokens.success],
+        ["Warning", scheme.tokens.warning],
+        ["Danger", scheme.tokens.danger]
+      ];
+      document.getElementById("tokensGrid").innerHTML = entries.map(([label, hex]) => `
+        <div class="token-card" onclick="copyHex('${hex}')">
+          <div class="token-swatch" style="background:${hex};"></div>
+          <div class="token-name">${label}</div>
+          <div class="token-hex"><span>${hex}</span><span>Copy</span></div>
+        </div>
+      `).join("");
+
+      document.getElementById("compareGrid").innerHTML = SCHEMES.map(s => `
+        <div class="compare-card" onclick="applyScheme('${s.id}')" style="background:${s.tokens.surface};color:${s.tokens.textPrimary};border:${s.id === activeId ? '2px solid ' + s.tokens.accent : '1px solid ' + s.tokens.border};">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:13px;">${s.name}</strong>
+            <span style="font-size:10.5px;font-family:var(--font-mono);color:${s.tokens.textSecondary};text-transform:uppercase;">${s.mode}</span>
+          </div>
+          <div style="font-size:11.5px;color:${s.tokens.textSecondary};margin-top:3px;">${s.tagline}</div>
+          <div class="compare-bars">
+            <span style="background:${s.tokens.canvas};border:1px solid ${s.tokens.border};"></span>
+            <span style="background:${s.tokens.raised};"></span>
+            <span style="background:${s.tokens.accent};"></span>
+            <span style="background:${s.tokens.secondaryAccent};"></span>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    window.copyHex = function(hex) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(hex).catch(() => {});
+      }
+      const b = document.getElementById("copiedBanner");
+      b.textContent = `Copied ${hex}`;
+      b.classList.add("show");
+      clearTimeout(window._copyTimer);
+      window._copyTimer = setTimeout(() => b.classList.remove("show"), 1400);
+    };
+
+    window.applyScheme = function(id) {
+      const s = SCHEMES.find(x => x.id === id) || SCHEMES[0];
+      activeId = s.id;
+      const root = document.documentElement.style;
+      root.setProperty("--canvas", s.tokens.canvas);
+      root.setProperty("--surface", s.tokens.surface);
+      root.setProperty("--raised", s.tokens.raised);
+      root.setProperty("--border", s.tokens.border);
+      root.setProperty("--text-primary", s.tokens.textPrimary);
+      root.setProperty("--text-secondary", s.tokens.textSecondary);
+      root.setProperty("--text-muted", s.tokens.textMuted);
+      root.setProperty("--accent", s.tokens.accent);
+      root.setProperty("--accent-text", s.tokens.accentText);
+      root.setProperty("--secondary-accent", s.tokens.secondaryAccent);
+      root.setProperty("--success", s.tokens.success);
+      root.setProperty("--warning", s.tokens.warning);
+      root.setProperty("--danger", s.tokens.danger);
+
+      document.querySelectorAll(".scheme-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.id === s.id);
+      });
+      document.getElementById("activeThemeMeta").textContent =
+        `${s.name} (${s.mode === "dark" ? "Dark" : "Bright"}) • ${s.tagline}`;
+
+      const activeIcon = s.iconVariant === "dark" ? ICON_DARK : ICON_LIGHT;
+      document.getElementById("headerIcon").innerHTML = activeIcon;
+      document.getElementById("appSmallIcon").innerHTML = activeIcon;
+      renderScaleStrip(activeIcon);
+      renderTokens(s);
+    };
+
+    // Subtle animated spectrum bars
+    function initSpectrum() {
+      const wrap = document.getElementById("spectrumBars");
+      const heights = [28, 42, 65, 84, 72, 90, 56, 78, 95, 62, 48, 70, 82, 54, 40, 66, 74, 50, 36, 58, 44, 30, 24, 18];
+      wrap.innerHTML = heights.map((h, i) =>
+        `<div class="spectrum-bar ${i % 5 === 0 ? "sec" : ""}" style="height:${h}%"></div>`
+      ).join("");
+      setInterval(() => {
+        const bars = wrap.children;
+        for (let i = 0; i < bars.length; i++) {
+          const base = heights[i];
+          const jitter = Math.max(12, Math.min(100, base + (Math.random() * 28 - 14)));
+          bars[i].style.height = jitter + "%";
+        }
+      }, 240);
+    }
+
+    document.getElementById("tintToggle").addEventListener("click", (e) => {
+      const np = document.getElementById("nowPlayingPane");
+      const on = np.classList.toggle("tinted");
+      e.target.classList.toggle("active", on);
+      e.target.textContent = `Restrained Album Tint (12%): ${on ? "ON" : "OFF"}`;
+    });
+
+    buildButtons();
+    renderQueue();
+    initSpectrum();
+    applyScheme("obsidian-studio");
+  </script>
+</body>
+</html>

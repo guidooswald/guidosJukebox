@@ -40,6 +40,7 @@
 | **ADR-009** | Visualizer & Display Modes | Multi-preset Impeller GLSL shaders + Album-Art Color Morphing + Split/Stage + LAN `/stage` | Accepted |
 | **ADR-010** | Persistence & Discovery | Local **SQLite (`Drift` + `FTS5`)** + **mDNS (`bonsoir`)** + LAN **QR Code** | Accepted |
 | **ADR-011** | Architecture Docs | Living `docs/ARCHITECTURE.md` (ADRs + Mermaid) + `docs/architecture-visualizer.html` | Accepted |
+| **ADR-012** | Brand & Theme System | Precision turntable SVG icons + 6 industrial dark/bright color schemes (`theme-tokens.json`) | Accepted |
 
 ### Detailed ADR Records
 
@@ -112,6 +113,12 @@
 - **Decision:** Maintain `docs/ARCHITECTURE.md` (ADRs + GitHub-native Mermaid diagrams) alongside a zero-dependency interactive HTML explorer at `docs/architecture-visualizer.html`.
 - **Rationale:** Mermaid gives clean diffable diagrams directly on GitHub; the HTML explorer lets stakeholders interactively inspect topology modes, simulate blendover curves, test fair-queue ordering, and filter ADRs.
 - **Consequences:** Any architectural change or new ADR must update both files in the same PR/commit.
+
+#### ADR-012: Visual Identity, App Icon & Theme System
+- **Context:** The application needs a modern, native industrial aesthetic across Windows, macOS, and Android tablets that remains readable in both dark living-room parties and bright daylight environments—without falling into generic neon AI clichés.
+- **Decision:** Adopt a precision turntable SVG icon suite (`assets/branding/app-icon-dark.svg`, `app-icon-light.svg`, `app-icon-mono.svg`) paired with 6 curated, high-contrast color schemes (3 Dark: `Obsidian Studio`, `Midnight Vinyl`, `Nordic Slate`; 3 Bright: `Dieter Ceramic`, `Sunlit Linen`, `Alabaster Cobalt`) defined in `assets/branding/theme-tokens.json` and showcased in `docs/brand-and-themes.html`. Album-art tinting is capped at `<= 14%` surface wash on Stage/Now Playing backdrops so foreground typography and controls always respect theme tokens.
+- **Rationale:** Tactile matte surfaces, `1px` structural borders, and single-source design tokens translate directly into Flutter `ThemeData` / `ColorScheme` and web CSS variables while keeping lyrics and queue lists crisp.
+- **Consequences:** Platform icon generators (`flutter_launcher_icons`, macOS `.icns`, Windows `.ico`, Android adaptive layers) derive from `assets/branding/app-icon-*.svg`.
 
 ---
 
@@ -502,9 +509,12 @@ guidosJukebox/
 ├── web/
 │   ├── guest/                   # Lightweight Guest Companion web app (TS/HTML/CSS)
 │   └── stage/                   # TV/Projector Stage browser display (Canvas/WebGL2)
+├── assets/
+│   └── branding/                # App icons (dark/light/mono SVGs) + theme-tokens.json
 └── docs/
     ├── ARCHITECTURE.md          # This living specification
-    └── architecture-visualizer.html # Interactive architecture explorer
+    ├── architecture-visualizer.html # Interactive architecture explorer
+    └── brand-and-themes.html    # App icon & 6-scheme dark/bright theme studio
 ```
 
 ### Phased Implementation Roadmap

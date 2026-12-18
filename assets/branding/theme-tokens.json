@@ -1,0 +1,157 @@
+{
+  "version": "1.0.0",
+  "designPhilosophy": {
+    "references": ["Braun / Dieter Rams", "Teenage Engineering", "Sonos", "Apple HIG"],
+    "antiPatterns": [
+      "No purple-to-cyan neon gradients",
+      "No outer glow halos on cards or buttons",
+      "No low-contrast frosted glass over busy backgrounds"
+    ],
+    "albumArtTintPolicy": {
+      "enabled": true,
+      "maxSurfaceOpacity": 0.14,
+      "appliesTo": ["stageBackdrop", "nowPlayingAmbientWash"],
+      "neverOverrides": ["textPrimary", "textSecondary", "controlSurface", "borders"]
+    }
+  },
+  "schemes": [
+    {
+      "id": "obsidian-studio",
+      "name": "Obsidian Studio",
+      "mode": "dark",
+      "recommended": true,
+      "tagline": "Mastering Desk / Matte Hi-Fi Hardware",
+      "iconVariant": "dark",
+      "tokens": {
+        "canvas": "#111214",
+        "surface": "#181A1D",
+        "raised": "#212428",
+        "border": "#2B2F36",
+        "textPrimary": "#F2F3F5",
+        "textSecondary": "#9EA4AE",
+        "textMuted": "#666D77",
+        "accent": "#F05A28",
+        "accentText": "#FFFFFF",
+        "secondaryAccent": "#E0A44B",
+        "success": "#34B37E",
+        "warning": "#E5A038",
+        "danger": "#E55353"
+      }
+    },
+    {
+      "id": "midnight-vinyl",
+      "name": "Midnight Vinyl",
+      "mode": "dark",
+      "recommended": false,
+      "tagline": "Warm Nocturnal Listening Bar",
+      "iconVariant": "dark",
+      "tokens": {
+        "canvas": "#141210",
+        "surface": "#1D1A17",
+        "raised": "#27231F",
+        "border": "#352F29",
+        "textPrimary": "#F4EFE8",
+        "textSecondary": "#B3A89C",
+        "textMuted": "#7B7065",
+        "accent": "#D9913B",
+        "accentText": "#141210",
+        "secondaryAccent": "#C86B58",
+        "success": "#5FA876",
+        "warning": "#E0A03B",
+        "danger": "#D95B5B"
+      }
+    },
+    {
+      "id": "nordic-slate",
+      "name": "Nordic Slate",
+      "mode": "dark",
+      "recommended": false,
+      "tagline": "Architectural Cool Dark (Bang & Olufsen / Sonos)",
+      "iconVariant": "dark",
+      "tokens": {
+        "canvas": "#0F1419",
+        "surface": "#161D24",
+        "raised": "#1F2832",
+        "border": "#2B3642",
+        "textPrimary": "#EEF2F6",
+        "textSecondary": "#96A4B3",
+        "textMuted": "#627282",
+        "accent": "#3B8EEA",
+        "accentText": "#FFFFFF",
+        "secondaryAccent": "#3BB793",
+        "success": "#3BB793",
+        "warning": "#E0A646",
+        "danger": "#E05D6F"
+      }
+    },
+    {
+      "id": "dieter-ceramic",
+      "name": "Dieter Ceramic",
+      "mode": "bright",
+      "recommended": true,
+      "tagline": "Braun / Swiss Industrial Daylight",
+      "iconVariant": "light",
+      "tokens": {
+        "canvas": "#F5F4F0",
+        "surface": "#FFFFFF",
+        "raised": "#EAE8E1",
+        "border": "#DCD9D0",
+        "textPrimary": "#161719",
+        "textSecondary": "#5A5E66",
+        "textMuted": "#8A8F98",
+        "accent": "#E54D1F",
+        "accentText": "#FFFFFF",
+        "secondaryAccent": "#3C6E57",
+        "success": "#2F855A",
+        "warning": "#C87D1A",
+        "danger": "#C93B3B"
+      }
+    },
+    {
+      "id": "sunlit-linen",
+      "name": "Sunlit Linen",
+      "mode": "bright",
+      "recommended": false,
+      "tagline": "Warm Living Room / Editorial Bright",
+      "iconVariant": "light",
+      "tokens": {
+        "canvas": "#FAF6F0",
+        "surface": "#FFFDF9",
+        "raised": "#EFE8DD",
+        "border": "#DFD5C6",
+        "textPrimary": "#1F1B17",
+        "textSecondary": "#665B50",
+        "textMuted": "#95887A",
+        "accent": "#C45335",
+        "accentText": "#FFFFFF",
+        "secondaryAccent": "#4E7A62",
+        "success": "#3E7C59",
+        "warning": "#BF7A22",
+        "danger": "#C24141"
+      }
+    },
+    {
+      "id": "alabaster-cobalt",
+      "name": "Alabaster Cobalt",
+      "mode": "bright",
+      "recommended": false,
+      "tagline": "Crisp Native Daylight (macOS / Windows Mica)",
+      "iconVariant": "light",
+      "tokens": {
+        "canvas": "#F4F6F9",
+        "surface": "#FFFFFF",
+        "raised": "#E8EDF3",
+        "border": "#D6DEE8",
+        "textPrimary": "#111827",
+        "textSecondary": "#4F5B6B",
+        "textMuted": "#8592A3",
+        "accent": "#2563EB",
+        "accentText": "#FFFFFF",
+        "secondaryAccent": "#0D9488",
+        "success": "#15803D",
+        "warning": "#B45309",
+        "danger": "#DC2626"
+      }
+    }
+  ]
+}
