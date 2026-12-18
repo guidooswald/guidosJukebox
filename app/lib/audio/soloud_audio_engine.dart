@@ -141,6 +141,19 @@ class SoLoudAudioEngine {
     return out;
   }
 
+  void setVisualizationActive(bool enabled) {
+    if (!_initialized) return;
+    try {
+      _soloud.setVisualizationEnabled(
+        enabled,
+        windowSize: 512,
+        kind: VisualizationKind.waveAndFft,
+      );
+    } catch (_) {
+      // Ignore visualization toggle errors during teardown or device transitions.
+    }
+  }
+
   /// Loads [filePath] into [slot] and returns its detected duration in ms.
   Future<int> loadDeck(DeckSlot slot, String filePath) async {
     await stopAndClearDeck(slot);

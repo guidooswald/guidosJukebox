@@ -51,17 +51,7 @@ class LibraryScanner {
 
     final audioFiles = <File>[];
     for (final rawPath in folderPaths) {
-      final dir = Directory(rawPath);
-      if (!dir.existsSync()) continue;
-      await for (final entity
-          in dir.list(recursive: true, followLinks: false)) {
-        if (entity is File) {
-          final ext = p.extension(entity.path).toLowerCase();
-          if (supportedExtensions.contains(ext)) {
-            audioFiles.add(entity);
-          }
-        }
-      }
+      await _collectAudioFiles(Directory(rawPath), audioFiles);
     }
 
     var scanned = 0;
@@ -195,6 +185,28 @@ class LibraryScanner {
 
     database.upsertTrack(track);
     return track;
+  }
+
+  Future<void> _collectAudioFiles(Directory root, List<File> out) async {
+    if (!root.existsSync()) return;
+    final stack = <Directory>[root];
+    while (stack.isNotEmpty) {
+      final dir = stack.removeLast();
+      try {
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is File) {
+            final ext = p.extension(entity.path).toLowerCase();
+            if (supportedExtensions.contains(ext)) {
+              out.add(entity);
+            }
+          } else if (entity is Directory) {
+            stack.add(entity);
+          }
+        }
+      } on FileSystemException {
+        // Skip protected or inaccessible directories (e.g., Windows junctions).
+      }
+    }
   }
 
   static String _hashId(String input) {

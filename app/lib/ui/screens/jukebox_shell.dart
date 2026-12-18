@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -73,11 +73,19 @@ class _JukeboxShellState extends State<JukeboxShell> {
   }
 
   Future<void> _pickAndScanFolder() async {
-    final dirUri = await FilePicker.pickDirectory(
-      dialogTitle: 'Select Music Folder to Index',
-    );
-    if (dirUri == null) return;
-    final folderPath = dirUri.toFilePath();
+    String? folderPath;
+    widget.orchestrator.audioEngine.setVisualizationActive(false);
+    try {
+      folderPath = await getDirectoryPath(
+        confirmButtonText: 'Select Music Folder',
+      );
+    } catch (e) {
+      _showToast('Could not open folder picker: $e');
+      return;
+    } finally {
+      widget.orchestrator.audioEngine.setVisualizationActive(true);
+    }
+    if (folderPath == null || folderPath.isEmpty) return;
     await _scanFolderPath(folderPath);
   }
 
@@ -112,6 +120,8 @@ class _JukeboxShellState extends State<JukeboxShell> {
       _refreshSearch();
       setState(() => _rightTab = 1);
       _showToast('Indexed $total tracks from library.');
+    } catch (e) {
+      _showToast('Scan error: $e');
     } finally {
       if (mounted) {
         setState(() {
