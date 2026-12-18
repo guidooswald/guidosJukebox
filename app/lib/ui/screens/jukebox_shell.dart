@@ -21,6 +21,7 @@ import '../widgets/host_pin_dialog.dart';
 import '../widgets/lyrics_panel.dart';
 import '../widgets/qr_join_dialog.dart';
 import '../widgets/smart_marquee_text.dart';
+import '../widgets/track_metadata_dialog.dart';
 
 /// Main Jukebox Shell: Split Kiosk View + Party Stage Fullscreen Mode.
 class JukeboxShell extends StatefulWidget {
@@ -61,6 +62,31 @@ class _JukeboxShellState extends State<JukeboxShell> {
     super.initState();
     _refreshSearch();
     _syncMaximizedState();
+    widget.orchestrator.libraryVersionNotifier.addListener(_onLibraryChanged);
+    widget.orchestrator.noticeNotifier.addListener(_onOrchestratorNotice);
+  }
+
+  void _onLibraryChanged() {
+    if (mounted) {
+      _refreshSearch();
+    }
+  }
+
+  void _onOrchestratorNotice() {
+    final msg = widget.orchestrator.noticeNotifier.value;
+    if (msg == null || !mounted) return;
+    widget.orchestrator.noticeNotifier.value = null;
+    _showToast(msg);
+  }
+
+  void _showTrackMetadata(Track track) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => TrackMetadataDialog(
+        track: track,
+        database: widget.database,
+      ),
+    );
   }
 
   Future<void> _syncMaximizedState() async {
@@ -79,6 +105,8 @@ class _JukeboxShellState extends State<JukeboxShell> {
 
   @override
   void dispose() {
+    widget.orchestrator.libraryVersionNotifier.removeListener(_onLibraryChanged);
+    widget.orchestrator.noticeNotifier.removeListener(_onOrchestratorNotice);
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -541,27 +569,36 @@ class _JukeboxShellState extends State<JukeboxShell> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildDeckBadgeRow(pal, snap),
-                      const SizedBox(height: 8),
-                      SmartMarqueeText(
-                        track?.title ?? 'No track playing',
-                        style: TextStyle(
-                          color: pal.textPrimary,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.4,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onSecondaryTap: track != null
+                        ? () => _showTrackMetadata(track)
+                        : null,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildDeckBadgeRow(pal, snap),
+                        const SizedBox(height: 8),
+                        SmartMarqueeText(
+                          track?.title ?? 'No track playing',
+                          style: TextStyle(
+                            color: pal.textPrimary,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      SmartMarqueeText(
-                        track?.displaySubtitle ??
-                            'Click "Scan Music" or "Add Folder" to load tracks',
-                        style: TextStyle(color: pal.textSecondary, fontSize: 13.5),
-                      ),
-                    ],
+                        const SizedBox(height: 3),
+                        SmartMarqueeText(
+                          track?.displaySubtitle ??
+                              'Click "Scan Music" or "Add Folder" to load tracks',
+                          style: TextStyle(
+                            color: pal.textSecondary,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -627,27 +664,36 @@ class _JukeboxShellState extends State<JukeboxShell> {
                 _buildClickableArtwork(pal, track, 96, expanded: false),
                 const SizedBox(width: 14),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildDeckBadgeRow(pal, snap),
-                      const SizedBox(height: 8),
-                      SmartMarqueeText(
-                        track?.title ?? 'No track playing',
-                        style: TextStyle(
-                          color: pal.textPrimary,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.4,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onSecondaryTap: track != null
+                        ? () => _showTrackMetadata(track)
+                        : null,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildDeckBadgeRow(pal, snap),
+                        const SizedBox(height: 8),
+                        SmartMarqueeText(
+                          track?.title ?? 'No track playing',
+                          style: TextStyle(
+                            color: pal.textPrimary,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      SmartMarqueeText(
-                        track?.displaySubtitle ??
-                            'Click "Scan Music" or "Add Folder" to load tracks',
-                        style: TextStyle(color: pal.textSecondary, fontSize: 13.5),
-                      ),
-                    ],
+                        const SizedBox(height: 3),
+                        SmartMarqueeText(
+                          track?.displaySubtitle ??
+                              'Click "Scan Music" or "Add Folder" to load tracks',
+                          style: TextStyle(
+                            color: pal.textSecondary,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -689,30 +735,37 @@ class _JukeboxShellState extends State<JukeboxShell> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _buildDeckBadgeRow(pal, snap),
-                                    const SizedBox(height: 8),
-                                    SmartMarqueeText(
-                                      track?.title ?? 'No track playing',
-                                      style: TextStyle(
-                                        color: pal.textPrimary,
-                                        fontSize: 21,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.4,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onSecondaryTap: track != null
+                                      ? () => _showTrackMetadata(track)
+                                      : null,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      _buildDeckBadgeRow(pal, snap),
+                                      const SizedBox(height: 8),
+                                      SmartMarqueeText(
+                                        track?.title ?? 'No track playing',
+                                        style: TextStyle(
+                                          color: pal.textPrimary,
+                                          fontSize: 21,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: -0.4,
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    SmartMarqueeText(
-                                      track?.displaySubtitle ??
-                                          'Click "Scan Music" or "Add Folder" to load tracks',
-                                      style: TextStyle(
-                                        color: pal.textSecondary,
-                                        fontSize: 13.5,
+                                      const SizedBox(height: 3),
+                                      SmartMarqueeText(
+                                        track?.displaySubtitle ??
+                                            'Click "Scan Music" or "Add Folder" to load tracks',
+                                        style: TextStyle(
+                                          color: pal.textSecondary,
+                                          fontSize: 13.5,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -755,30 +808,36 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   _buildClickableArtwork(pal, track, 88, expanded: false),
                   const SizedBox(width: 14),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildDeckBadgeRow(pal, snap),
-                        const SizedBox(height: 8),
-                        SmartMarqueeText(
-                          track?.title ?? 'No track playing',
-                          style: TextStyle(
-                            color: pal.textPrimary,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.4,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onSecondaryTap: track != null
+                          ? () => _showTrackMetadata(track)
+                          : null,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildDeckBadgeRow(pal, snap),
+                          const SizedBox(height: 8),
+                          SmartMarqueeText(
+                            track?.title ?? 'No track playing',
+                            style: TextStyle(
+                              color: pal.textPrimary,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.4,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 3),
-                        SmartMarqueeText(
-                          track?.displaySubtitle ??
-                              'Click "Scan Music" or "Add Folder" to load tracks',
-                          style: TextStyle(
-                            color: pal.textSecondary,
-                            fontSize: 13.5,
+                          const SizedBox(height: 3),
+                          SmartMarqueeText(
+                            track?.displaySubtitle ??
+                                'Click "Scan Music" or "Add Folder" to load tracks',
+                            style: TextStyle(
+                              color: pal.textSecondary,
+                              fontSize: 13.5,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -1038,86 +1097,90 @@ class _JukeboxShellState extends State<JukeboxShell> {
       itemBuilder: (context, index) {
         final entry = snap.queue[index];
         final voted = entry.voterIds.contains('kiosk');
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: pal.raised,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: pal.border),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: pal.surface,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: pal.border),
-                ),
-                child: Text(
-                  '${index + 1}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: pal.textSecondary,
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onSecondaryTap: () => _showTrackMetadata(entry.track),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: pal.raised,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: pal.border),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: pal.surface,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: pal.border),
+                  ),
+                  child: Text(
+                    '${index + 1}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: pal.textSecondary,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      entry.track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: pal.textPrimary,
-                        fontSize: 13.5,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.track.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: pal.textPrimary,
+                          fontSize: 13.5,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${entry.track.artist} • ${entry.guestName} (R${entry.roundIndex})',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: pal.textMuted),
-                    ),
-                  ],
-                ),
-              ),
-              OutlinedButton(
-                onPressed: () => widget.orchestrator.toggleVote(
-                  entryId: entry.id,
-                  guestId: 'kiosk',
-                ),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  side: BorderSide(color: voted ? pal.accent : pal.border),
-                ),
-                child: Text(
-                  '▲ ${entry.voteScore}',
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 12,
-                    color: voted ? pal.accent : pal.textPrimary,
+                      const SizedBox(height: 2),
+                      Text(
+                        '${entry.track.artist} • ${entry.guestName} (R${entry.roundIndex})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: pal.textMuted),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              if (snap.canHostControl) ...[
-                const SizedBox(width: 4),
-                IconButton(
-                  tooltip: 'Remove from queue',
-                  icon: Icon(Icons.close, size: 16, color: pal.textMuted),
-                  onPressed: () =>
-                      widget.orchestrator.removeQueueEntry(entry.id),
+                OutlinedButton(
+                  onPressed: () => widget.orchestrator.toggleVote(
+                    entryId: entry.id,
+                    guestId: 'kiosk',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    side: BorderSide(color: voted ? pal.accent : pal.border),
+                  ),
+                  child: Text(
+                    '▲ ${entry.voteScore}',
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: voted ? pal.accent : pal.textPrimary,
+                    ),
+                  ),
                 ),
+                if (snap.canHostControl) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Remove from queue',
+                    icon: Icon(Icons.close, size: 16, color: pal.textMuted),
+                    onPressed: () =>
+                        widget.orchestrator.removeQueueEntry(entry.id),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         );
       },
@@ -1155,54 +1218,63 @@ class _JukeboxShellState extends State<JukeboxShell> {
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final track = _libraryResults[index];
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: pal.raised,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: pal.border),
-          ),
-          child: Row(
-            children: [
-              _buildArtworkBox(pal, track, 40),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: pal.textPrimary,
-                        fontSize: 13.5,
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onSecondaryTap: () => _showTrackMetadata(track),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: pal.raised,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: pal.border),
+            ),
+            child: Row(
+              children: [
+                _buildArtworkBox(pal, track, 40),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        track.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: pal.textPrimary,
+                          fontSize: 13.5,
+                        ),
                       ),
-                    ),
-                    Text(
-                      track.displaySubtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: pal.textMuted),
-                    ),
-                  ],
+                      Text(
+                        track.displaySubtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: pal.textMuted),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Play / Blend Now',
-                icon: Icon(Icons.play_circle_outline, color: pal.textSecondary),
-                onPressed: () =>
-                    widget.orchestrator.playTrackNow(track, requestedBy: 'Kiosk'),
-              ),
-              FilledButton(
-                onPressed: () => _enqueueFromKiosk(track),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                IconButton(
+                  tooltip: 'Play / Blend Now',
+                  icon: Icon(
+                    Icons.play_circle_outline,
+                    color: pal.textSecondary,
+                  ),
+                  onPressed: () => widget.orchestrator.playTrackNow(
+                    track,
+                    requestedBy: 'Kiosk',
+                  ),
                 ),
-                child: const Text('Queue', style: TextStyle(fontSize: 12)),
-              ),
-            ],
+                FilledButton(
+                  onPressed: () => _enqueueFromKiosk(track),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  child: const Text('Queue', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -1494,52 +1566,57 @@ class _JukeboxShellState extends State<JukeboxShell> {
     Track? nextTrack, {
     required double height,
   }) {
-    return Container(
-      width: 176,
-      height: height,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: pal.raised,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: pal.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
-            children: [
-              _buildArtworkBox(pal, nextTrack, 28),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'NEXT UP',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.6,
-                    color: nextTrack != null ? pal.accent : pal.textMuted,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTap:
+          nextTrack != null ? () => _showTrackMetadata(nextTrack) : null,
+      child: Container(
+        width: 176,
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: pal.raised,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: pal.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              children: [
+                _buildArtworkBox(pal, nextTrack, 28),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'NEXT UP',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontFamily: 'monospace',
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                      color: nextTrack != null ? pal.accent : pal.textMuted,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SmartMarqueeText(
-            nextTrack?.title ?? 'Auto-DJ Ready',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: nextTrack != null ? pal.textPrimary : pal.textMuted,
+              ],
             ),
-          ),
-          const SizedBox(height: 2),
-          SmartMarqueeText(
-            nextTrack?.artist ?? 'Queue a track anytime',
-            style: TextStyle(fontSize: 11, color: pal.textSecondary),
-          ),
-        ],
+            const SizedBox(height: 8),
+            SmartMarqueeText(
+              nextTrack?.title ?? 'Auto-DJ Ready',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: nextTrack != null ? pal.textPrimary : pal.textMuted,
+              ),
+            ),
+            const SizedBox(height: 2),
+            SmartMarqueeText(
+              nextTrack?.artist ?? 'Queue a track anytime',
+              style: TextStyle(fontSize: 11, color: pal.textSecondary),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1554,6 +1631,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: () => setState(() => _largeCoverMode = !_largeCoverMode),
+        onSecondaryTap: track != null ? () => _showTrackMetadata(track) : null,
         child: Stack(
           children: [
             _buildArtworkBox(pal, track, size),

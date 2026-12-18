@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import '../core/models/lyrics_data.dart';
 import '../core/models/playback_state.dart';
 import '../core/models/queue_entry.dart';
 import '../core/models/track.dart';
+import '../data/audio_file_validator.dart';
 import '../data/jukebox_database.dart';
 import '../domain/artwork_resolver.dart';
 import '../domain/lyrics_resolver.dart';
@@ -37,6 +39,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
   final ValueNotifier<int> positionNotifier = ValueNotifier<int>(0);
   final ValueNotifier<double> blendProgressNotifier = ValueNotifier<double>(0.0);
   final ValueNotifier<int> lyricsOffsetNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> libraryVersionNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<String?> noticeNotifier = ValueNotifier<String?>(null);
 
   Timer? _tickTimer;
   bool _preloadingNext = false;
@@ -90,8 +94,38 @@ class DualDeckOrchestrator extends ChangeNotifier {
     );
   }
 
+  void _evictUnplayableTrack(Track track) {
+    database.deleteTrack(track.id);
+    final matchingIds = queueEngine.entries
+        .where((e) => e.track.id == track.id)
+        .map((e) => e.id)
+        .toList();
+    for (final entryId in matchingIds) {
+      queueEngine.removeEntry(entryId);
+    }
+    if (_preloadedTrack?.id == track.id) {
+      _clearPreload();
+    }
+    _snapshot = _snapshot.copyWith(
+      queue: queueEngine.entries,
+      nextTrack: queueEngine.entries.isNotEmpty
+          ? queueEngine.entries.first.track
+          : null,
+      clearNextTrack: queueEngine.entries.isEmpty,
+    );
+    libraryVersionNotifier.value++;
+    noticeNotifier.value = 'Removed unplayable track "${track.title}"';
+    notifyListeners();
+    _events.add('queue_updated');
+  }
+
   /// Plays a specific track immediately (using smooth blendover if something is already playing).
   Future<void> playTrackNow(Track track, {String requestedBy = 'Kiosk'}) async {
+    if (!AudioFileValidator.isPlayableAudioFile(File(track.filePath))) {
+      _evictUnplayableTrack(track);
+      return;
+    }
+
     if (_snapshot.currentTrack != null &&
         (_snapshot.isPlaying || _transitionActive)) {
       await _blendIntoTrack(track, requestedBy: requestedBy);
@@ -99,7 +133,13 @@ class DualDeckOrchestrator extends ChangeNotifier {
     }
 
     const slot = DeckSlot.deckA;
-    final loadedMs = await audioEngine.loadDeck(slot, track.filePath);
+    final int loadedMs;
+    try {
+      loadedMs = await audioEngine.loadDeck(slot, track.filePath);
+    } catch (_) {
+      _evictUnplayableTrack(track);
+      return;
+    }
     final effectiveDuration =
         loadedMs > 0 ? loadedMs : math.max(0, track.durationMs);
     final preGain = BlendoverCurve.linearPreGainFromDb(track.replayGainDb);
@@ -396,61 +436,77 @@ class DualDeckOrchestrator extends ChangeNotifier {
   Future<void> blendNext({bool manualSkip = true}) async {
     if (_transitionActive) return;
 
-    final nextEntry = queueEngine.popNext(
-      library: database.getAllTracks(limit: 1000),
-      autoDjEnabled: _snapshot.autoDjEnabled,
-      excludeTrackId: _snapshot.currentTrack?.id,
-    );
+    var skippedCurrent = false;
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final nextEntry = queueEngine.popNext(
+        library: database.getAllTracks(limit: 1000),
+        autoDjEnabled: _snapshot.autoDjEnabled,
+        excludeTrackId: _snapshot.currentTrack?.id,
+      );
 
-    if (nextEntry == null) {
-      if (manualSkip && _snapshot.currentTrack != null) {
-        await audioEngine.stopAndClearDeck(_snapshot.activeDeck);
-        _snapshot = _snapshot.copyWith(
-          clearCurrentTrack: true,
-          clearCurrentLyrics: true,
-          clearNextTrack: true,
-          isPlaying: false,
-          positionMs: 0,
-          durationMs: 0,
-          queue: queueEngine.entries,
-        );
-        positionNotifier.value = 0;
-        blendProgressNotifier.value = 0.0;
-        notifyListeners();
-        _events.add('state_sync');
+      if (nextEntry == null) {
+        if (manualSkip && _snapshot.currentTrack != null) {
+          await audioEngine.stopAndClearDeck(_snapshot.activeDeck);
+          _snapshot = _snapshot.copyWith(
+            clearCurrentTrack: true,
+            clearCurrentLyrics: true,
+            clearNextTrack: true,
+            isPlaying: false,
+            positionMs: 0,
+            durationMs: 0,
+            queue: queueEngine.entries,
+          );
+          positionNotifier.value = 0;
+          blendProgressNotifier.value = 0.0;
+          notifyListeners();
+          _events.add('state_sync');
+        }
+        return;
       }
-      return;
+
+      if (!AudioFileValidator.isPlayableAudioFile(
+        File(nextEntry.track.filePath),
+      )) {
+        _evictUnplayableTrack(nextEntry.track);
+        continue;
+      }
+
+      if (manualSkip && !skippedCurrent && _snapshot.currentTrack != null) {
+        skippedCurrent = true;
+        database.recordPlayHistory(
+          trackId: _snapshot.currentTrack!.id,
+          guestName: _snapshot.currentRequestedBy ?? 'Kiosk',
+          wasSkipped: true,
+        );
+      }
+
+      _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _events.add('queue_updated');
+
+      final requestedBy =
+          nextEntry.isAutoDj ? 'Auto-DJ' : nextEntry.guestName;
+      if (_snapshot.currentTrack == null) {
+        await playTrackNow(nextEntry.track, requestedBy: requestedBy);
+        if (_snapshot.currentTrack != null) return;
+      } else {
+        final started = await _blendIntoTrack(
+          nextEntry.track,
+          requestedBy: requestedBy,
+        );
+        if (started) return;
+      }
     }
-
-    if (manualSkip && _snapshot.currentTrack != null) {
-      database.recordPlayHistory(
-        trackId: _snapshot.currentTrack!.id,
-        guestName: _snapshot.currentRequestedBy ?? 'Kiosk',
-        wasSkipped: true,
-      );
-    }
-
-    _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
-    _events.add('queue_updated');
-
-    if (_snapshot.currentTrack == null) {
-      await playTrackNow(
-        nextEntry.track,
-        requestedBy: nextEntry.isAutoDj ? 'Auto-DJ' : nextEntry.guestName,
-      );
-      return;
-    }
-
-    await _blendIntoTrack(
-      nextEntry.track,
-      requestedBy: nextEntry.isAutoDj ? 'Auto-DJ' : nextEntry.guestName,
-    );
   }
 
-  Future<void> _blendIntoTrack(
+  Future<bool> _blendIntoTrack(
     Track incoming, {
     required String requestedBy,
   }) async {
+    if (!AudioFileValidator.isPlayableAudioFile(File(incoming.filePath))) {
+      _evictUnplayableTrack(incoming);
+      return false;
+    }
+
     if (_transitionActive) {
       await _finishTransition();
     }
@@ -463,10 +519,15 @@ class DualDeckOrchestrator extends ChangeNotifier {
     if (_preloadedSlot == incomingSlot && _preloadedTrack?.id == incoming.id) {
       loadedDurationMs = _preloadedDurationMs;
     } else {
-      loadedDurationMs = await audioEngine.loadDeck(
-        incomingSlot,
-        incoming.filePath,
-      );
+      try {
+        loadedDurationMs = await audioEngine.loadDeck(
+          incomingSlot,
+          incoming.filePath,
+        );
+      } catch (_) {
+        _evictUnplayableTrack(incoming);
+        return false;
+      }
     }
 
     if (loadedDurationMs <= 0) {
@@ -507,6 +568,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     blendProgressNotifier.value = 0.0;
     notifyListeners();
     _events.add('transition_started');
+    return true;
   }
 
   void _onTick() {
@@ -582,6 +644,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
         : DeckSlot.deckA;
     unawaited(() async {
       try {
+        if (!AudioFileValidator.isPlayableAudioFile(File(next.filePath))) {
+          _evictUnplayableTrack(next);
+          return;
+        }
         final dur = await audioEngine.loadDeck(targetSlot, next.filePath);
         _preloadedSlot = targetSlot;
         _preloadedTrack = next;
@@ -589,7 +655,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
         _snapshot = _snapshot.copyWith(nextTrack: next);
         notifyListeners();
       } catch (_) {
-        _clearPreload();
+        _evictUnplayableTrack(next);
       } finally {
         _preloadingNext = false;
       }
@@ -650,6 +716,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
     positionNotifier.dispose();
     blendProgressNotifier.dispose();
     lyricsOffsetNotifier.dispose();
+    libraryVersionNotifier.dispose();
+    noticeNotifier.dispose();
     await _events.close();
     await audioEngine.dispose();
     super.dispose();

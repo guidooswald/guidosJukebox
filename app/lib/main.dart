@@ -27,6 +27,7 @@ Future<void> main() async {
   final database = await JukeboxDatabase.open(
     p.join(dataRoot.path, 'jukebox.db'),
   );
+  database.purgeUnplayableTracks();
   final artworkDir = Directory(p.join(dataRoot.path, 'artwork'));
   final scanner = LibraryScanner(
     database: database,

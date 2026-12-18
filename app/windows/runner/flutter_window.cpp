@@ -1,9 +1,11 @@
 #include "flutter_window.h"
 
 #include <flutter/standard_method_codec.h>
-#include <shellapi.h>
 #include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 
@@ -87,6 +89,23 @@ bool FlutterWindow::OnCreate() {
             }
           }
           result->Success();
+        } else if (method == "revealInExplorer") {
+          bool revealed = false;
+          const auto* args = call.arguments();
+          if (args != nullptr && std::holds_alternative<std::string>(*args)) {
+            std::wstring wide = Utf8ToWide(std::get<std::string>(*args));
+            if (!wide.empty()) {
+              std::replace(wide.begin(), wide.end(), L'/', L'\\');
+              PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(wide.c_str());
+              if (pidl != nullptr) {
+                const HRESULT hr =
+                    SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+                ILFree(pidl);
+                revealed = SUCCEEDED(hr);
+              }
+            }
+          }
+          result->Success(flutter::EncodableValue(revealed));
         } else {
           result->NotImplemented();
         }

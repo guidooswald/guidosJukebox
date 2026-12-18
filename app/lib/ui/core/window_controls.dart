@@ -56,4 +56,29 @@ class WindowControls {
       } catch (_) {}
     }
   }
+
+  /// Opens the platform file manager with [filePath] selected when supported.
+  static Future<bool> revealInExplorer(String filePath) async {
+    try {
+      if (Platform.isWindows) {
+        final res = await _channel.invokeMethod<bool>(
+          'revealInExplorer',
+          filePath,
+        );
+        return res ?? false;
+      }
+      if (Platform.isMacOS) {
+        final result = await Process.run('open', ['-R', filePath]);
+        return result.exitCode == 0;
+      }
+      if (Platform.isLinux) {
+        final result = await Process.run(
+          'xdg-open',
+          [File(filePath).parent.path],
+        );
+        return result.exitCode == 0;
+      }
+    } catch (_) {}
+    return false;
+  }
 }

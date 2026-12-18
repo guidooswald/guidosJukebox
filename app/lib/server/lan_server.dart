@@ -11,6 +11,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../audio/dual_deck_orchestrator.dart';
 import '../core/models/track.dart';
+import '../data/audio_file_validator.dart';
 import '../data/jukebox_database.dart';
 import '../data/library_scanner.dart';
 import 'embedded_web_pages.dart';
@@ -232,8 +233,8 @@ class LanServer {
     );
 
     final ext = p.extension(rawName).toLowerCase();
-    if (!LibraryScanner.supportedExtensions.contains(ext)) {
-      return _jsonError(400, 'Unsupported audio format: $ext');
+    if (!AudioFileValidator.isSupportedFilePath(rawName)) {
+      return _jsonError(400, 'Unsupported or hidden audio filename: $rawName');
     }
 
     final builder = BytesBuilder(copy: false);
@@ -245,7 +246,8 @@ class LanServer {
     }
 
     final bytes = builder.takeBytes();
-    if (bytes.length < 16 || !_hasValidAudioMagicBytes(bytes, ext)) {
+    if (bytes.length < AudioFileValidator.minAudioBytes ||
+        !AudioFileValidator.hasValidAudioBytes(bytes, ext)) {
       return _jsonError(400, 'Invalid or corrupted audio file.');
     }
 
@@ -277,37 +279,6 @@ class LanServer {
       'title': track.title,
       'error': res.rejectionReason,
     });
-  }
-
-  static bool _hasValidAudioMagicBytes(Uint8List b, String ext) {
-    // ID3v2 or MP3 frame sync
-    if (ext == '.mp3') {
-      final isId3 = b[0] == 0x49 && b[1] == 0x44 && b[2] == 0x33;
-      final isSync = b[0] == 0xFF && (b[1] & 0xE0) == 0xE0;
-      return isId3 || isSync;
-    }
-    if (ext == '.flac') {
-      return b[0] == 0x66 && b[1] == 0x4C && b[2] == 0x61 && b[3] == 0x43;
-    }
-    if (ext == '.ogg' || ext == '.opus') {
-      return b[0] == 0x4F && b[1] == 0x67 && b[2] == 0x67 && b[3] == 0x53;
-    }
-    if (ext == '.wav') {
-      return b[0] == 0x52 &&
-          b[1] == 0x49 &&
-          b[2] == 0x46 &&
-          b[3] == 0x46 &&
-          b[8] == 0x57 &&
-          b[9] == 0x41 &&
-          b[10] == 0x56 &&
-          b[11] == 0x45;
-    }
-    if (ext == '.m4a' || ext == '.aac') {
-      final isFtyp = b[4] == 0x66 && b[5] == 0x74 && b[6] == 0x79 && b[7] == 0x70;
-      final isAdts = b[0] == 0xFF && (b[1] & 0xF0) == 0xF0;
-      return isFtyp || isAdts;
-    }
-    return false;
   }
 
   void _broadcastGuestUpdate() {

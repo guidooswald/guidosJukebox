@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../core/models/lyrics_data.dart';
 import '../core/models/track.dart';
+import 'audio_file_validator.dart';
 
 /// Local SQLite + FTS5 persistence repository for tracks, lyrics, history, and settings.
 class JukeboxDatabase {
@@ -240,6 +241,55 @@ class JukeboxDatabase {
       ''', [likePattern, likePattern, likePattern, likePattern, limit]);
       return res.map(_rowToTrack).toList();
     }
+  }
+
+  void deleteTrack(String trackId) {
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      _db.execute('DELETE FROM tracks WHERE id = ?;', [trackId]);
+      _db.execute('DELETE FROM tracks_fts WHERE track_id = ?;', [trackId]);
+      _db.execute('DELETE FROM lyrics_cache WHERE track_id = ?;', [trackId]);
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+  }
+
+  /// Removes any tracks that fail [validator] (or [AudioFileValidator.isPlayableAudioFile]).
+  int purgeUnplayableTracks({bool Function(String filePath)? validator}) {
+    final check = validator ??
+        (String path) => AudioFileValidator.isPlayableAudioFile(File(path));
+    final all = _db.select('SELECT id, file_path FROM tracks;');
+    final toDelete = <String>[];
+    for (final row in all) {
+      final path = row['file_path'] as String;
+      if (!check(path)) {
+        toDelete.add(row['id'] as String);
+      }
+    }
+    if (toDelete.isEmpty) return 0;
+
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      final delTrack = _db.prepare('DELETE FROM tracks WHERE id = ?;');
+      final delFts = _db.prepare('DELETE FROM tracks_fts WHERE track_id = ?;');
+      final delLyrics =
+          _db.prepare('DELETE FROM lyrics_cache WHERE track_id = ?;');
+      for (final id in toDelete) {
+        delTrack.execute([id]);
+        delFts.execute([id]);
+        delLyrics.execute([id]);
+      }
+      delTrack.close();
+      delFts.close();
+      delLyrics.close();
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+    return toDelete.length;
   }
 
   void deleteMissingTracks(Set<String> existingPaths) {

@@ -1,0 +1,480 @@
+import 'dart:io';
+
+import 'package:audio_metadata_reader/audio_metadata_reader.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+
+import '../../core/models/track.dart';
+import '../../data/jukebox_database.dart';
+import '../core/jukebox_themes.dart';
+import '../core/turntable_icon_painter.dart';
+import '../core/window_controls.dart';
+
+/// Right-click metadata inspector dialog with full path and File Explorer reveal.
+class TrackMetadataDialog extends StatefulWidget {
+  const TrackMetadataDialog({
+    super.key,
+    required this.track,
+    required this.database,
+  });
+
+  final Track track;
+  final JukeboxDatabase database;
+
+  @override
+  State<TrackMetadataDialog> createState() => _TrackMetadataDialogState();
+}
+
+class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
+  bool _fileExists = false;
+  int? _fileSizeBytes;
+  DateTime? _modifiedAt;
+  AudioMetadata? _liveMeta;
+  String _lyricsStatus = 'Not fetched';
+  bool _copiedPath = false;
+  String? _statusMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMetadata();
+  }
+
+  void _loadMetadata() {
+    final track = widget.track;
+    final file = File(track.filePath);
+
+    try {
+      if (file.existsSync()) {
+        _fileExists = true;
+        final stat = file.statSync();
+        _fileSizeBytes = stat.size;
+        _modifiedAt = stat.modified;
+        try {
+          _liveMeta = readMetadata(file, getImage: false);
+        } catch (_) {
+          // Keep indexed DB fields if live tag parsing fails.
+        }
+      }
+    } catch (_) {
+      _fileExists = false;
+    }
+
+    final cachedLyrics = widget.database.getCachedLyrics(track.id);
+    if (cachedLyrics != null && cachedLyrics.hasLyrics) {
+      _lyricsStatus = cachedLyrics.sourceLabel;
+    } else if (track.embeddedLyrics != null &&
+        track.embeddedLyrics!.trim().isNotEmpty) {
+      _lyricsStatus = 'Embedded';
+    } else if (cachedLyrics != null) {
+      _lyricsStatus = 'None found';
+    }
+  }
+
+  Future<void> _copyPath() async {
+    await Clipboard.setData(ClipboardData(text: widget.track.filePath));
+    if (!mounted) return;
+    setState(() {
+      _copiedPath = true;
+      _statusMessage = null;
+    });
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      if (mounted) {
+        setState(() => _copiedPath = false);
+      }
+    });
+  }
+
+  Future<void> _revealInExplorer() async {
+    if (!_fileExists) {
+      setState(() => _statusMessage = 'File does not exist at this path.');
+      return;
+    }
+    final ok = await WindowControls.revealInExplorer(widget.track.filePath);
+    if (!mounted) return;
+    if (!ok) {
+      setState(
+        () => _statusMessage = 'Could not open File Explorer for this file.',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final track = widget.track;
+    final meta = _liveMeta;
+
+    final ext = p.extension(track.filePath).replaceFirst('.', '').toUpperCase();
+    final formatLabel = ext.isEmpty ? 'AUDIO' : ext;
+    final effectiveGenre = (meta?.genres.isNotEmpty ?? false)
+        ? meta!.genres.join(', ')
+        : (track.genre.isNotEmpty ? track.genre : '—');
+    final yearText = meta?.year != null ? '${meta!.year!.year}' : '—';
+    final trackNumText = _formatTrackNumber(meta);
+    final durationMs = (meta?.duration?.inMilliseconds ?? 0) > 0
+        ? meta!.duration!.inMilliseconds
+        : track.durationMs;
+    final durationText = durationMs > 0 ? _formatDuration(durationMs) : '—';
+    final bitrateText = _formatBitrate(meta?.bitrate);
+    final sampleRateText = _formatSampleRate(meta?.sampleRate);
+    final fileSizeText = _fileSizeBytes != null
+        ? _formatFileSize(_fileSizeBytes!)
+        : (_fileExists ? 'Unknown' : 'Missing file');
+    final modifiedText =
+        _modifiedAt != null ? _formatDateTime(_modifiedAt!) : '—';
+    final replayGainText = '${track.replayGainDb.toStringAsFixed(1)} dB';
+    final sourceText = switch (track.sourceType) {
+      TrackSourceType.local => 'Local Library',
+      TrackSourceType.guestSession => 'Guest Upload (Session)',
+      TrackSourceType.guestPermanent => 'Guest Upload (Permanent)',
+    };
+
+    final rows = <(String, String)>[
+      ('Title', track.title),
+      ('Artist', track.artist),
+      ('Album', track.album.isNotEmpty ? track.album : '—'),
+      ('Genre', effectiveGenre),
+      ('Year', yearText),
+      ('Track #', trackNumText),
+      ('Duration', durationText),
+      ('Format', formatLabel),
+      ('Bitrate', bitrateText),
+      ('Sample Rate', sampleRateText),
+      ('File Size', fileSizeText),
+      ('Modified', modifiedText),
+      ('ReplayGain', replayGainText),
+      ('Source', sourceText),
+      ('Lyrics', _lyricsStatus),
+    ];
+
+    return Dialog(
+      backgroundColor: pal.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: pal.border),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 580, maxHeight: 680),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildArtwork(pal, track, 64),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: pal.accent.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(color: pal.accent),
+                              ),
+                              child: Text(
+                                formatLabel,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                  color: pal.accent,
+                                ),
+                              ),
+                            ),
+                            if (!_fileExists) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: pal.danger.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(color: pal.danger),
+                                ),
+                                child: Text(
+                                  'FILE MISSING',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w700,
+                                    color: pal.danger,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        SelectableText(
+                          track.title,
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: pal.textPrimary,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        SelectableText(
+                          track.displaySubtitle,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: pal.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: Icon(Icons.close, size: 18, color: pal.textMuted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Divider(height: 1, color: pal.border),
+              const SizedBox(height: 12),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final row in rows)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: 112,
+                                child: Text(
+                                  row.$1.toUpperCase(),
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.4,
+                                    color: pal.textMuted,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: SelectableText(
+                                  row.$2,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: pal.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'FULL FILE PATH',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                          color: pal.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                        decoration: BoxDecoration(
+                          color: pal.canvas,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: pal.border),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: SelectableText(
+                                track.filePath,
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 11.5,
+                                  color: pal.textPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              tooltip: _copiedPath ? 'Copied' : 'Copy Path',
+                              onPressed: _copyPath,
+                              icon: Icon(
+                                _copiedPath ? Icons.check : Icons.copy,
+                                size: 16,
+                                color:
+                                    _copiedPath ? pal.accent : pal.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_statusMessage != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _statusMessage!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: pal.danger,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: _revealInExplorer,
+                    icon: const Icon(Icons.folder_open, size: 16),
+                    label: const Text('Show in File Explorer'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: _copyPath,
+                    icon: Icon(
+                      _copiedPath ? Icons.check : Icons.copy,
+                      size: 16,
+                    ),
+                    label: Text(_copiedPath ? 'Copied' : 'Copy Path'),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Close'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildArtwork(JukeboxPalette pal, Track track, double size) {
+    final path = track.artworkPath;
+    if (path != null && File(path).existsSync()) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.file(
+          File(path),
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
+    return Container(
+      width: size,
+      height: size,
+      padding: EdgeInsets.all(size * 0.14),
+      decoration: BoxDecoration(
+        color: pal.raised,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: pal.border),
+      ),
+      child: TurntableIcon(
+        size: size * 0.72,
+        isDark: pal.isDark,
+        accentColor: pal.accent,
+      ),
+    );
+  }
+
+  static String _formatTrackNumber(AudioMetadata? meta) {
+    if (meta == null) return '—';
+    final parts = <String>[];
+    if (meta.trackNumber != null && meta.trackNumber! > 0) {
+      parts.add(
+        meta.trackTotal != null && meta.trackTotal! > 0
+            ? '${meta.trackNumber}/${meta.trackTotal}'
+            : '${meta.trackNumber}',
+      );
+    }
+    if (meta.discNumber != null && meta.discNumber! > 0) {
+      parts.add(
+        meta.totalDisc != null && meta.totalDisc! > 0
+            ? 'Disc ${meta.discNumber}/${meta.totalDisc}'
+            : 'Disc ${meta.discNumber}',
+      );
+    }
+    return parts.isEmpty ? '—' : parts.join(' • ');
+  }
+
+  static String _formatDuration(int ms) {
+    final totalSec = (ms / 1000).floor().clamp(0, 86400);
+    final m = (totalSec ~/ 60).toString().padLeft(2, '0');
+    final s = (totalSec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  static String _formatBitrate(int? bitrate) {
+    if (bitrate == null || bitrate <= 0) return '—';
+    final kbps = bitrate >= 10000 ? (bitrate / 1000).round() : bitrate;
+    return '$kbps kbps';
+  }
+
+  static String _formatSampleRate(int? sampleRate) {
+    if (sampleRate == null || sampleRate <= 0) return '—';
+    final khz = sampleRate / 1000.0;
+    final formatted =
+        khz == khz.roundToDouble() ? khz.toInt().toString() : khz.toStringAsFixed(1);
+    return '$formatted kHz';
+  }
+
+  static String _formatFileSize(int bytes) {
+    final mb = bytes / (1024 * 1024);
+    final raw = _formatWithCommas(bytes);
+    if (mb >= 1.0) {
+      return '${mb.toStringAsFixed(2)} MB ($raw B)';
+    }
+    final kb = bytes / 1024.0;
+    return '${kb.toStringAsFixed(1)} KB ($raw B)';
+  }
+
+  static String _formatWithCommas(int value) {
+    final digits = value.toString();
+    final buf = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) {
+        buf.write(',');
+      }
+      buf.write(digits[i]);
+    }
+    return buf.toString();
+  }
+
+  static String _formatDateTime(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final h = dt.hour.toString().padLeft(2, '0');
+    final min = dt.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $h:$min';
+  }
+}

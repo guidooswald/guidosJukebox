@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/models/track.dart';
+import 'audio_file_validator.dart';
 import 'jukebox_database.dart';
 
 /// Progress payload emitted during library folder scanning.
@@ -31,15 +32,8 @@ class LibraryScanner {
   final JukeboxDatabase database;
   final Directory artworkDirectory;
 
-  static const Set<String> supportedExtensions = {
-    '.mp3',
-    '.flac',
-    '.m4a',
-    '.aac',
-    '.ogg',
-    '.opus',
-    '.wav',
-  };
+  static const Set<String> supportedExtensions =
+      AudioFileValidator.supportedExtensions;
 
   Future<int> scanFolders(
     List<String> folderPaths, {
@@ -70,6 +64,7 @@ class LibraryScanner {
         final track = await indexSingleFile(
           file,
           sourceType: existing?.sourceType ?? TrackSourceType.local,
+          persist: false,
         );
         if (track != null) {
           batch.add(track);
@@ -99,6 +94,7 @@ class LibraryScanner {
       batch.clear();
     }
 
+    database.purgeUnplayableTracks();
     return database.countTracks();
   }
 
@@ -106,8 +102,9 @@ class LibraryScanner {
   Future<Track?> indexSingleFile(
     File file, {
     TrackSourceType sourceType = TrackSourceType.local,
+    bool persist = true,
   }) async {
-    if (!file.existsSync()) return null;
+    if (!AudioFileValidator.isPlayableAudioFile(file)) return null;
     if (!artworkDirectory.existsSync()) {
       artworkDirectory.createSync(recursive: true);
     }
@@ -183,7 +180,9 @@ class LibraryScanner {
       addedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
 
-    database.upsertTrack(track);
+    if (persist) {
+      database.upsertTrack(track);
+    }
     return track;
   }
 
@@ -195,12 +194,15 @@ class LibraryScanner {
       try {
         await for (final entity in dir.list(followLinks: false)) {
           if (entity is File) {
-            final ext = p.extension(entity.path).toLowerCase();
-            if (supportedExtensions.contains(ext)) {
+            if (AudioFileValidator.isPlayableAudioFile(entity)) {
               out.add(entity);
             }
           } else if (entity is Directory) {
-            stack.add(entity);
+            if (!AudioFileValidator.isIgnoredDirectoryName(
+              p.basename(entity.path),
+            )) {
+              stack.add(entity);
+            }
           }
         }
       } on FileSystemException {
