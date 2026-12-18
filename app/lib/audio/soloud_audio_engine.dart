@@ -1,0 +1,244 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_soloud/flutter_soloud.dart';
+
+import '../core/models/playback_state.dart';
+
+/// Real-time audio analysis frame fed to 60fps local visualizers and `/ws/stage`.
+class AudioFrame {
+  const AudioFrame({
+    required this.fft,
+    required this.wave,
+    required this.bands24,
+    required this.bassEnergy,
+    required this.midEnergy,
+    required this.highEnergy,
+    required this.beatPulse,
+  });
+
+  factory AudioFrame.empty() => AudioFrame(
+        fft: Float32List(256),
+        wave: Float32List(256),
+        bands24: List<int>.filled(24, 0),
+        bassEnergy: 0,
+        midEnergy: 0,
+        highEnergy: 0,
+        beatPulse: 0,
+      );
+
+  final Float32List fft;
+  final Float32List wave;
+  final List<int> bands24;
+  final double bassEnergy;
+  final double midEnergy;
+  final double highEnergy;
+  final double beatPulse;
+}
+
+class _DeckHandle {
+  AudioSource? source;
+  SoundHandle? handle;
+  double baseGain = 1.0;
+}
+
+/// Dual-deck `flutter_soloud` engine supporting independent Deck A / B voices and real-time FFT.
+class SoLoudAudioEngine {
+  final SoLoud _soloud = SoLoud.instance;
+  final Map<DeckSlot, _DeckHandle> _decks = {
+    DeckSlot.deckA: _DeckHandle(),
+    DeckSlot.deckB: _DeckHandle(),
+  };
+
+  final ValueNotifier<AudioFrame> frameNotifier =
+      ValueNotifier<AudioFrame>(AudioFrame.empty());
+
+  StreamSubscription<AudioVisualizationData>? _visSub;
+  double _rollingBass = 0.0;
+  double _beatDecay = 0.0;
+  bool _initialized = false;
+
+  bool get isInitialized => _initialized;
+
+  Future<void> init() async {
+    if (_initialized) return;
+    await _soloud.init();
+    _soloud.setVisualizationEnabled(
+      true,
+      windowSize: 512,
+      kind: VisualizationKind.waveAndFft,
+    );
+    _visSub = _soloud.audioVisualizationEvents.listen(_onVisualizationData);
+    _initialized = true;
+  }
+
+  void _onVisualizationData(AudioVisualizationData data) {
+    final rawFft = data.fftData ?? Float32List(0);
+    final rawWave = data.waveData ?? Float32List(0);
+    if (rawFft.isEmpty && rawWave.isEmpty) return;
+
+    final fft = Float32List(256);
+    final fftLen = math.min(256, rawFft.length);
+    for (var i = 0; i < fftLen; i++) {
+      fft[i] = rawFft[i].clamp(0.0, 1.0);
+    }
+
+    final wave = Float32List(256);
+    final waveLen = math.min(256, rawWave.length);
+    for (var i = 0; i < waveLen; i++) {
+      wave[i] = rawWave[i].clamp(-1.0, 1.0);
+    }
+
+    final bands24 = _downsample24(fft);
+    final bass = _avgRange(fft, 0, 10);
+    final mid = _avgRange(fft, 10, 64);
+    final high = _avgRange(fft, 64, 180);
+
+    _rollingBass = _rollingBass * 0.90 + bass * 0.10;
+    if (bass > _rollingBass * 1.32 && bass > 0.12) {
+      _beatDecay = math.min(1.0, (bass - _rollingBass) * 3.5);
+    } else {
+      _beatDecay *= 0.86;
+    }
+
+    frameNotifier.value = AudioFrame(
+      fft: fft,
+      wave: wave,
+      bands24: bands24,
+      bassEnergy: bass,
+      midEnergy: mid,
+      highEnergy: high,
+      beatPulse: _beatDecay.clamp(0.0, 1.0),
+    );
+  }
+
+  static double _avgRange(Float32List data, int start, int end) {
+    if (data.isEmpty || end <= start) return 0.0;
+    var sum = 0.0;
+    final hi = math.min(end, data.length);
+    for (var i = start; i < hi; i++) {
+      sum += data[i];
+    }
+    return (sum / math.max(1, hi - start)).clamp(0.0, 1.0);
+  }
+
+  static List<int> _downsample24(Float32List fft) {
+    const count = 24;
+    final out = List<int>.filled(count, 0);
+    for (var b = 0; b < count; b++) {
+      // Logarithmic bin mapping for musical spectrum spacing
+      final t0 = math.pow(b / count, 1.75);
+      final t1 = math.pow((b + 1) / count, 1.75);
+      final i0 = (t0 * 220).floor().clamp(0, 254);
+      final i1 = math.max(i0 + 1, (t1 * 220).ceil()).clamp(1, 255);
+      var peak = 0.0;
+      for (var i = i0; i < i1; i++) {
+        if (fft[i] > peak) peak = fft[i];
+      }
+      out[b] = (peak * 255).round().clamp(0, 255);
+    }
+    return out;
+  }
+
+  /// Loads [filePath] into [slot] and returns its detected duration in ms.
+  Future<int> loadDeck(DeckSlot slot, String filePath) async {
+    await stopAndClearDeck(slot);
+    final source = await _soloud.loadFile(filePath, mode: LoadMode.disk);
+    _decks[slot]!.source = source;
+    return _soloud.getLength(source).inMilliseconds;
+  }
+
+  /// Starts playback on [slot] with normalized [volume] and optional [startAtMs].
+  Future<void> playDeck(
+    DeckSlot slot, {
+    double volume = 1.0,
+    int startAtMs = 0,
+  }) async {
+    final deck = _decks[slot]!;
+    final source = deck.source;
+    if (source == null) return;
+
+    final clampedVol = volume.clamp(0.0, 1.5);
+    deck.baseGain = clampedVol;
+    final handle = _soloud.play(source, volume: clampedVol);
+    deck.handle = handle;
+    if (startAtMs > 0) {
+      await _soloud.seek(handle, Duration(milliseconds: startAtMs));
+    }
+  }
+
+  void setDeckVolume(DeckSlot slot, double volume) {
+    final handle = _decks[slot]?.handle;
+    if (handle == null) return;
+    if (_soloud.getIsValidVoiceHandle(handle)) {
+      _soloud.setVolume(handle, volume.clamp(0.0, 1.5));
+    }
+  }
+
+  void setMasterVolume(double volume) {
+    if (!_initialized) return;
+    _soloud.setGlobalVolume(volume.clamp(0.0, 1.0));
+  }
+
+  void setPaused(DeckSlot slot, bool paused) {
+    final handle = _decks[slot]?.handle;
+    if (handle != null && _soloud.getIsValidVoiceHandle(handle)) {
+      _soloud.setPause(handle, paused);
+    }
+    if (paused) {
+      frameNotifier.value = AudioFrame.empty();
+    }
+  }
+
+  bool isDeckPlaying(DeckSlot slot) {
+    final handle = _decks[slot]?.handle;
+    if (handle == null) return false;
+    if (!_soloud.getIsValidVoiceHandle(handle)) return false;
+    return !_soloud.getPause(handle);
+  }
+
+  bool isHandleValid(DeckSlot slot) {
+    final handle = _decks[slot]?.handle;
+    if (handle == null) return false;
+    return _soloud.getIsValidVoiceHandle(handle);
+  }
+
+  int getDeckPositionMs(DeckSlot slot) {
+    final handle = _decks[slot]?.handle;
+    if (handle == null || !_soloud.getIsValidVoiceHandle(handle)) return 0;
+    return _soloud.getPosition(handle).inMilliseconds;
+  }
+
+  Future<void> seekDeck(DeckSlot slot, int positionMs) async {
+    final handle = _decks[slot]?.handle;
+    if (handle == null || !_soloud.getIsValidVoiceHandle(handle)) return;
+    await _soloud.seek(handle, Duration(milliseconds: math.max(0, positionMs)));
+  }
+
+  Future<void> stopAndClearDeck(DeckSlot slot) async {
+    final deck = _decks[slot]!;
+    final handle = deck.handle;
+    if (handle != null && _soloud.getIsValidVoiceHandle(handle)) {
+      await _soloud.stop(handle);
+    }
+    deck.handle = null;
+
+    final source = deck.source;
+    if (source != null) {
+      await _soloud.disposeSource(source);
+    }
+    deck.source = null;
+  }
+
+  Future<void> dispose() async {
+    await _visSub?.cancel();
+    await stopAndClearDeck(DeckSlot.deckA);
+    await stopAndClearDeck(DeckSlot.deckB);
+    frameNotifier.dispose();
+    if (_initialized) {
+      await _soloud.deinitAsync();
+      _initialized = false;
+    }
+  }
+}

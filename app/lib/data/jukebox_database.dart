@@ -1,0 +1,394 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+import '../core/models/lyrics_data.dart';
+import '../core/models/track.dart';
+
+/// Local SQLite + FTS5 persistence repository for tracks, lyrics, history, and settings.
+class JukeboxDatabase {
+  JukeboxDatabase._(this._db);
+
+  final Database _db;
+
+  /// Opens (or creates) the database at [dbPath] and initializes schema.
+  static Future<JukeboxDatabase> open(String dbPath) async {
+    final file = File(dbPath);
+    if (!file.parent.existsSync()) {
+      file.parent.createSync(recursive: true);
+    }
+    final db = sqlite3.open(dbPath);
+    final instance = JukeboxDatabase._(db);
+    instance._migrate();
+    return instance;
+  }
+
+  /// Opens an in-memory database (ideal for unit tests).
+  factory JukeboxDatabase.inMemory() {
+    final db = sqlite3.openInMemory();
+    final instance = JukeboxDatabase._(db);
+    instance._migrate();
+    return instance;
+  }
+
+  void _migrate() {
+    _db.execute('PRAGMA journal_mode = WAL;');
+    _db.execute('PRAGMA foreign_keys = ON;');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS tracks (
+        id TEXT PRIMARY KEY,
+        file_path TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        artist TEXT NOT NULL,
+        album TEXT NOT NULL,
+        genre TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        artwork_path TEXT,
+        embedded_lyrics TEXT,
+        replay_gain_db REAL NOT NULL DEFAULT 0.0,
+        fade_in_cue_ms INTEGER NOT NULL DEFAULT 0,
+        fade_out_cue_ms INTEGER,
+        source_type TEXT NOT NULL DEFAULT 'local',
+        file_mtime_ms INTEGER NOT NULL DEFAULT 0,
+        added_at_ms INTEGER NOT NULL
+      );
+    ''');
+
+    _db.execute('''
+      CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
+        track_id UNINDEXED,
+        title,
+        artist,
+        album,
+        genre
+      );
+    ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS lyrics_cache (
+        track_id TEXT PRIMARY KEY,
+        source TEXT NOT NULL,
+        is_synced INTEGER NOT NULL,
+        lines_json TEXT NOT NULL,
+        plain_text TEXT NOT NULL,
+        fetched_at_ms INTEGER NOT NULL
+      );
+    ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS play_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id TEXT NOT NULL,
+        guest_name TEXT NOT NULL,
+        started_at_ms INTEGER NOT NULL,
+        was_skipped INTEGER NOT NULL DEFAULT 0
+      );
+    ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    ''');
+  }
+
+  void upsertTrack(Track track) => upsertTracks([track]);
+
+  void upsertTracks(List<Track> tracks) {
+    if (tracks.isEmpty) return;
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      final stmtTrack = _db.prepare('''
+        INSERT INTO tracks (
+          id, file_path, title, artist, album, genre, duration_ms,
+          artwork_path, embedded_lyrics, replay_gain_db, fade_in_cue_ms,
+          fade_out_cue_ms, source_type, file_mtime_ms, added_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(file_path) DO UPDATE SET
+          title = excluded.title,
+          artist = excluded.artist,
+          album = excluded.album,
+          genre = excluded.genre,
+          duration_ms = excluded.duration_ms,
+          artwork_path = COALESCE(excluded.artwork_path, tracks.artwork_path),
+          embedded_lyrics = COALESCE(excluded.embedded_lyrics, tracks.embedded_lyrics),
+          replay_gain_db = excluded.replay_gain_db,
+          fade_in_cue_ms = excluded.fade_in_cue_ms,
+          fade_out_cue_ms = excluded.fade_out_cue_ms,
+          file_mtime_ms = excluded.file_mtime_ms;
+      ''');
+
+      final stmtDeleteFts =
+          _db.prepare('DELETE FROM tracks_fts WHERE track_id = ?;');
+      final stmtInsertFts = _db.prepare('''
+        INSERT INTO tracks_fts (track_id, title, artist, album, genre)
+        VALUES (?, ?, ?, ?, ?);
+      ''');
+      final stmtLookupId =
+          _db.prepare('SELECT id FROM tracks WHERE file_path = ? LIMIT 1;');
+
+      for (final track in tracks) {
+        stmtTrack.execute([
+          track.id,
+          track.filePath,
+          track.title,
+          track.artist,
+          track.album,
+          track.genre,
+          track.durationMs,
+          track.artworkPath,
+          track.embeddedLyrics,
+          track.replayGainDb,
+          track.fadeInCueMs,
+          track.fadeOutCueMs,
+          track.sourceType.name,
+          track.fileMtimeMs,
+          track.addedAtMs,
+        ]);
+
+        final idResult = stmtLookupId.select([track.filePath]);
+        final effectiveId =
+            idResult.isNotEmpty ? idResult.first['id'] as String : track.id;
+
+        stmtDeleteFts.execute([effectiveId]);
+        stmtInsertFts.execute([
+          effectiveId,
+          track.title,
+          track.artist,
+          track.album,
+          track.genre,
+        ]);
+      }
+
+      stmtTrack.close();
+      stmtDeleteFts.close();
+      stmtInsertFts.close();
+      stmtLookupId.close();
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+  }
+
+  int countTracks() {
+    final res = _db.select('SELECT COUNT(*) AS cnt FROM tracks;');
+    return (res.first['cnt'] as int?) ?? 0;
+  }
+
+  Track? getTrackById(String id) {
+    final res = _db.select('SELECT * FROM tracks WHERE id = ? LIMIT 1;', [id]);
+    if (res.isEmpty) return null;
+    return _rowToTrack(res.first);
+  }
+
+  Track? getTrackByPath(String filePath) {
+    final res = _db.select(
+      'SELECT * FROM tracks WHERE file_path = ? LIMIT 1;',
+      [p.normalize(filePath)],
+    );
+    if (res.isEmpty) return null;
+    return _rowToTrack(res.first);
+  }
+
+  List<Track> getAllTracks({int limit = 2000}) {
+    final res = _db.select(
+      'SELECT * FROM tracks ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC LIMIT ?;',
+      [limit],
+    );
+    return res.map(_rowToTrack).toList();
+  }
+
+  List<Track> searchTracks(String query, {int limit = 120}) {
+    final cleaned = query.trim();
+    if (cleaned.isEmpty) {
+      return getAllTracks(limit: limit);
+    }
+
+    final tokens = cleaned
+        .split(RegExp(r'\s+'))
+        .map((t) => t.replaceAll(RegExp(r'[^\p{L}\p{N}_-]', unicode: true), ''))
+        .where((t) => t.isNotEmpty)
+        .toList();
+
+    if (tokens.isEmpty) {
+      return getAllTracks(limit: limit);
+    }
+
+    final ftsQuery = tokens.map((t) => '$t*').join(' ');
+    try {
+      final res = _db.select('''
+        SELECT t.*
+        FROM tracks_fts f
+        JOIN tracks t ON t.id = f.track_id
+        WHERE tracks_fts MATCH ?
+        ORDER BY bm25(tracks_fts), t.artist COLLATE NOCASE ASC
+        LIMIT ?;
+      ''', [ftsQuery, limit]);
+      return res.map(_rowToTrack).toList();
+    } catch (_) {
+      final likePattern = '%$cleaned%';
+      final res = _db.select('''
+        SELECT * FROM tracks
+        WHERE title LIKE ? OR artist LIKE ? OR album LIKE ? OR genre LIKE ?
+        ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC
+        LIMIT ?;
+      ''', [likePattern, likePattern, likePattern, likePattern, limit]);
+      return res.map(_rowToTrack).toList();
+    }
+  }
+
+  void deleteMissingTracks(Set<String> existingPaths) {
+    final all = _db.select('SELECT id, file_path FROM tracks;');
+    final toDelete = <String>[];
+    for (final row in all) {
+      final path = row['file_path'] as String;
+      if (!existingPaths.contains(path) && !File(path).existsSync()) {
+        toDelete.add(row['id'] as String);
+      }
+    }
+    if (toDelete.isEmpty) return;
+
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      final delTrack = _db.prepare('DELETE FROM tracks WHERE id = ?;');
+      final delFts = _db.prepare('DELETE FROM tracks_fts WHERE track_id = ?;');
+      for (final id in toDelete) {
+        delTrack.execute([id]);
+        delFts.execute([id]);
+      }
+      delTrack.close();
+      delFts.close();
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+  }
+
+  LyricsData? getCachedLyrics(String trackId) {
+    final res = _db.select(
+      'SELECT * FROM lyrics_cache WHERE track_id = ? LIMIT 1;',
+      [trackId],
+    );
+    if (res.isEmpty) return null;
+    final row = res.first;
+    final sourceStr = row['source'] as String;
+    final source = LyricsSource.values.firstWhere(
+      (s) => s.name == sourceStr,
+      orElse: () => LyricsSource.none,
+    );
+    final isSynced = (row['is_synced'] as int) == 1;
+    final fetchedAtMs = row['fetched_at_ms'] as int;
+
+    // Expire negative cache entries after 7 days so LRCLIB can be retried later.
+    if (source == LyricsSource.none &&
+        DateTime.now().millisecondsSinceEpoch - fetchedAtMs >
+            7 * 24 * 60 * 60 * 1000) {
+      return null;
+    }
+
+    final decoded = jsonDecode(row['lines_json'] as String) as List<dynamic>;
+    final lines = decoded
+        .cast<Map<String, dynamic>>()
+        .map(
+          (m) => LyricLine(
+            timeMs: m['timeMs'] as int,
+            text: m['text'] as String,
+          ),
+        )
+        .toList();
+
+    return LyricsData(
+      trackId: trackId,
+      source: source,
+      isSynced: isSynced,
+      lines: lines,
+      plainText: row['plain_text'] as String,
+    );
+  }
+
+  void saveCachedLyrics(LyricsData data) {
+    _db.execute('''
+      INSERT INTO lyrics_cache (
+        track_id, source, is_synced, lines_json, plain_text, fetched_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(track_id) DO UPDATE SET
+        source = excluded.source,
+        is_synced = excluded.is_synced,
+        lines_json = excluded.lines_json,
+        plain_text = excluded.plain_text,
+        fetched_at_ms = excluded.fetched_at_ms;
+    ''', [
+      data.trackId,
+      data.source.name,
+      data.isSynced ? 1 : 0,
+      jsonEncode(data.lines.map((l) => l.toJson()).toList()),
+      data.plainText,
+      DateTime.now().millisecondsSinceEpoch,
+    ]);
+  }
+
+  void recordPlayHistory({
+    required String trackId,
+    required String guestName,
+    bool wasSkipped = false,
+  }) {
+    _db.execute('''
+      INSERT INTO play_history (track_id, guest_name, started_at_ms, was_skipped)
+      VALUES (?, ?, ?, ?);
+    ''', [
+      trackId,
+      guestName,
+      DateTime.now().millisecondsSinceEpoch,
+      wasSkipped ? 1 : 0,
+    ]);
+  }
+
+  String? getSetting(String key) {
+    final res = _db.select(
+      'SELECT value FROM app_settings WHERE key = ? LIMIT 1;',
+      [key],
+    );
+    if (res.isEmpty) return null;
+    return res.first['value'] as String;
+  }
+
+  void setSetting(String key, String value) {
+    _db.execute('''
+      INSERT INTO app_settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+    ''', [key, value]);
+  }
+
+  Track _rowToTrack(Row row) {
+    final sourceStr = row['source_type'] as String? ?? 'local';
+    final sourceType = TrackSourceType.values.firstWhere(
+      (s) => s.name == sourceStr,
+      orElse: () => TrackSourceType.local,
+    );
+    return Track(
+      id: row['id'] as String,
+      filePath: row['file_path'] as String,
+      title: row['title'] as String,
+      artist: row['artist'] as String,
+      album: row['album'] as String,
+      genre: row['genre'] as String,
+      durationMs: row['duration_ms'] as int,
+      artworkPath: row['artwork_path'] as String?,
+      embeddedLyrics: row['embedded_lyrics'] as String?,
+      replayGainDb: (row['replay_gain_db'] as num).toDouble(),
+      fadeInCueMs: row['fade_in_cue_ms'] as int,
+      fadeOutCueMs: row['fade_out_cue_ms'] as int?,
+      sourceType: sourceType,
+      fileMtimeMs: row['file_mtime_ms'] as int,
+      addedAtMs: row['added_at_ms'] as int,
+    );
+  }
+
+  void close() => _db.close();
+}

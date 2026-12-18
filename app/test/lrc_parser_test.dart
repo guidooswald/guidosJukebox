@@ -1,0 +1,44 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:guidos_jukebox/core/models/lyrics_data.dart';
+import 'package:guidos_jukebox/domain/lrc_parser.dart';
+
+void main() {
+  group('LrcParser', () {
+    test('parses synced timestamps, multi-tags, and resolves active line', () {
+      const raw = '''
+[ar:Daft Punk]
+[ti:Something About Us]
+[00:12.50]It might not be the right time
+[00:16.00][01:02.25]I might not be the right one
+[00:20.100]But there's something about us
+''';
+      final data = LrcParser.parse(
+        trackId: 't1',
+        source: LyricsSource.localLrc,
+        rawContent: raw,
+      );
+
+      expect(data.isSynced, isTrue);
+      expect(data.lines.length, 4);
+      expect(data.lines[0].timeMs, 12500);
+      expect(data.lines[1].timeMs, 16000);
+      expect(data.lines[2].timeMs, 20100);
+      expect(data.lines[3].timeMs, 62250);
+
+      expect(LrcParser.activeLineIndex(data.lines, 10000), -1);
+      expect(LrcParser.activeLineIndex(data.lines, 16000), 1);
+      expect(LrcParser.activeLineIndex(data.lines, 65000), 3);
+    });
+
+    test('falls back cleanly to plain lyrics when no timestamps exist', () {
+      final data = LrcParser.parse(
+        trackId: 't2',
+        source: LyricsSource.embedded,
+        rawContent: 'Line one\nLine two',
+      );
+      expect(data.isSynced, isFalse);
+      expect(data.hasLyrics, isTrue);
+      expect(data.plainText, 'Line one\nLine two');
+    });
+  });
+}

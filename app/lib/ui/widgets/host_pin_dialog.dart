@@ -1,0 +1,216 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../audio/dual_deck_orchestrator.dart';
+import '../core/jukebox_themes.dart';
+
+/// Host Settings & PIN Administration Dialog.
+class HostSettingsDialog extends StatefulWidget {
+  const HostSettingsDialog({
+    super.key,
+    required this.orchestrator,
+  });
+
+  final DualDeckOrchestrator orchestrator;
+
+  @override
+  State<HostSettingsDialog> createState() => _HostSettingsDialogState();
+}
+
+class _HostSettingsDialogState extends State<HostSettingsDialog> {
+  final TextEditingController _pinController = TextEditingController();
+  String? _pinError;
+
+  @override
+  void dispose() {
+    _pinController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return ListenableBuilder(
+      listenable: widget.orchestrator,
+      builder: (context, _) {
+        final snap = widget.orchestrator.snapshot;
+        return AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                snap.hostPinUnlocked ? Icons.tune : Icons.lock_outline,
+                color: p.accent,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                'Jukebox Settings & Host PIN',
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!snap.canHostControl) ...[
+                    Text(
+                      'Host controls are locked. Enter PIN to unlock:',
+                      style: TextStyle(color: p.textSecondary, fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _pinController,
+                            obscureText: true,
+                            decoration: InputDecoration(
+                              hintText: 'Enter Host PIN',
+                              errorText: _pinError,
+                              filled: true,
+                              fillColor: p.raised,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton(
+                          onPressed: () {
+                            final ok = widget.orchestrator.unlockHostPin(
+                              _pinController.text.trim(),
+                            );
+                            if (!ok) {
+                              setState(() => _pinError = 'Incorrect PIN');
+                            } else {
+                              _pinController.clear();
+                              setState(() => _pinError = null);
+                            }
+                          },
+                          child: const Text('Unlock'),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
+                    Text(
+                      'Blendover Crossfade Duration: ${snap.blendDurationSec.toStringAsFixed(1)}s',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Slider(
+                      value: snap.blendDurationSec,
+                      min: 2.0,
+                      max: 12.0,
+                      divisions: 20,
+                      label: '${snap.blendDurationSec.toStringAsFixed(1)}s',
+                      onChanged: widget.orchestrator.setBlendDuration,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Subtle Bass EQ Sweep'),
+                      subtitle: const Text(
+                        'Gently rolls off outgoing bass during final overlap',
+                      ),
+                      value: snap.eqSweepEnabled,
+                      onChanged: widget.orchestrator.setEqSweepEnabled,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Auto-DJ Fallback'),
+                      subtitle: const Text(
+                        'Automatically pick tracks when queue empties',
+                      ),
+                      value: snap.autoDjEnabled,
+                      onChanged: widget.orchestrator.setAutoDjEnabled,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Online Synced Lyrics (LRCLIB)'),
+                      subtitle: const Text(
+                        'Fallback lookup when embedded or .lrc tags are missing',
+                      ),
+                      value: snap.onlineLyricsEnabled,
+                      onChanged: widget.orchestrator.setOnlineLyricsEnabled,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Allow Guest Phone Uploads'),
+                      subtitle: const Text(
+                        'Accept MP3/FLAC/M4A/OGG/WAV over QR Web UI',
+                      ),
+                      value: snap.guestUploadsEnabled,
+                      onChanged: widget.orchestrator.setGuestUploadsEnabled,
+                    ),
+                    const Divider(height: 24),
+                    Text(
+                      'Host PIN Protection (optional)',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _pinController,
+                            obscureText: true,
+                            decoration: InputDecoration(
+                              hintText: snap.hostPinEnabled
+                                  ? 'New PIN (empty removes PIN)'
+                                  : 'Set 4-6 digit Host PIN',
+                              filled: true,
+                              fillColor: p.raised,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        OutlinedButton(
+                          onPressed: () {
+                            widget.orchestrator.configureHostPin(
+                              _pinController.text.trim(),
+                            );
+                            _pinController.clear();
+                          },
+                          child: Text(
+                            snap.hostPinEnabled ? 'Update PIN' : 'Set PIN',
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (snap.hostPinEnabled) ...[
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: widget.orchestrator.lockHostPin,
+                        icon: const Icon(Icons.lock_outline, size: 16),
+                        label: const Text('Lock Host Controls Now'),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text('Done', style: TextStyle(color: p.accent)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

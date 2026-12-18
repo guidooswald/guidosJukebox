@@ -4,7 +4,7 @@ A cross-platform, local-first collaborative jukebox that plays music from a dyna
 
 **Target platforms:** Windows, macOS, and Android tablets (Host or Thin Remote), plus zero-install browser views for guest phones and TV `/stage` displays.
 
-> **Status:** Specification & Architecture Design Baseline Complete (ready for Milestone 1 implementation).
+> **Status:** Windows v0.1 Release Build Available (`app/`); macOS & Android tablet builds next.
 
 ---
 

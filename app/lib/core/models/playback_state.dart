@@ -1,0 +1,128 @@
+import 'lyrics_data.dart';
+import 'queue_entry.dart';
+import 'track.dart';
+
+/// Active playback deck slot.
+enum DeckSlot { deckA, deckB }
+
+/// Built-in 60fps visualizer presets.
+enum VisualizerPreset {
+  studioSpectrum('Studio Spectrum'),
+  oscilloscopeWave('Oscilloscope'),
+  turntableHalo('Turntable Halo');
+
+  const VisualizerPreset(this.label);
+  final String label;
+}
+
+/// Immutable UI & server snapshot of the jukebox playback state.
+class PlaybackSnapshot {
+  const PlaybackSnapshot({
+    this.activeDeck = DeckSlot.deckA,
+    this.currentTrack,
+    this.currentRequestedBy,
+    this.nextTrack,
+    this.positionMs = 0,
+    this.durationMs = 0,
+    this.isPlaying = false,
+    this.isBlending = false,
+    this.blendProgress = 0.0,
+    this.volume = 0.85,
+    this.blendDurationSec = 6.0,
+    this.eqSweepEnabled = true,
+    this.autoDjEnabled = true,
+    this.onlineLyricsEnabled = true,
+    this.guestUploadsEnabled = true,
+    this.activePreset = VisualizerPreset.studioSpectrum,
+    this.isStageMode = false,
+    this.hostPinEnabled = false,
+    this.hostPinUnlocked = true,
+    this.currentLyrics,
+    this.incomingLyrics,
+    this.queue = const [],
+  });
+
+  final DeckSlot activeDeck;
+  final Track? currentTrack;
+  final String? currentRequestedBy;
+  final Track? nextTrack;
+  final int positionMs;
+  final int durationMs;
+  final bool isPlaying;
+  final bool isBlending;
+  final double blendProgress;
+  final double volume;
+  final double blendDurationSec;
+  final bool eqSweepEnabled;
+  final bool autoDjEnabled;
+  final bool onlineLyricsEnabled;
+  final bool guestUploadsEnabled;
+  final VisualizerPreset activePreset;
+  final bool isStageMode;
+  final bool hostPinEnabled;
+  final bool hostPinUnlocked;
+  final LyricsData? currentLyrics;
+  final LyricsData? incomingLyrics;
+  final List<QueueEntry> queue;
+
+  bool get canHostControl => !hostPinEnabled || hostPinUnlocked;
+
+  PlaybackSnapshot copyWith({
+    DeckSlot? activeDeck,
+    Track? currentTrack,
+    bool clearCurrentTrack = false,
+    String? currentRequestedBy,
+    Track? nextTrack,
+    bool clearNextTrack = false,
+    int? positionMs,
+    int? durationMs,
+    bool? isPlaying,
+    bool? isBlending,
+    double? blendProgress,
+    double? volume,
+    double? blendDurationSec,
+    bool? eqSweepEnabled,
+    bool? autoDjEnabled,
+    bool? onlineLyricsEnabled,
+    bool? guestUploadsEnabled,
+    VisualizerPreset? activePreset,
+    bool? isStageMode,
+    bool? hostPinEnabled,
+    bool? hostPinUnlocked,
+    LyricsData? currentLyrics,
+    bool clearCurrentLyrics = false,
+    LyricsData? incomingLyrics,
+    bool clearIncomingLyrics = false,
+    List<QueueEntry>? queue,
+  }) {
+    return PlaybackSnapshot(
+      activeDeck: activeDeck ?? this.activeDeck,
+      currentTrack:
+          clearCurrentTrack ? null : (currentTrack ?? this.currentTrack),
+      currentRequestedBy: clearCurrentTrack
+          ? null
+          : (currentRequestedBy ?? this.currentRequestedBy),
+      nextTrack: clearNextTrack ? null : (nextTrack ?? this.nextTrack),
+      positionMs: positionMs ?? this.positionMs,
+      durationMs: durationMs ?? this.durationMs,
+      isPlaying: isPlaying ?? this.isPlaying,
+      isBlending: isBlending ?? this.isBlending,
+      blendProgress: blendProgress ?? this.blendProgress,
+      volume: volume ?? this.volume,
+      blendDurationSec: blendDurationSec ?? this.blendDurationSec,
+      eqSweepEnabled: eqSweepEnabled ?? this.eqSweepEnabled,
+      autoDjEnabled: autoDjEnabled ?? this.autoDjEnabled,
+      onlineLyricsEnabled: onlineLyricsEnabled ?? this.onlineLyricsEnabled,
+      guestUploadsEnabled: guestUploadsEnabled ?? this.guestUploadsEnabled,
+      activePreset: activePreset ?? this.activePreset,
+      isStageMode: isStageMode ?? this.isStageMode,
+      hostPinEnabled: hostPinEnabled ?? this.hostPinEnabled,
+      hostPinUnlocked: hostPinUnlocked ?? this.hostPinUnlocked,
+      currentLyrics:
+          clearCurrentLyrics ? null : (currentLyrics ?? this.currentLyrics),
+      incomingLyrics:
+          clearIncomingLyrics ? null : (incomingLyrics ?? this.incomingLyrics),
+      queue: queue ?? this.queue,
+    );
+  }
+}

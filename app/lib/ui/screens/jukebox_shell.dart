@@ -1,0 +1,1024 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+
+import '../../audio/dual_deck_orchestrator.dart';
+import '../../core/models/playback_state.dart';
+import '../../core/models/track.dart';
+import '../../data/jukebox_database.dart';
+import '../../data/library_scanner.dart';
+import '../../server/lan_server.dart';
+import '../core/jukebox_themes.dart';
+import '../core/turntable_icon_painter.dart';
+import '../widgets/audio_visualizer.dart';
+import '../widgets/host_pin_dialog.dart';
+import '../widgets/lyrics_panel.dart';
+import '../widgets/qr_join_dialog.dart';
+
+/// Main Jukebox Shell: Split Kiosk View + Party Stage Fullscreen Mode.
+class JukeboxShell extends StatefulWidget {
+  const JukeboxShell({
+    super.key,
+    required this.database,
+    required this.scanner,
+    required this.orchestrator,
+    required this.lanServer,
+    required this.activePalette,
+    required this.onSelectTheme,
+  });
+
+  final JukeboxDatabase database;
+  final LibraryScanner scanner;
+  final DualDeckOrchestrator orchestrator;
+  final LanServer lanServer;
+  final JukeboxPalette activePalette;
+  final ValueChanged<String> onSelectTheme;
+
+  @override
+  State<JukeboxShell> createState() => _JukeboxShellState();
+}
+
+class _JukeboxShellState extends State<JukeboxShell> {
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  List<Track> _libraryResults = [];
+  bool _isScanning = false;
+  String? _scanBanner;
+  int _rightTab = 0; // 0 = Up Next Queue, 1 = Library Browser
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshSearch();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  void _refreshSearch() {
+    setState(() {
+      _libraryResults = widget.database.searchTracks(
+        _searchController.text,
+        limit: 200,
+      );
+    });
+  }
+
+  Future<void> _pickAndScanFolder() async {
+    final dirUri = await FilePicker.pickDirectory(
+      dialogTitle: 'Select Music Folder to Index',
+    );
+    if (dirUri == null) return;
+    final folderPath = dirUri.toFilePath();
+    await _scanFolderPath(folderPath);
+  }
+
+  Future<void> _scanWindowsMusicFolder() async {
+    final home = Platform.environment['USERPROFILE'];
+    if (home == null) return;
+    final musicDir = p.join(home, 'Music');
+    if (!Directory(musicDir).existsSync()) {
+      _showToast('Windows Music folder not found at $musicDir');
+      return;
+    }
+    await _scanFolderPath(musicDir);
+  }
+
+  Future<void> _scanFolderPath(String folderPath) async {
+    if (_isScanning) return;
+    setState(() {
+      _isScanning = true;
+      _scanBanner = 'Scanning $folderPath...';
+    });
+    try {
+      final total = await widget.scanner.scanFolders(
+        [folderPath],
+        onProgress: (prog) {
+          if (!mounted) return;
+          setState(() {
+            _scanBanner =
+                'Scanning ${prog.scannedFiles}/${prog.totalFiles} files (${prog.indexedTracks} indexed)';
+          });
+        },
+      );
+      _refreshSearch();
+      setState(() => _rightTab = 1);
+      _showToast('Indexed $total tracks from library.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isScanning = false;
+          _scanBanner = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _enqueueFromKiosk(Track track) async {
+    final res = await widget.orchestrator.enqueueTrack(
+      track: track,
+      guestId: 'kiosk',
+      guestName: 'Kiosk',
+    );
+    if (!res.accepted && res.rejectionReason != null) {
+      _showToast(res.rejectionReason!);
+    } else {
+      _showToast('Queued "${track.title}"');
+    }
+  }
+
+  void _showToast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  String _formatDuration(int ms) {
+    final totalSec = (ms / 1000).floor().clamp(0, 86400);
+    final m = (totalSec ~/ 60).toString().padLeft(2, '0');
+    final s = (totalSec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+          _searchFocus.requestFocus();
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (widget.orchestrator.snapshot.isStageMode) {
+            widget.orchestrator.setStageMode(false);
+          }
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: ListenableBuilder(
+          listenable: widget.orchestrator,
+          builder: (context, _) {
+            final snap = widget.orchestrator.snapshot;
+            if (snap.isStageMode) {
+              return _buildStageMode(pal, snap);
+            }
+            return Scaffold(
+              backgroundColor: pal.canvas,
+              body: Column(
+                children: [
+                  _buildTopBar(pal, snap),
+                  if (_scanBanner != null)
+                    Container(
+                      width: double.infinity,
+                      color: pal.raised,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: pal.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            _scanBanner!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: pal.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            flex: 6,
+                            child: _buildNowPlayingPane(pal, snap),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            flex: 4,
+                            child: _buildRightPanel(pal, snap),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar(JukeboxPalette pal, PlaybackSnapshot snap) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+      decoration: BoxDecoration(
+        color: pal.surface,
+        border: Border(bottom: BorderSide(color: pal.border)),
+      ),
+      child: Row(
+        children: [
+          TurntableIcon(
+            size: 30,
+            isDark: pal.isDark,
+            accentColor: pal.accent,
+          ),
+          const SizedBox(width: 10),
+          Text(
+            "Guido's Jukebox",
+            style: TextStyle(
+              color: pal.textPrimary,
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(width: 18),
+          Expanded(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: SizedBox(
+                height: 36,
+                child: TextField(
+                  controller: _searchController,
+                  focusNode: _searchFocus,
+                  onChanged: (_) {
+                    _refreshSearch();
+                    if (_rightTab != 1 && _searchController.text.isNotEmpty) {
+                      setState(() => _rightTab = 1);
+                    }
+                  },
+                  style: TextStyle(fontSize: 13, color: pal.textPrimary),
+                  decoration: InputDecoration(
+                    hintText: 'Search tracks, artists, albums... (Ctrl+K)',
+                    hintStyle: TextStyle(fontSize: 12.5, color: pal.textMuted),
+                    prefixIcon: Icon(
+                      Icons.search,
+                      size: 18,
+                      color: pal.textMuted,
+                    ),
+                    suffixIcon: _searchController.text.isNotEmpty
+                        ? IconButton(
+                            icon: Icon(
+                              Icons.close,
+                              size: 16,
+                              color: pal.textMuted,
+                            ),
+                            onPressed: () {
+                              _searchController.clear();
+                              _refreshSearch();
+                            },
+                          )
+                        : null,
+                    contentPadding: EdgeInsets.zero,
+                    filled: true,
+                    fillColor: pal.raised,
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: pal.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: pal.accent),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          OutlinedButton.icon(
+            onPressed: _isScanning ? null : _pickAndScanFolder,
+            icon: const Icon(Icons.folder_open, size: 16),
+            label: const Text('Add Folder'),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: _isScanning ? null : _scanWindowsMusicFolder,
+            icon: const Icon(Icons.library_music_outlined, size: 16),
+            label: const Text('Scan Music'),
+          ),
+          const SizedBox(width: 8),
+          PopupMenuButton<String>(
+            tooltip: 'Switch Color Scheme',
+            onSelected: widget.onSelectTheme,
+            itemBuilder: (context) => [
+              const PopupMenuItem<String>(
+                enabled: false,
+                child: Text(
+                  'DARK SCHEMES',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+              ),
+              ...JukeboxThemes.all.where((t) => t.isDark).map(_themeMenuItem),
+              const PopupMenuDivider(),
+              const PopupMenuItem<String>(
+                enabled: false,
+                child: Text(
+                  'BRIGHT SCHEMES',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+              ),
+              ...JukeboxThemes.all.where((t) => !t.isDark).map(_themeMenuItem),
+            ],
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: pal.raised,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: pal.border),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: pal.accent,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    pal.name,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: pal.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(Icons.expand_more, size: 16, color: pal.textSecondary),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: () {
+              showDialog<void>(
+                context: context,
+                builder: (_) => QrJoinDialog(
+                  lanUrl: widget.lanServer.lanUrl,
+                  stageUrl: widget.lanServer.stageUrl,
+                  connectedGuests: widget.lanServer.connectedGuestCount,
+                  uploadsEnabled: snap.guestUploadsEnabled,
+                ),
+              );
+            },
+            icon: const Icon(Icons.qr_code_2, size: 16),
+            label: const Text('Guest QR'),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: () => widget.orchestrator.setStageMode(true),
+            icon: const Icon(Icons.fullscreen, size: 16),
+            label: const Text('Stage'),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            onPressed: () {
+              showDialog<void>(
+                context: context,
+                builder: (_) =>
+                    HostSettingsDialog(orchestrator: widget.orchestrator),
+              );
+            },
+            icon: Icon(
+              snap.canHostControl ? Icons.tune : Icons.lock_outline,
+              size: 16,
+            ),
+            label: Text(snap.hostPinEnabled && !snap.hostPinUnlocked
+                ? 'Unlock PIN'
+                : 'Settings'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  PopupMenuItem<String> _themeMenuItem(JukeboxPalette theme) {
+    final active = theme.id == widget.activePalette.id;
+    return PopupMenuItem<String>(
+      value: theme.id,
+      child: Row(
+        children: [
+          Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(
+              color: theme.accent,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(theme.name)),
+          if (active) const Icon(Icons.check, size: 16),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNowPlayingPane(JukeboxPalette pal, PlaybackSnapshot snap) {
+    final track = snap.currentTrack;
+    final dur = snap.durationMs > 0 ? snap.durationMs : 1;
+    final pos = snap.positionMs.clamp(0, dur);
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: pal.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _buildArtworkBox(pal, track, 88),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        _pill(
+                          pal,
+                          snap.isBlending
+                              ? 'BLENDING ${(snap.blendProgress * 100).round()}%'
+                              : (snap.activeDeck == DeckSlot.deckA
+                                  ? 'DECK A'
+                                  : 'DECK B'),
+                          highlighted: true,
+                        ),
+                        const SizedBox(width: 8),
+                        if (snap.currentRequestedBy != null)
+                          _pill(pal, 'By ${snap.currentRequestedBy}'),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      track?.title ?? 'No track playing',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: pal.textPrimary,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      track?.displaySubtitle ??
+                          'Click "Scan Music" or "Add Folder" to load tracks',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: pal.textSecondary, fontSize: 13.5),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'AUDIO VISUALIZER',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.7,
+                  color: pal.textMuted,
+                ),
+              ),
+              SegmentedButton<VisualizerPreset>(
+                showSelectedIcon: false,
+                segments: VisualizerPreset.values
+                    .map(
+                      (p) => ButtonSegment<VisualizerPreset>(
+                        value: p,
+                        label: Text(
+                          p.label,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                selected: {snap.activePreset},
+                onSelectionChanged: (set) =>
+                    widget.orchestrator.setVisualizerPreset(set.first),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          AudioVisualizer(
+            frameListenable: widget.orchestrator.audioEngine.frameNotifier,
+            preset: snap.activePreset,
+            isPlaying: snap.isPlaying,
+            height: 165,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'SONG LYRICS',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.7,
+              color: pal.textMuted,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: pal.canvas,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: pal.border),
+              ),
+              child: LyricsPanel(
+                lyrics: snap.currentLyrics,
+                positionMs: snap.positionMs,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Slider(
+            value: pos.toDouble(),
+            min: 0,
+            max: dur.toDouble(),
+            onChanged: track == null
+                ? null
+                : (v) => widget.orchestrator.seekTo(v.round()),
+          ),
+          Row(
+            children: [
+              Text(
+                _formatDuration(snap.positionMs),
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  color: pal.textSecondary,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Blend: ${snap.blendDurationSec.toStringAsFixed(1)}s Equal-Power',
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11.5,
+                  color: pal.textMuted,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                _formatDuration(snap.durationMs),
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  color: pal.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              FilledButton.icon(
+                onPressed: widget.orchestrator.togglePlayPause,
+                icon: Icon(snap.isPlaying ? Icons.pause : Icons.play_arrow),
+                label: Text(snap.isPlaying ? 'Pause' : 'Play'),
+              ),
+              const SizedBox(width: 10),
+              OutlinedButton.icon(
+                onPressed: snap.canHostControl
+                    ? () => widget.orchestrator.blendNext(manualSkip: true)
+                    : null,
+                icon: const Icon(Icons.skip_next),
+                label: const Text('Blend Next'),
+              ),
+              const Spacer(),
+              Icon(Icons.volume_up, size: 18, color: pal.textSecondary),
+              SizedBox(
+                width: 140,
+                child: Slider(
+                  value: snap.volume,
+                  min: 0,
+                  max: 1,
+                  onChanged: snap.canHostControl
+                      ? widget.orchestrator.setVolume
+                      : null,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRightPanel(JukeboxPalette pal, PlaybackSnapshot snap) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: pal.border),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SegmentedButton<int>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment<int>(
+                      value: 0,
+                      label: Text('Up Next (${snap.queue.length})'),
+                    ),
+                    ButtonSegment<int>(
+                      value: 1,
+                      label: Text('Library (${_libraryResults.length})'),
+                    ),
+                  ],
+                  selected: {_rightTab},
+                  onSelectionChanged: (s) => setState(() => _rightTab = s.first),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Expanded(
+            child: _rightTab == 0
+                ? _buildQueueList(pal, snap)
+                : _buildLibraryList(pal),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQueueList(JukeboxPalette pal, PlaybackSnapshot snap) {
+    if (snap.queue.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.queue_music, size: 40, color: pal.textMuted),
+            const SizedBox(height: 10),
+            Text(
+              'Queue is empty',
+              style: TextStyle(
+                color: pal.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              snap.autoDjEnabled
+                  ? 'Auto-DJ will pick the next track automatically, or add one from Library / QR.'
+                  : 'Switch to Library or scan the Guest QR code to add tracks.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: pal.textMuted, fontSize: 12.5),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.separated(
+      itemCount: snap.queue.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final entry = snap.queue[index];
+        final voted = entry.voterIds.contains('kiosk');
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: pal.raised,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: pal.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: pal.surface,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: pal.border),
+                ),
+                child: Text(
+                  '${index + 1}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: pal.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      entry.track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: pal.textPrimary,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${entry.track.artist} • ${entry.guestName} (R${entry.roundIndex})',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: pal.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              OutlinedButton(
+                onPressed: () => widget.orchestrator.toggleVote(
+                  entryId: entry.id,
+                  guestId: 'kiosk',
+                ),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  side: BorderSide(color: voted ? pal.accent : pal.border),
+                ),
+                child: Text(
+                  '▲ ${entry.voteScore}',
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    color: voted ? pal.accent : pal.textPrimary,
+                  ),
+                ),
+              ),
+              if (snap.canHostControl) ...[
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Remove from queue',
+                  icon: Icon(Icons.close, size: 16, color: pal.textMuted),
+                  onPressed: () =>
+                      widget.orchestrator.removeQueueEntry(entry.id),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildLibraryList(JukeboxPalette pal) {
+    if (_libraryResults.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.library_music_outlined, size: 40, color: pal.textMuted),
+            const SizedBox(height: 10),
+            Text(
+              'No tracks indexed yet',
+              style: TextStyle(
+                color: pal.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _scanWindowsMusicFolder,
+              icon: const Icon(Icons.folder_copy_outlined, size: 16),
+              label: const Text('Scan Windows Music Folder'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.separated(
+      itemCount: _libraryResults.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final track = _libraryResults[index];
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: pal.raised,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: pal.border),
+          ),
+          child: Row(
+            children: [
+              _buildArtworkBox(pal, track, 40),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: pal.textPrimary,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    Text(
+                      track.displaySubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: pal.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Play / Blend Now',
+                icon: Icon(Icons.play_circle_outline, color: pal.textSecondary),
+                onPressed: () =>
+                    widget.orchestrator.playTrackNow(track, requestedBy: 'Kiosk'),
+              ),
+              FilledButton(
+                onPressed: () => _enqueueFromKiosk(track),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: const Text('Queue', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildStageMode(JukeboxPalette pal, PlaybackSnapshot snap) {
+    final track = snap.currentTrack;
+    return Scaffold(
+      backgroundColor: pal.canvas,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Opacity(
+                opacity: 0.48,
+                child: AudioVisualizer(
+                  frameListenable: widget.orchestrator.audioEngine.frameNotifier,
+                  preset: snap.activePreset,
+                  isPlaying: snap.isPlaying,
+                  height: double.infinity,
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      _buildArtworkBox(pal, track, 74),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              track?.title ?? "Guido's Jukebox",
+                              style: TextStyle(
+                                color: pal.textPrimary,
+                                fontSize: 26,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              track?.displaySubtitle ?? 'Party Stage Mode',
+                              style: TextStyle(
+                                color: pal.textSecondary,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (snap.nextTrack != null)
+                        _pill(pal, 'Up Next: ${snap.nextTrack!.title}'),
+                      const SizedBox(width: 12),
+                      OutlinedButton.icon(
+                        onPressed: () => widget.orchestrator.setStageMode(false),
+                        icon: const Icon(Icons.fullscreen_exit, size: 18),
+                        label: const Text('Exit Stage (Esc)'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  Expanded(
+                    child: LyricsPanel(
+                      lyrics: snap.currentLyrics,
+                      positionMs: snap.positionMs,
+                      stageMode: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildArtworkBox(JukeboxPalette pal, Track? track, double size) {
+    final path = track?.artworkPath;
+    if (path != null && File(path).existsSync()) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.file(
+          File(path),
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
+    return Container(
+      width: size,
+      height: size,
+      padding: EdgeInsets.all(size * 0.14),
+      decoration: BoxDecoration(
+        color: pal.raised,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: pal.border),
+      ),
+      child: TurntableIcon(
+        size: size * 0.72,
+        isDark: pal.isDark,
+        accentColor: pal.accent,
+      ),
+    );
+  }
+
+  Widget _pill(JukeboxPalette pal, String text, {bool highlighted = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: highlighted ? pal.accent.withValues(alpha: 0.15) : pal.raised,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: highlighted ? pal.accent : pal.border),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          fontFamily: 'monospace',
+          fontWeight: FontWeight.w700,
+          color: highlighted ? pal.accent : pal.textSecondary,
+        ),
+      ),
+    );
+  }
+}

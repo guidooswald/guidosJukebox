@@ -1,0 +1,197 @@
+import 'dart:math';
+
+import '../core/models/queue_entry.dart';
+import '../core/models/track.dart';
+
+/// Result returned when attempting to enqueue a track.
+class EnqueueResult {
+  const EnqueueResult._({
+    required this.accepted,
+    this.entry,
+    this.rejectionReason,
+  });
+
+  const EnqueueResult.accepted(QueueEntry entry)
+      : this._(accepted: true, entry: entry);
+
+  const EnqueueResult.rejected(String reason)
+      : this._(accepted: false, rejectionReason: reason);
+
+  final bool accepted;
+  final QueueEntry? entry;
+  final String? rejectionReason;
+}
+
+/// Implements ADR-006: Fair Round-Robin per guest, upvote priority, duplicate cooldown, and Auto-DJ fallback.
+class QueueGovernanceEngine {
+  QueueGovernanceEngine({
+    this.cooldownDuration = const Duration(minutes: 45),
+    Random? random,
+  }) : _random = random ?? Random();
+
+  final Duration cooldownDuration;
+  final Random _random;
+
+  final List<QueueEntry> _entries = [];
+  final Map<String, int> _recentPlayedAtMs = {};
+  int _currentRound = 1;
+  int _idCounter = 1;
+
+  List<QueueEntry> get entries => List.unmodifiable(_entries);
+  int get currentRound => _currentRound;
+
+  /// Enqueues a track for [guestId]/[guestName] using fair round-robin scheduling.
+  EnqueueResult enqueue({
+    required Track track,
+    required String guestId,
+    required String guestName,
+    bool bypassCooldown = false,
+    int? nowMs,
+  }) {
+    final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+
+    final alreadyQueued =
+        _entries.any((e) => !e.isAutoDj && e.track.id == track.id);
+    if (alreadyQueued && !bypassCooldown) {
+      return EnqueueResult.rejected(
+        '"${track.title}" is already in the queue.',
+      );
+    }
+
+    final lastPlayed = _recentPlayedAtMs[track.id];
+    if (lastPlayed != null && !bypassCooldown) {
+      final elapsed = timestamp - lastPlayed;
+      if (elapsed < cooldownDuration.inMilliseconds) {
+        final minsLeft =
+            ((cooldownDuration.inMilliseconds - elapsed) / 60000).ceil();
+        return EnqueueResult.rejected(
+          '"${track.title}" was played recently (cooldown: ${minsLeft}m left).',
+        );
+      }
+    }
+
+    // Any real guest request immediately clears Auto-DJ placeholder entries.
+    _entries.removeWhere((e) => e.isAutoDj);
+
+    var guestLastRound = _currentRound - 1;
+    for (final existing in _entries) {
+      if (existing.guestId == guestId && existing.roundIndex > guestLastRound) {
+        guestLastRound = existing.roundIndex;
+      }
+    }
+    final assignedRound = max(_currentRound, guestLastRound + 1);
+
+    final entry = QueueEntry(
+      id: 'q_${_idCounter++}',
+      track: track,
+      guestId: guestId,
+      guestName: guestName,
+      roundIndex: assignedRound,
+      voteScore: 0,
+      voterIds: <String>{},
+      isAutoDj: false,
+      createdAtMs: timestamp,
+    );
+
+    _entries.add(entry);
+    _sortEntries();
+    return EnqueueResult.accepted(entry);
+  }
+
+  /// Toggles an upvote for [entryId] from [guestId].
+  bool toggleVote({required String entryId, required String guestId}) {
+    final index = _entries.indexWhere((e) => e.id == entryId);
+    if (index < 0) return false;
+
+    final existing = _entries[index];
+    final nextVoters = Set<String>.from(existing.voterIds);
+    final int nextScore;
+    if (nextVoters.contains(guestId)) {
+      nextVoters.remove(guestId);
+      nextScore = existing.voteScore - 1;
+    } else {
+      nextVoters.add(guestId);
+      nextScore = existing.voteScore + 1;
+    }
+
+    _entries[index] = existing.copyWith(
+      voteScore: nextScore,
+      voterIds: nextVoters,
+    );
+    _sortEntries();
+    return true;
+  }
+
+  /// Removes a queued entry (typically gated behind Host PIN).
+  bool removeEntry(String entryId) {
+    final before = _entries.length;
+    _entries.removeWhere((e) => e.id == entryId);
+    return _entries.length != before;
+  }
+
+  /// Records a track as started/played for cooldown tracking.
+  void markTrackPlayed(String trackId, {int? nowMs}) {
+    _recentPlayedAtMs[trackId] =
+        nowMs ?? DateTime.now().millisecondsSinceEpoch;
+  }
+
+  /// Pops the next entry to play, or picks an Auto-DJ track from [library] if empty.
+  QueueEntry? popNext({
+    required List<Track> library,
+    required bool autoDjEnabled,
+    String? excludeTrackId,
+    int? nowMs,
+  }) {
+    final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+
+    if (_entries.isNotEmpty) {
+      final next = _entries.removeAt(0);
+      if (_entries.isNotEmpty && !_entries.first.isAutoDj) {
+        _currentRound = max(_currentRound, _entries.first.roundIndex);
+      }
+      markTrackPlayed(next.track.id, nowMs: timestamp);
+      return next;
+    }
+
+    if (!autoDjEnabled || library.isEmpty) return null;
+
+    final candidates = library.where((t) {
+      if (t.id == excludeTrackId) return false;
+      final last = _recentPlayedAtMs[t.id];
+      if (last == null) return true;
+      return timestamp - last >= cooldownDuration.inMilliseconds;
+    }).toList();
+
+    final pool = candidates.isNotEmpty
+        ? candidates
+        : library.where((t) => t.id != excludeTrackId).toList();
+    final finalPool = pool.isNotEmpty ? pool : library;
+    final chosen = finalPool[_random.nextInt(finalPool.length)];
+    markTrackPlayed(chosen.id, nowMs: timestamp);
+
+    return QueueEntry(
+      id: 'autodj_${_idCounter++}',
+      track: chosen,
+      guestId: 'auto_dj',
+      guestName: 'Auto-DJ',
+      roundIndex: _currentRound,
+      voteScore: 0,
+      voterIds: const <String>{},
+      isAutoDj: true,
+      createdAtMs: timestamp,
+    );
+  }
+
+  void _sortEntries() {
+    _entries.sort((a, b) {
+      if (a.isAutoDj != b.isAutoDj) return a.isAutoDj ? 1 : -1;
+      if (a.roundIndex != b.roundIndex) {
+        return a.roundIndex.compareTo(b.roundIndex);
+      }
+      if (a.voteScore != b.voteScore) {
+        return b.voteScore.compareTo(a.voteScore);
+      }
+      return a.createdAtMs.compareTo(b.createdAtMs);
+    });
+  }
+}

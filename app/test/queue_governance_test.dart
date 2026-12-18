@@ -1,0 +1,107 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:guidos_jukebox/core/models/track.dart';
+import 'package:guidos_jukebox/domain/queue_governance_engine.dart';
+
+Track _track(String id, String title) => Track(
+      id: id,
+      filePath: 'C:/music/$id.mp3',
+      title: title,
+      artist: 'Artist',
+      album: 'Album',
+      genre: 'Electronic',
+      durationMs: 200000,
+      addedAtMs: 1000,
+    );
+
+void main() {
+  group('QueueGovernanceEngine', () {
+    test('interleaves requests fairly per guest via round-robin', () {
+      final engine = QueueGovernanceEngine();
+      final t1 = _track('t1', 'Alice 1');
+      final t2 = _track('t2', 'Alice 2');
+      final t3 = _track('t3', 'Alice 3');
+      final t4 = _track('t4', 'Bob 1');
+
+      engine.enqueue(track: t1, guestId: 'alice', guestName: 'Alice', nowMs: 100);
+      engine.enqueue(track: t2, guestId: 'alice', guestName: 'Alice', nowMs: 200);
+      engine.enqueue(track: t3, guestId: 'alice', guestName: 'Alice', nowMs: 300);
+      engine.enqueue(track: t4, guestId: 'bob', guestName: 'Bob', nowMs: 400);
+
+      final orderedTitles = engine.entries.map((e) => e.track.title).toList();
+      expect(orderedTitles, ['Alice 1', 'Bob 1', 'Alice 2', 'Alice 3']);
+    });
+
+    test('orders higher-voted tracks first within the same round', () {
+      final engine = QueueGovernanceEngine();
+      final t1 = _track('t1', 'Song A');
+      final t2 = _track('t2', 'Song B');
+
+      engine.enqueue(track: t1, guestId: 'alice', guestName: 'Alice', nowMs: 100);
+      final resB = engine.enqueue(
+        track: t2,
+        guestId: 'bob',
+        guestName: 'Bob',
+        nowMs: 200,
+      );
+
+      engine.toggleVote(entryId: resB.entry!.id, guestId: 'charlie');
+      expect(engine.entries.first.track.title, 'Song B');
+      expect(engine.entries.first.voteScore, 1);
+    });
+
+    test('enforces duplicate & recent-play cooldown unless bypassed', () {
+      final engine = QueueGovernanceEngine(
+        cooldownDuration: const Duration(minutes: 45),
+      );
+      final t1 = _track('t1', 'Hit Song');
+
+      final first = engine.enqueue(
+        track: t1,
+        guestId: 'alice',
+        guestName: 'Alice',
+        nowMs: 1000,
+      );
+      expect(first.accepted, isTrue);
+
+      final dupInQueue = engine.enqueue(
+        track: t1,
+        guestId: 'bob',
+        guestName: 'Bob',
+        nowMs: 2000,
+      );
+      expect(dupInQueue.accepted, isFalse);
+
+      engine.popNext(library: [t1], autoDjEnabled: false, nowMs: 3000);
+      final recentPlay = engine.enqueue(
+        track: t1,
+        guestId: 'bob',
+        guestName: 'Bob',
+        nowMs: 4000,
+      );
+      expect(recentPlay.accepted, isFalse);
+
+      final bypassed = engine.enqueue(
+        track: t1,
+        guestId: 'kiosk',
+        guestName: 'Kiosk',
+        bypassCooldown: true,
+        nowMs: 5000,
+      );
+      expect(bypassed.accepted, isTrue);
+    });
+
+    test('falls back to Auto-DJ when queue empties', () {
+      final engine = QueueGovernanceEngine();
+      final lib = [_track('t1', 'Track 1'), _track('t2', 'Track 2')];
+
+      final auto = engine.popNext(
+        library: lib,
+        autoDjEnabled: true,
+        excludeTrackId: 't1',
+      );
+      expect(auto, isNotNull);
+      expect(auto!.isAutoDj, isTrue);
+      expect(auto.track.id, 't2');
+    });
+  });
+}

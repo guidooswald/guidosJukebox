@@ -1,0 +1,421 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as shelf_io;
+import 'package:shelf_web_socket/shelf_web_socket.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import '../audio/dual_deck_orchestrator.dart';
+import '../core/models/track.dart';
+import '../data/jukebox_database.dart';
+import '../data/library_scanner.dart';
+import 'embedded_web_pages.dart';
+
+/// Embedded LAN HTTP + WebSocket server serving Guest QR UI (`/`), `/stage`, REST API, and uploads.
+class LanServer {
+  LanServer({
+    required this.database,
+    required this.scanner,
+    required this.orchestrator,
+    required this.uploadsDirectory,
+  });
+
+  final JukeboxDatabase database;
+  final LibraryScanner scanner;
+  final DualDeckOrchestrator orchestrator;
+  final Directory uploadsDirectory;
+
+  static const int maxUploadBytes = 50 * 1024 * 1024; // 50 MB
+
+  HttpServer? _server;
+  String _lanIp = '127.0.0.1';
+  int _port = 8765;
+
+  final Set<WebSocketChannel> _guestSockets = {};
+  final Set<WebSocketChannel> _stageSockets = {};
+  StreamSubscription<String>? _eventSub;
+  Timer? _fftTimer;
+
+  String get lanUrl => 'http://$_lanIp:$_port/';
+  String get stageUrl => 'http://$_lanIp:$_port/stage';
+  int get connectedGuestCount => _guestSockets.length;
+
+  Future<void> start({int preferredPort = 8765}) async {
+    if (_server != null) return;
+    if (!uploadsDirectory.existsSync()) {
+      uploadsDirectory.createSync(recursive: true);
+    }
+
+    _lanIp = await _detectBestLanIp();
+
+    final handler = const Pipeline()
+        .addMiddleware(_corsMiddleware())
+        .addHandler(_routeRequest);
+
+    try {
+      _server = await shelf_io.serve(
+        handler,
+        InternetAddress.anyIPv4,
+        preferredPort,
+      );
+    } catch (_) {
+      _server = await shelf_io.serve(handler, InternetAddress.anyIPv4, 0);
+    }
+    _port = _server!.port;
+
+    _eventSub = orchestrator.serverEvents.listen((_) {
+      _broadcastGuestUpdate();
+      _broadcastStageState();
+    });
+
+    _fftTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
+      if (_stageSockets.isEmpty) return;
+      final frame = orchestrator.audioEngine.frameNotifier.value;
+      final payload = jsonEncode({
+        'type': 'fft',
+        'bands': frame.bands24,
+        'beat': frame.beatPulse,
+        'positionMs': orchestrator.snapshot.positionMs,
+      });
+      _sendToSockets(_stageSockets, payload);
+    });
+  }
+
+  Future<Response> _routeRequest(Request req) async {
+    final path = req.url.path;
+
+    if (path == 'ws/guest') {
+      return webSocketHandler((WebSocketChannel socket, String? _) {
+        _guestSockets.add(socket);
+        socket.stream.listen(
+          (_) {},
+          onDone: () => _guestSockets.remove(socket),
+          onError: (_) => _guestSockets.remove(socket),
+        );
+      })(req);
+    }
+
+    if (path == 'ws/stage') {
+      return webSocketHandler((WebSocketChannel socket, String? _) {
+        _stageSockets.add(socket);
+        socket.sink.add(_buildStageStateJson());
+        socket.stream.listen(
+          (_) {},
+          onDone: () => _stageSockets.remove(socket),
+          onError: (_) => _stageSockets.remove(socket),
+        );
+      })(req);
+    }
+
+    if (req.method == 'GET' && path.isEmpty) {
+      return Response.ok(
+        EmbeddedWebPages.guestHtml,
+        headers: {'Content-Type': 'text/html; charset=utf-8'},
+      );
+    }
+
+    if (req.method == 'GET' && path == 'stage') {
+      return Response.ok(
+        EmbeddedWebPages.stageHtml,
+        headers: {'Content-Type': 'text/html; charset=utf-8'},
+      );
+    }
+
+    if (req.method == 'GET' && path == 'api/info') {
+      return _jsonOk({
+        'name': "Guido's Jukebox",
+        'uploadsEnabled': orchestrator.snapshot.guestUploadsEnabled,
+        'trackCount': database.countTracks(),
+      });
+    }
+
+    if (req.method == 'GET' && path == 'api/library/search') {
+      final q = req.url.queryParameters['q'] ?? '';
+      final tracks = database.searchTracks(q, limit: 80);
+      return _jsonOk({'tracks': tracks.map((t) => t.toJson()).toList()});
+    }
+
+    if (req.method == 'GET' && path == 'api/queue') {
+      final viewerId = req.url.queryParameters['guestId'];
+      final snap = orchestrator.snapshot;
+      return _jsonOk({
+        'currentTrack': snap.currentTrack?.toJson(),
+        'requestedBy': snap.currentRequestedBy,
+        'isPlaying': snap.isPlaying,
+        'queue': snap.queue
+            .map((e) => e.toJson(viewerGuestId: viewerId))
+            .toList(),
+      });
+    }
+
+    if (req.method == 'POST' && path == 'api/queue') {
+      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final trackId = body['trackId'] as String?;
+      final guestId = (body['guestId'] as String?) ?? 'lan_guest';
+      final guestName = (body['guestName'] as String?)?.trim() ?? 'Guest';
+      if (trackId == null) {
+        return _jsonError(400, 'Missing trackId');
+      }
+      final track = database.getTrackById(trackId);
+      if (track == null) {
+        return _jsonError(404, 'Track not found');
+      }
+      final res = await orchestrator.enqueueTrack(
+        track: track,
+        guestId: guestId,
+        guestName: guestName.isEmpty ? 'Guest' : guestName,
+      );
+      return _jsonOk({
+        'accepted': res.accepted,
+        'error': res.rejectionReason,
+      });
+    }
+
+    if (req.method == 'POST' &&
+        path.startsWith('api/queue/') &&
+        path.endsWith('/vote')) {
+      final parts = path.split('/');
+      if (parts.length == 4) {
+        final entryId = parts[2];
+        final body =
+            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final guestId = (body['guestId'] as String?) ?? 'lan_guest';
+        final ok = orchestrator.toggleVote(entryId: entryId, guestId: guestId);
+        return _jsonOk({'ok': ok});
+      }
+    }
+
+    if (req.method == 'POST' && path == 'api/upload') {
+      return _handleUpload(req);
+    }
+
+    if (req.method == 'GET' && path.startsWith('api/artwork/')) {
+      final trackId = path.substring('api/artwork/'.length);
+      final track = database.getTrackById(trackId);
+      if (track?.artworkPath == null) {
+        return Response.notFound('No artwork');
+      }
+      final file = File(track!.artworkPath!);
+      if (!file.existsSync()) {
+        return Response.notFound('No artwork');
+      }
+      final ext = p.extension(file.path).toLowerCase();
+      return Response.ok(
+        file.readAsBytesSync(),
+        headers: {
+          'Content-Type': ext == '.png' ? 'image/png' : 'image/jpeg',
+          'Cache-Control': 'public, max-age=3600',
+        },
+      );
+    }
+
+    return Response.notFound('Not found');
+  }
+
+  Future<Response> _handleUpload(Request req) async {
+    if (!orchestrator.snapshot.guestUploadsEnabled) {
+      return _jsonError(403, 'Guest uploads are disabled by the host.');
+    }
+
+    final rawName = Uri.decodeComponent(
+      req.headers['x-file-name'] ?? 'upload.mp3',
+    );
+    final guestId = Uri.decodeComponent(
+      req.headers['x-guest-id'] ?? 'lan_guest',
+    );
+    final guestName = Uri.decodeComponent(
+      req.headers['x-guest-name'] ?? 'Guest',
+    );
+
+    final ext = p.extension(rawName).toLowerCase();
+    if (!LibraryScanner.supportedExtensions.contains(ext)) {
+      return _jsonError(400, 'Unsupported audio format: $ext');
+    }
+
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in req.read()) {
+      builder.add(chunk);
+      if (builder.length > maxUploadBytes) {
+        return _jsonError(413, 'File exceeds 50 MB limit.');
+      }
+    }
+
+    final bytes = builder.takeBytes();
+    if (bytes.length < 16 || !_hasValidAudioMagicBytes(bytes, ext)) {
+      return _jsonError(400, 'Invalid or corrupted audio file.');
+    }
+
+    final safeBase = p
+        .basenameWithoutExtension(rawName)
+        .replaceAll(RegExp(r'[^a-zA-Z0-9._ -]'), '_')
+        .trim();
+    final targetName =
+        '${DateTime.now().millisecondsSinceEpoch}_${safeBase.isEmpty ? 'track' : safeBase}$ext';
+    final targetFile = File(p.join(uploadsDirectory.path, targetName));
+    await targetFile.writeAsBytes(bytes, flush: true);
+
+    final track = await scanner.indexSingleFile(
+      targetFile,
+      sourceType: TrackSourceType.guestSession,
+    );
+    if (track == null) {
+      return _jsonError(500, 'Could not index uploaded track.');
+    }
+
+    final res = await orchestrator.enqueueTrack(
+      track: track,
+      guestId: guestId,
+      guestName: guestName,
+    );
+
+    return _jsonOk({
+      'accepted': res.accepted,
+      'title': track.title,
+      'error': res.rejectionReason,
+    });
+  }
+
+  static bool _hasValidAudioMagicBytes(Uint8List b, String ext) {
+    // ID3v2 or MP3 frame sync
+    if (ext == '.mp3') {
+      final isId3 = b[0] == 0x49 && b[1] == 0x44 && b[2] == 0x33;
+      final isSync = b[0] == 0xFF && (b[1] & 0xE0) == 0xE0;
+      return isId3 || isSync;
+    }
+    if (ext == '.flac') {
+      return b[0] == 0x66 && b[1] == 0x4C && b[2] == 0x61 && b[3] == 0x43;
+    }
+    if (ext == '.ogg' || ext == '.opus') {
+      return b[0] == 0x4F && b[1] == 0x67 && b[2] == 0x67 && b[3] == 0x53;
+    }
+    if (ext == '.wav') {
+      return b[0] == 0x52 &&
+          b[1] == 0x49 &&
+          b[2] == 0x46 &&
+          b[3] == 0x46 &&
+          b[8] == 0x57 &&
+          b[9] == 0x41 &&
+          b[10] == 0x56 &&
+          b[11] == 0x45;
+    }
+    if (ext == '.m4a' || ext == '.aac') {
+      final isFtyp = b[4] == 0x66 && b[5] == 0x74 && b[6] == 0x79 && b[7] == 0x70;
+      final isAdts = b[0] == 0xFF && (b[1] & 0xF0) == 0xF0;
+      return isFtyp || isAdts;
+    }
+    return false;
+  }
+
+  void _broadcastGuestUpdate() {
+    if (_guestSockets.isEmpty) return;
+    _sendToSockets(_guestSockets, '{"type":"update"}');
+  }
+
+  void _broadcastStageState() {
+    if (_stageSockets.isEmpty) return;
+    _sendToSockets(_stageSockets, _buildStageStateJson());
+  }
+
+  String _buildStageStateJson() {
+    final snap = orchestrator.snapshot;
+    return jsonEncode({
+      'type': 'state',
+      'currentTrack': snap.currentTrack?.toJson(),
+      'nextTrack': snap.nextTrack?.toJson(),
+      'lyrics': snap.currentLyrics?.lines.map((l) => l.toJson()).toList() ?? [],
+    });
+  }
+
+  void _sendToSockets(Set<WebSocketChannel> sockets, String message) {
+    final dead = <WebSocketChannel>[];
+    for (final s in sockets) {
+      try {
+        s.sink.add(message);
+      } catch (_) {
+        dead.add(s);
+      }
+    }
+    for (final d in dead) {
+      sockets.remove(d);
+    }
+  }
+
+  static Future<String> _detectBestLanIp() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      String? fallback;
+      for (final iface in interfaces) {
+        final lowerName = iface.name.toLowerCase();
+        if (lowerName.contains('virtual') ||
+            lowerName.contains('vmware') ||
+            lowerName.contains('hyper-v') ||
+            lowerName.contains('wsl')) {
+          continue;
+        }
+        for (final addr in iface.addresses) {
+          final ip = addr.address;
+          if (ip.startsWith('169.254.')) continue;
+          if (ip.startsWith('192.168.') || ip.startsWith('10.')) {
+            return ip;
+          }
+          fallback ??= ip;
+        }
+      }
+      return fallback ?? '127.0.0.1';
+    } catch (_) {
+      return '127.0.0.1';
+    }
+  }
+
+  Middleware _corsMiddleware() {
+    return (Handler innerHandler) {
+      return (Request request) async {
+        if (request.method == 'OPTIONS') {
+          return Response.ok('', headers: _corsHeaders);
+        }
+        final response = await innerHandler(request);
+        return response.change(headers: _corsHeaders);
+      };
+    };
+  }
+
+  static const Map<String, String> _corsHeaders = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers':
+        'Origin, Content-Type, X-File-Name, X-Guest-Id, X-Guest-Name',
+  };
+
+  static Response _jsonOk(Map<String, Object?> data) => Response.ok(
+        jsonEncode(data),
+        headers: {'Content-Type': 'application/json; charset=utf-8'},
+      );
+
+  static Response _jsonError(int status, String message) => Response(
+        status,
+        body: jsonEncode({'accepted': false, 'error': message}),
+        headers: {'Content-Type': 'application/json; charset=utf-8'},
+      );
+
+  Future<void> stop() async {
+    _fftTimer?.cancel();
+    await _eventSub?.cancel();
+    for (final s in _guestSockets) {
+      await s.sink.close();
+    }
+    for (final s in _stageSockets) {
+      await s.sink.close();
+    }
+    _guestSockets.clear();
+    _stageSockets.clear();
+    await _server?.close(force: true);
+    _server = null;
+  }
+}
