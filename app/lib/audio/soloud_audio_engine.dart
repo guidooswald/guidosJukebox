@@ -20,7 +20,7 @@ class AudioFrame {
   });
 
   factory AudioFrame.empty() => AudioFrame(
-        fft: Float32List(512),
+        fft: Float32List(256),
         wave: Float32List(256),
         bands24: List<int>.filled(24, 0),
         bassEnergy: 0,
@@ -71,13 +71,13 @@ class SoLoudAudioEngine {
   }
 
   void _configureVisualization(bool enabled) {
-    // Mastered music frequently exceeds -30 dB; calibrate the window (-66..-14 dB)
-    // and enable C++ FFT attack/decay smoothing so bars never pin at 100% or flicker.
-    _soloud.setFftDecibelRange(-66.0, -14.0);
-    _soloud.setFftSmoothing(0.84, attack: 0.25);
+    // 512-sample window gives ~11.6 ms cadence for tight beat lock.
+    // Zero C++ attack lag lets transients pop on the exact beat frame.
+    _soloud.setFftDecibelRange(-78.0, -24.0);
+    _soloud.setFftSmoothing(0.55, attack: 0.0);
     _soloud.setVisualizationEnabled(
       enabled,
-      windowSize: 1024,
+      windowSize: 512,
       kind: VisualizationKind.waveAndFft,
     );
   }
@@ -87,8 +87,8 @@ class SoLoudAudioEngine {
     final rawWave = data.waveData ?? Float32List(0);
     if (rawFft.isEmpty && rawWave.isEmpty) return;
 
-    final fft = Float32List(512);
-    final fftLen = math.min(512, rawFft.length);
+    final fft = Float32List(256);
+    final fftLen = math.min(256, rawFft.length);
     for (var i = 0; i < fftLen; i++) {
       fft[i] = rawFft[i].clamp(0.0, 1.0);
     }
@@ -100,9 +100,9 @@ class SoLoudAudioEngine {
     }
 
     final bands24 = _downsample24(fft);
-    final bass = _avgRange(fft, 1, 14);
-    final mid = _avgRange(fft, 14, 96);
-    final high = _avgRange(fft, 96, 320);
+    final bass = _avgRange(fft, 1, 10);
+    final mid = _avgRange(fft, 10, 64);
+    final high = _avgRange(fft, 64, 180);
 
     _rollingBass = _rollingBass * 0.90 + bass * 0.10;
     if (bass > _rollingBass * 1.28 && bass > 0.12) {

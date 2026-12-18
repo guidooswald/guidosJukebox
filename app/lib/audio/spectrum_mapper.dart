@@ -3,8 +3,7 @@ import 'dart:math' as math;
 /// Maps dB-scaled FFT bins from SoLoud into perceptually balanced logarithmic frequency bands.
 class SpectrumMapper {
   /// Maps [fft] magnitudes (`[0.0, 1.0]`, already dB-scaled by SoLoud) into [barCount]
-  /// logarithmically spaced frequency bands with gentle treble tilt, noise-floor gate,
-  /// and contrast shaping so bars stay dynamic rather than pinning near `1.0`.
+  /// logarithmically spaced frequency bands with balanced treble tilt and crisp dynamics.
   static List<double> mapLogSpectrum(List<double> fft, int barCount) {
     if (barCount <= 0) return const [];
     if (fft.isEmpty) return List<double>.filled(barCount, 0.0);
@@ -12,7 +11,7 @@ class SpectrumMapper {
     const minBin = 1;
     final maxBin = math.max(
       minBin + 2,
-      math.min((fft.length * 0.78).round(), fft.length - 1),
+      math.min((fft.length * 0.85).round(), fft.length - 1),
     );
     final ratio = maxBin / minBin;
     final out = List<double>.filled(barCount, 0.0);
@@ -34,13 +33,13 @@ class SpectrumMapper {
       final avg = sum / math.max(1, count);
       final combined = avg * 0.25 + peak * 0.75;
 
-      // Gentle bass-to-treble tilt (0.80 -> 1.25) keeps treble harmonics balanced with bass.
+      // Balanced bass-to-treble tilt (0.85 -> 1.20) + light noise-floor gate.
       final normIdx = barCount == 1 ? 0.5 : i / (barCount - 1);
-      final tilt = 0.80 + 0.45 * normIdx;
-      final gated = ((combined * tilt) - 0.04).clamp(0.0, 1.0);
+      final tilt = 0.85 + 0.35 * normIdx;
+      final gated = ((combined * tilt) - 0.03).clamp(0.0, 1.0);
 
-      // Contrast shaping keeps valleys crisp and peaks punchy instead of saturating.
-      out[i] = math.pow(gated, 1.4).toDouble().clamp(0.0, 1.0);
+      // Gentle contrast curve preserves full height on beats without squashing mids.
+      out[i] = math.pow(gated, 1.15).toDouble().clamp(0.0, 1.0);
     }
 
     return out;

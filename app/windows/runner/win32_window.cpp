@@ -2,6 +2,7 @@
 
 #include <dwmapi.h>
 #include <flutter_windows.h>
+#include <windowsx.h>
 
 #include "resource.h"
 
@@ -146,6 +147,13 @@ bool Win32Window::Create(const std::wstring& title,
 
   UpdateTheme(window);
 
+  // Extend DWM frame slightly so Windows 11 keeps shadow and rounded corners
+  // while our WM_NCCALCSIZE handler removes the native top caption bar.
+  constexpr MARGINS margins = {0, 0, 0, 1};
+  DwmExtendFrameIntoClientArea(window, &margins);
+  SetWindowPos(window, nullptr, 0, 0, 0, 0,
+               SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+
   return OnCreate();
 }
 
@@ -179,6 +187,47 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_NCCALCSIZE:
+      if (wparam == TRUE) {
+        if (IsZoomed(hwnd)) {
+          auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+          const UINT dpi = FlutterDesktopGetDpiForHWND(hwnd);
+          const int frame_x = GetSystemMetricsForDpi(SM_CXFRAME, dpi) +
+                              GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+          const int frame_y = GetSystemMetricsForDpi(SM_CYFRAME, dpi) +
+                              GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+          params->rgrc[0].left += frame_x;
+          params->rgrc[0].right -= frame_x;
+          params->rgrc[0].top += frame_y;
+          params->rgrc[0].bottom -= frame_y;
+        }
+        return 0;
+      }
+      break;
+
+    case WM_NCHITTEST: {
+      if (!IsZoomed(hwnd)) {
+        RECT win_rect{};
+        GetWindowRect(hwnd, &win_rect);
+        const int x = GET_X_LPARAM(lparam);
+        const int y = GET_Y_LPARAM(lparam);
+        const int border = Scale(6, FlutterDesktopGetDpiForHWND(hwnd) / 96.0);
+        const bool left = x >= win_rect.left && x < win_rect.left + border;
+        const bool right = x <= win_rect.right && x > win_rect.right - border;
+        const bool top = y >= win_rect.top && y < win_rect.top + border;
+        const bool bottom = y <= win_rect.bottom && y > win_rect.bottom - border;
+        if (top && left) return HTTOPLEFT;
+        if (top && right) return HTTOPRIGHT;
+        if (bottom && left) return HTBOTTOMLEFT;
+        if (bottom && right) return HTBOTTOMRIGHT;
+        if (left) return HTLEFT;
+        if (right) return HTRIGHT;
+        if (top) return HTTOP;
+        if (bottom) return HTBOTTOM;
+      }
+      return DefWindowProc(window_handle_, message, wparam, lparam);
+    }
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();

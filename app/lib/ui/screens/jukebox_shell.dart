@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../../audio/dual_deck_orchestrator.dart';
+import '../../core/app_info.dart';
 import '../../core/models/playback_state.dart';
 import '../../core/models/track.dart';
 import '../../data/jukebox_database.dart';
@@ -14,6 +15,7 @@ import '../../data/library_scanner.dart';
 import '../../server/lan_server.dart';
 import '../core/jukebox_themes.dart';
 import '../core/turntable_icon_painter.dart';
+import '../core/window_controls.dart';
 import '../widgets/audio_visualizer.dart';
 import '../widgets/host_pin_dialog.dart';
 import '../widgets/lyrics_panel.dart';
@@ -51,11 +53,27 @@ class _JukeboxShellState extends State<JukeboxShell> {
   String? _scanBanner;
   int _rightTab = 0; // 0 = Up Next Queue, 1 = Library Browser
   bool _largeCoverMode = false;
+  bool _isMaximized = false;
 
   @override
   void initState() {
     super.initState();
     _refreshSearch();
+    _syncMaximizedState();
+  }
+
+  Future<void> _syncMaximizedState() async {
+    final max = await WindowControls.isMaximized();
+    if (mounted) {
+      setState(() => _isMaximized = max);
+    }
+  }
+
+  Future<void> _toggleMaximize() async {
+    final max = await WindowControls.toggleMaximize();
+    if (mounted) {
+      setState(() => _isMaximized = max);
+    }
   }
 
   @override
@@ -248,30 +266,60 @@ class _JukeboxShellState extends State<JukeboxShell> {
   }
 
   Widget _buildTopBar(JukeboxPalette pal, PlaybackSnapshot snap) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-      decoration: BoxDecoration(
-        color: pal.surface,
-        border: Border(bottom: BorderSide(color: pal.border)),
-      ),
-      child: Row(
-        children: [
-          TurntableIcon(
-            size: 30,
-            isDark: pal.isDark,
-            accentColor: pal.accent,
-          ),
-          const SizedBox(width: 10),
-          Text(
-            "Guido's Jukebox",
-            style: TextStyle(
-              color: pal.textPrimary,
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.3,
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onPanStart: (_) => WindowControls.startDrag(),
+      onDoubleTap: _toggleMaximize,
+      child: Container(
+        padding: const EdgeInsets.only(left: 16, right: 8, top: 8, bottom: 8),
+        decoration: BoxDecoration(
+          color: pal.surface,
+          border: Border(bottom: BorderSide(color: pal.border)),
+        ),
+        child: Row(
+          children: [
+            TurntableIcon(
+              size: 28,
+              isDark: pal.isDark,
+              accentColor: pal.accent,
             ),
-          ),
-          const SizedBox(width: 18),
+            const SizedBox(width: 10),
+            Text(
+              "Guido's Jukebox",
+              style: TextStyle(
+                color: pal.textPrimary,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(width: 8),
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: () => WindowControls.openUrl(AppInfo.githubRepoUrl),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: pal.raised,
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(color: pal.border),
+                  ),
+                  child: Text(
+                    AppInfo.displayVersion,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontFamily: 'monospace',
+                      color: pal.textMuted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
           Expanded(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
@@ -430,8 +478,15 @@ class _JukeboxShellState extends State<JukeboxShell> {
                 ? 'Unlock PIN'
                 : 'Settings'),
           ),
+          if (WindowControls.isSupported) ...[
+            const SizedBox(width: 10),
+            Container(width: 1, height: 22, color: pal.border),
+            const SizedBox(width: 6),
+            ..._buildWindowControlButtons(pal),
+          ],
         ],
       ),
+    ),
     );
   }
 
@@ -477,42 +532,60 @@ class _JukeboxShellState extends State<JukeboxShell> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildNextTrackMiniCard(pal, nextUpTrack, height: 176),
-                const SizedBox(width: 12),
-                _buildClickableArtwork(pal, track, 176, expanded: true),
+                _buildClickableArtwork(pal, track, 192, expanded: true),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildDeckBadgeRow(pal, snap),
-                      const SizedBox(height: 8),
-                      SmartMarqueeText(
-                        track?.title ?? 'No track playing',
-                        style: TextStyle(
-                          color: pal.textPrimary,
-                          fontSize: 21,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.4,
+                  child: SizedBox(
+                    height: 192,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _buildDeckBadgeRow(pal, snap),
+                                  const SizedBox(height: 8),
+                                  SmartMarqueeText(
+                                    track?.title ?? 'No track playing',
+                                    style: TextStyle(
+                                      color: pal.textPrimary,
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.4,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  SmartMarqueeText(
+                                    track?.displaySubtitle ??
+                                        'Click "Scan Music" or "Add Folder" to load tracks',
+                                    style: TextStyle(
+                                      color: pal.textSecondary,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            _buildNextTrackMiniCard(pal, nextUpTrack, height: 80),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      SmartMarqueeText(
-                        track?.displaySubtitle ??
-                            'Click "Scan Music" or "Add Folder" to load tracks',
-                        style: TextStyle(color: pal.textSecondary, fontSize: 13.5),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildVisualizerHeader(pal, snap, compact: true),
-                      const SizedBox(height: 6),
-                      AudioVisualizer(
-                        frameListenable:
-                            widget.orchestrator.audioEngine.frameNotifier,
-                        preset: snap.activePreset,
-                        isPlaying: snap.isPlaying,
-                        height: 76,
-                      ),
-                    ],
+                        const Spacer(),
+                        _buildVisualizerHeader(pal, snap, compact: true),
+                        const SizedBox(height: 6),
+                        AudioVisualizer(
+                          frameListenable:
+                              widget.orchestrator.audioEngine.frameNotifier,
+                          preset: snap.activePreset,
+                          isPlaying: snap.isPlaying,
+                          height: 76,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -521,8 +594,6 @@ class _JukeboxShellState extends State<JukeboxShell> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                _buildNextTrackMiniCard(pal, nextUpTrack, height: 88),
-                const SizedBox(width: 12),
                 _buildClickableArtwork(pal, track, 88, expanded: false),
                 const SizedBox(width: 14),
                 Expanded(
@@ -549,6 +620,8 @@ class _JukeboxShellState extends State<JukeboxShell> {
                     ],
                   ),
                 ),
+                const SizedBox(width: 12),
+                _buildNextTrackMiniCard(pal, nextUpTrack, height: 84),
               ],
             ),
             const SizedBox(height: 16),
@@ -992,49 +1065,59 @@ class _JukeboxShellState extends State<JukeboxShell> {
               padding: const EdgeInsets.all(32),
               child: Column(
                 children: [
-                  Row(
-                    children: [
-                      _buildArtworkBox(pal, track, 74),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SmartMarqueeText(
-                              track?.title ?? "Guido's Jukebox",
-                              style: TextStyle(
-                                color: pal.textPrimary,
-                                fontSize: 26,
-                                fontWeight: FontWeight.w700,
+                  GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onPanStart: (_) => WindowControls.startDrag(),
+                    onDoubleTap: _toggleMaximize,
+                    child: Row(
+                      children: [
+                        _buildArtworkBox(pal, track, 74),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SmartMarqueeText(
+                                track?.title ?? "Guido's Jukebox",
+                                style: TextStyle(
+                                  color: pal.textPrimary,
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            ),
-                            SmartMarqueeText(
-                              track?.displaySubtitle ?? 'Party Stage Mode',
-                              style: TextStyle(
-                                color: pal.textSecondary,
-                                fontSize: 15,
+                              SmartMarqueeText(
+                                track?.displaySubtitle ?? 'Party Stage Mode',
+                                style: TextStyle(
+                                  color: pal.textSecondary,
+                                  fontSize: 15,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      if (snap.currentLyrics != null) ...[
-                        _pill(
-                          pal,
-                          snap.currentLyrics!.sourceLabel,
-                          highlighted: snap.currentLyrics!.hasLyrics,
+                        if (snap.currentLyrics != null) ...[
+                          _pill(
+                            pal,
+                            snap.currentLyrics!.sourceLabel,
+                            highlighted: snap.currentLyrics!.hasLyrics,
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        if (snap.nextTrack != null)
+                          _pill(pal, 'Up Next: ${snap.nextTrack!.title}'),
+                        const SizedBox(width: 12),
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              widget.orchestrator.setStageMode(false),
+                          icon: const Icon(Icons.fullscreen_exit, size: 18),
+                          label: const Text('Exit Stage (Esc)'),
                         ),
-                        const SizedBox(width: 8),
+                        if (WindowControls.isSupported) ...[
+                          const SizedBox(width: 8),
+                          ..._buildWindowControlButtons(pal),
+                        ],
                       ],
-                      if (snap.nextTrack != null)
-                        _pill(pal, 'Up Next: ${snap.nextTrack!.title}'),
-                      const SizedBox(width: 12),
-                      OutlinedButton.icon(
-                        onPressed: () => widget.orchestrator.setStageMode(false),
-                        icon: const Icon(Icons.fullscreen_exit, size: 18),
-                        label: const Text('Exit Stage (Esc)'),
-                      ),
-                    ],
+                    ),
                   ),
                   const SizedBox(height: 24),
                   Expanded(
@@ -1121,15 +1204,63 @@ class _JukeboxShellState extends State<JukeboxShell> {
     );
   }
 
+  List<Widget> _buildWindowControlButtons(JukeboxPalette pal) {
+    return [
+      _windowBtn(
+        icon: Icons.remove,
+        tooltip: 'Minimize',
+        color: pal.textSecondary,
+        hoverBg: pal.raised,
+        onTap: WindowControls.minimize,
+      ),
+      _windowBtn(
+        icon: _isMaximized ? Icons.filter_none : Icons.crop_square,
+        iconSize: _isMaximized ? 13 : 15,
+        tooltip: _isMaximized ? 'Restore' : 'Maximize',
+        color: pal.textSecondary,
+        hoverBg: pal.raised,
+        onTap: _toggleMaximize,
+      ),
+      _windowBtn(
+        icon: Icons.close,
+        tooltip: 'Close',
+        color: pal.textSecondary,
+        hoverBg: pal.danger,
+        hoverColor: Colors.white,
+        onTap: WindowControls.close,
+      ),
+    ];
+  }
+
+  Widget _windowBtn({
+    required IconData icon,
+    required String tooltip,
+    required Color color,
+    required Color hoverBg,
+    Color? hoverColor,
+    double iconSize = 16,
+    required VoidCallback onTap,
+  }) {
+    return _HoverWindowButton(
+      icon: icon,
+      tooltip: tooltip,
+      color: color,
+      hoverBg: hoverBg,
+      hoverColor: hoverColor ?? color,
+      iconSize: iconSize,
+      onTap: onTap,
+    );
+  }
+
   Widget _buildNextTrackMiniCard(
     JukeboxPalette pal,
     Track? nextTrack, {
     required double height,
   }) {
     return Container(
-      width: 156,
+      width: 176,
       height: height,
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: pal.raised,
         borderRadius: BorderRadius.circular(10),
@@ -1325,6 +1456,62 @@ class _JukeboxShellState extends State<JukeboxShell> {
           fontFamily: 'monospace',
           fontWeight: FontWeight.w700,
           color: highlighted ? pal.accent : pal.textSecondary,
+        ),
+      ),
+    );
+  }
+}
+
+class _HoverWindowButton extends StatefulWidget {
+  const _HoverWindowButton({
+    required this.icon,
+    required this.tooltip,
+    required this.color,
+    required this.hoverBg,
+    required this.hoverColor,
+    required this.iconSize,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final Color color;
+  final Color hoverBg;
+  final Color hoverColor;
+  final double iconSize;
+  final VoidCallback onTap;
+
+  @override
+  State<_HoverWindowButton> createState() => _HoverWindowButtonState();
+}
+
+class _HoverWindowButtonState extends State<_HoverWindowButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: Container(
+            width: 34,
+            height: 30,
+            decoration: BoxDecoration(
+              color: _hovered ? widget.hoverBg : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Icon(
+              widget.icon,
+              size: widget.iconSize,
+              color: _hovered ? widget.hoverColor : widget.color,
+            ),
+          ),
         ),
       ),
     );

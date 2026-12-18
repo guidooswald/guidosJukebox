@@ -34,6 +34,7 @@ class _AudioVisualizerState extends State<AudioVisualizer>
   final List<double> _smoothedBars32 = List<double>.filled(32, 0.0);
   final List<double> _smoothedWing24 = List<double>.filled(24, 0.0);
   final List<double> _smoothedSpokes48 = List<double>.filled(48, 0.0);
+  double _agcPeak = 0.55;
 
   @override
   void initState() {
@@ -57,25 +58,43 @@ class _AudioVisualizerState extends State<AudioVisualizer>
       return;
     }
 
-    _smoothInto(_smoothedBars32, SpectrumMapper.mapLogSpectrum(frame.fft, 32));
-    _smoothInto(_smoothedWing24, SpectrumMapper.mapLogSpectrum(frame.fft, 24));
-    _smoothInto(_smoothedSpokes48, SpectrumMapper.mapLogSpectrum(frame.fft, 48));
+    final raw32 = SpectrumMapper.mapLogSpectrum(frame.fft, 32);
+    final raw24 = SpectrumMapper.mapLogSpectrum(frame.fft, 24);
+    final raw48 = SpectrumMapper.mapLogSpectrum(frame.fft, 48);
+
+    // Lightweight visual AGC keeps loud beats reaching near full height
+    // regardless of track loudness or master volume.
+    var framePeak = 0.0;
+    for (final v in raw32) {
+      if (v > framePeak) framePeak = v;
+    }
+    if (framePeak > _agcPeak) {
+      _agcPeak = framePeak;
+    } else {
+      _agcPeak = math.max(0.42, _agcPeak * 0.992);
+    }
+    final invAgc = 1.0 / _agcPeak;
+
+    _smoothInto(_smoothedBars32, raw32, invAgc);
+    _smoothInto(_smoothedWing24, raw24, invAgc);
+    _smoothInto(_smoothedSpokes48, raw48, invAgc);
   }
 
-  static void _smoothInto(List<double> current, List<double> target) {
+  static void _smoothInto(List<double> current, List<double> target, double gain) {
     for (var i = 0; i < current.length; i++) {
-      final t = target[i];
-      if (t > current[i]) {
-        current[i] = current[i] + (t - current[i]) * 0.42;
+      final t = (target[i] * gain).clamp(0.0, 1.0);
+      // Instant attack locks bars directly to the beat; crisp gravity fall avoids flicker.
+      if (t >= current[i]) {
+        current[i] = t;
       } else {
-        current[i] = current[i] * 0.84;
+        current[i] = math.max(t, current[i] - 0.055);
       }
     }
   }
 
   static void _decayBuffer(List<double> current) {
     for (var i = 0; i < current.length; i++) {
-      current[i] = current[i] * 0.80;
+      current[i] = math.max(0.0, current[i] - 0.06);
     }
   }
 
@@ -193,7 +212,7 @@ class _VisualizerPainter extends CustomPainter {
       if (amp > peaks[i]) {
         peaks[i] = amp;
       } else {
-        peaks[i] = math.max(0.02, peaks[i] - 0.010);
+        peaks[i] = math.max(0.02, peaks[i] - 0.012);
       }
 
       final bh = amp * usableH;
