@@ -8,7 +8,7 @@ import '../../audio/spectrum_mapper.dart';
 import '../../core/models/playback_state.dart';
 import '../core/jukebox_themes.dart';
 
-/// 60fps tactile audio visualizer supporting 3 industrial presets.
+/// 60fps tactile audio visualizer supporting 3 industrial presets with smooth ballistics.
 class AudioVisualizer extends StatefulWidget {
   const AudioVisualizer({
     super.key,
@@ -31,6 +31,9 @@ class _AudioVisualizerState extends State<AudioVisualizer>
     with SingleTickerProviderStateMixin {
   late final AnimationController _rotationCtrl;
   final List<double> _peaks = List<double>.filled(32, 0.0);
+  final List<double> _smoothedBars32 = List<double>.filled(32, 0.0);
+  final List<double> _smoothedWing24 = List<double>.filled(24, 0.0);
+  final List<double> _smoothedSpokes48 = List<double>.filled(48, 0.0);
 
   @override
   void initState() {
@@ -39,14 +42,50 @@ class _AudioVisualizerState extends State<AudioVisualizer>
       vsync: this,
       duration: const Duration(seconds: 12),
     );
+    widget.frameListenable.addListener(_onAudioFrame);
     if (widget.isPlaying) {
       _rotationCtrl.repeat();
+    }
+  }
+
+  void _onAudioFrame() {
+    final frame = widget.frameListenable.value;
+    if (!widget.isPlaying) {
+      _decayBuffer(_smoothedBars32);
+      _decayBuffer(_smoothedWing24);
+      _decayBuffer(_smoothedSpokes48);
+      return;
+    }
+
+    _smoothInto(_smoothedBars32, SpectrumMapper.mapLogSpectrum(frame.fft, 32));
+    _smoothInto(_smoothedWing24, SpectrumMapper.mapLogSpectrum(frame.fft, 24));
+    _smoothInto(_smoothedSpokes48, SpectrumMapper.mapLogSpectrum(frame.fft, 48));
+  }
+
+  static void _smoothInto(List<double> current, List<double> target) {
+    for (var i = 0; i < current.length; i++) {
+      final t = target[i];
+      if (t > current[i]) {
+        current[i] = current[i] + (t - current[i]) * 0.42;
+      } else {
+        current[i] = current[i] * 0.84;
+      }
+    }
+  }
+
+  static void _decayBuffer(List<double> current) {
+    for (var i = 0; i < current.length; i++) {
+      current[i] = current[i] * 0.80;
     }
   }
 
   @override
   void didUpdateWidget(covariant AudioVisualizer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.frameListenable != widget.frameListenable) {
+      oldWidget.frameListenable.removeListener(_onAudioFrame);
+      widget.frameListenable.addListener(_onAudioFrame);
+    }
     if (widget.isPlaying && !_rotationCtrl.isAnimating) {
       _rotationCtrl.repeat();
     } else if (!widget.isPlaying && _rotationCtrl.isAnimating) {
@@ -56,6 +95,7 @@ class _AudioVisualizerState extends State<AudioVisualizer>
 
   @override
   void dispose() {
+    widget.frameListenable.removeListener(_onAudioFrame);
     _rotationCtrl.dispose();
     super.dispose();
   }
@@ -83,6 +123,9 @@ class _AudioVisualizerState extends State<AudioVisualizer>
               palette: p,
               spinAngle: _rotationCtrl.value * 2 * math.pi,
               peaks: _peaks,
+              bars32: _smoothedBars32,
+              wing24: _smoothedWing24,
+              spokes48: _smoothedSpokes48,
               isPlaying: widget.isPlaying,
             ),
           );
@@ -99,6 +142,9 @@ class _VisualizerPainter extends CustomPainter {
     required this.palette,
     required this.spinAngle,
     required this.peaks,
+    required this.bars32,
+    required this.wing24,
+    required this.spokes48,
     required this.isPlaying,
   });
 
@@ -107,6 +153,9 @@ class _VisualizerPainter extends CustomPainter {
   final JukeboxPalette palette;
   final double spinAngle;
   final List<double> peaks;
+  final List<double> bars32;
+  final List<double> wing24;
+  final List<double> spokes48;
   final bool isPlaying;
 
   @override
@@ -124,9 +173,9 @@ class _VisualizerPainter extends CustomPainter {
   void _paintSpectrum(Canvas canvas, Size size) {
     const barCount = 32;
     const padX = 16.0;
-    const padY = 14.0;
+    final padY = size.height < 100 ? 8.0 : 14.0;
     final usableW = size.width - padX * 2;
-    final usableH = size.height - padY * 2;
+    final usableH = math.max(12.0, size.height - padY * 2);
     final slotW = usableW / barCount;
     final barW = math.max(3.0, slotW - 4.0);
 
@@ -139,16 +188,12 @@ class _VisualizerPainter extends CustomPainter {
       canvas.drawLine(Offset(padX, y), Offset(size.width - padX, y), gridPaint);
     }
 
-    final logBands = isPlaying
-        ? SpectrumMapper.mapLogSpectrum(frame.fft, barCount)
-        : List<double>.filled(barCount, 0.0);
-
     for (var i = 0; i < barCount; i++) {
-      final amp = logBands[i].clamp(0.02, 1.0);
+      final amp = (isPlaying ? bars32[i] : 0.0).clamp(0.02, 1.0);
       if (amp > peaks[i]) {
         peaks[i] = amp;
       } else {
-        peaks[i] = math.max(0.02, peaks[i] - 0.015);
+        peaks[i] = math.max(0.02, peaks[i] - 0.010);
       }
 
       final bh = amp * usableH;
@@ -210,41 +255,36 @@ class _VisualizerPainter extends CustomPainter {
   void _paintTurntableHalo(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final baseRadius = math.min(size.height * 0.34, size.width * 0.14);
-    final pulse = isPlaying ? frame.beatPulse * 10.0 : 0.0;
+    final pulse = isPlaying ? frame.beatPulse * 8.0 : 0.0;
     const padX = 18.0;
 
-    // Subtle full-width baseline rails & orbital beat arcs
-    final railPaint = Paint()
-      ..color = palette.border.withValues(alpha: 0.65)
-      ..strokeWidth = 1;
+    // Subtle full-width baseline rail
     canvas.drawLine(
       Offset(padX, center.dy),
       Offset(size.width - padX, center.dy),
-      railPaint,
+      Paint()
+        ..color = palette.border.withValues(alpha: 0.65)
+        ..strokeWidth = 1,
     );
 
-    final haloOuterMax = baseRadius + 28 + pulse;
+    final haloOuterMax = baseRadius + 24 + pulse;
     final wingStartOffset = haloOuterMax + 14;
     final wingWidth = (size.width / 2) - wingStartOffset - padX;
 
     // Symmetrical full-width horizontal logarithmic spectrum wings
     if (wingWidth > 24) {
       const wingBars = 24;
-      final wingBands = isPlaying
-          ? SpectrumMapper.mapLogSpectrum(frame.fft, wingBars)
-          : List<double>.filled(wingBars, 0.0);
       final slotW = wingWidth / wingBars;
       final barW = math.max(2.0, slotW - 3.0);
-      final maxHalfH = (size.height / 2) - 14.0;
+      final maxHalfH = math.max(6.0, (size.height / 2) - 10.0);
 
       for (var i = 0; i < wingBars; i++) {
-        final amp = wingBands[i].clamp(0.03, 1.0);
-        final halfH = math.max(3.0, amp * maxHalfH);
+        final amp = (isPlaying ? wing24[i] : 0.0).clamp(0.03, 1.0);
+        final halfH = math.max(2.5, amp * maxHalfH);
         final barColor = i >= 16 ? palette.secondaryAccent : palette.accent;
         final paint = Paint()
-          ..color = barColor.withValues(alpha: 0.78 - (i / wingBars) * 0.25);
+          ..color = barColor.withValues(alpha: 0.80 - (i / wingBars) * 0.25);
 
-        // Right wing (low-to-high moving outward)
         final rx = center.dx + wingStartOffset + i * slotW;
         canvas.drawRRect(
           RRect.fromRectAndRadius(
@@ -258,7 +298,6 @@ class _VisualizerPainter extends CustomPainter {
           paint,
         );
 
-        // Left wing (mirrored symmetrically)
         final lx = center.dx - wingStartOffset - (i + 1) * slotW + (slotW - barW);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
@@ -276,14 +315,11 @@ class _VisualizerPainter extends CustomPainter {
 
     // Radial logarithmic FFT spokes around central platter
     const spokes = 48;
-    final spokeBands = isPlaying
-        ? SpectrumMapper.mapLogSpectrum(frame.fft, spokes)
-        : List<double>.filled(spokes, 0.0);
     for (var i = 0; i < spokes; i++) {
       final angle = (i / spokes) * 2 * math.pi - math.pi / 2;
-      final amp = spokeBands[i];
-      final innerR = baseRadius + 6 + pulse * 0.35;
-      final outerR = innerR + 5 + amp * (baseRadius * 0.52);
+      final amp = isPlaying ? spokes48[i] : 0.0;
+      final innerR = baseRadius + 5 + pulse * 0.35;
+      final outerR = innerR + 4 + amp * (baseRadius * 0.55);
       final p0 = Offset(
         center.dx + math.cos(angle) * innerR,
         center.dy + math.sin(angle) * innerR,
@@ -321,7 +357,6 @@ class _VisualizerPainter extends CustomPainter {
       baseRadius * 0.36,
       Paint()..color = palette.accent,
     );
-    // Label index marker to show smooth rotation
     canvas.drawCircle(
       Offset(baseRadius * 0.22, 0),
       2.5,

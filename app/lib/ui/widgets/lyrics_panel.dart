@@ -1,20 +1,24 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/lyrics_data.dart';
 import '../../domain/lrc_parser.dart';
 import '../core/jukebox_themes.dart';
 
-/// Displays synchronized scrolling lyrics (or plain lyrics) synced to active deck playback.
+/// Displays synchronized scrolling lyrics centered accurately via GlobalKey ensuring exact line alignment.
 class LyricsPanel extends StatefulWidget {
   const LyricsPanel({
     super.key,
     required this.lyrics,
     required this.positionMs,
+    this.offsetMs = 0,
     this.stageMode = false,
   });
 
   final LyricsData? lyrics;
   final int positionMs;
+  final int offsetMs;
   final bool stageMode;
 
   @override
@@ -23,26 +27,50 @@ class LyricsPanel extends StatefulWidget {
 
 class _LyricsPanelState extends State<LyricsPanel> {
   final ScrollController _scrollController = ScrollController();
+  List<GlobalKey> _lineKeys = const [];
   int _lastActiveIdx = -1;
+  String? _lastTrackId;
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildKeys();
+  }
+
+  void _rebuildKeys() {
+    final lines = widget.lyrics?.lines ?? const [];
+    _lineKeys = List<GlobalKey>.generate(lines.length, (_) => GlobalKey());
+    _lastTrackId = widget.lyrics?.trackId;
+    _lastActiveIdx = -1;
+  }
 
   @override
   void didUpdateWidget(covariant LyricsPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.lyrics?.trackId != _lastTrackId ||
+        (widget.lyrics?.lines.length ?? 0) != _lineKeys.length) {
+      _rebuildKeys();
+    }
+
     final lines = widget.lyrics?.lines ?? const [];
     if (lines.isEmpty) return;
 
-    final idx = LrcParser.activeLineIndex(lines, widget.positionMs);
-    if (idx != _lastActiveIdx && idx >= 0 && _scrollController.hasClients) {
+    final effectivePos = math.max(0, widget.positionMs + widget.offsetMs);
+    final idx = LrcParser.activeLineIndex(lines, effectivePos);
+    if (idx != _lastActiveIdx && idx >= 0 && idx < _lineKeys.length) {
       _lastActiveIdx = idx;
-      final itemHeight = widget.stageMode ? 52.0 : 34.0;
-      final targetOffset =
-          (idx * itemHeight - (_scrollController.position.viewportDimension * 0.35))
-              .clamp(0.0, _scrollController.position.maxScrollExtent);
-      _scrollController.animateTo(
-        targetOffset,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || idx >= _lineKeys.length) return;
+        final ctx = _lineKeys[idx].currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.36,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
     }
   }
 
@@ -76,39 +104,47 @@ class _LyricsPanelState extends State<LyricsPanel> {
     }
 
     if (data.isSynced && data.lines.isNotEmpty) {
-      final activeIdx = LrcParser.activeLineIndex(data.lines, widget.positionMs);
-      return ListView.builder(
+      final effectivePos = math.max(0, widget.positionMs + widget.offsetMs);
+      final activeIdx = LrcParser.activeLineIndex(data.lines, effectivePos);
+      return SingleChildScrollView(
         controller: _scrollController,
         padding: EdgeInsets.symmetric(
-          vertical: widget.stageMode ? 24 : 10,
-          horizontal: 12,
+          vertical: widget.stageMode ? 28 : 14,
+          horizontal: 14,
         ),
-        itemCount: data.lines.length,
-        itemBuilder: (context, index) {
-          final isActive = index == activeIdx;
-          final isPast = index < activeIdx;
-          return AnimatedDefaultTextStyle(
-            duration: const Duration(milliseconds: 180),
-            style: TextStyle(
-              fontSize: widget.stageMode
-                  ? (isActive ? 28 : 20)
-                  : (isActive ? 17 : 13.5),
-              fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-              color: isActive
-                  ? p.textPrimary
-                  : (isPast ? p.textMuted : p.textSecondary),
-              height: 1.45,
-            ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(vertical: widget.stageMode ? 8 : 4),
-              child: Text(
-                data.lines[index].text,
-                textAlign:
-                    widget.stageMode ? TextAlign.center : TextAlign.left,
+        child: Column(
+          crossAxisAlignment: widget.stageMode
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.stretch,
+          children: [
+            for (var index = 0; index < data.lines.length; index++)
+              AnimatedDefaultTextStyle(
+                key: _lineKeys[index],
+                duration: const Duration(milliseconds: 180),
+                style: TextStyle(
+                  fontSize: widget.stageMode
+                      ? (index == activeIdx ? 28 : 20)
+                      : (index == activeIdx ? 16.5 : 13.5),
+                  fontWeight:
+                      index == activeIdx ? FontWeight.w700 : FontWeight.w500,
+                  color: index == activeIdx
+                      ? p.textPrimary
+                      : (index < activeIdx ? p.textMuted : p.textSecondary),
+                  height: 1.45,
+                ),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    vertical: widget.stageMode ? 8 : 4.5,
+                  ),
+                  child: Text(
+                    data.lines[index].text,
+                    textAlign:
+                        widget.stageMode ? TextAlign.center : TextAlign.left,
+                  ),
+                ),
               ),
-            ),
-          );
-        },
+          ],
+        ),
       );
     }
 

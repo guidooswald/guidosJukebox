@@ -30,6 +30,20 @@ void main() {
       expect(LrcParser.activeLineIndex(data.lines, 65000), 3);
     });
 
+    test('applies standard [offset:+/-ms] metadata tags', () {
+      const raw = '''
+[offset:500]
+[00:10.00]Line shifted earlier
+''';
+      final data = LrcParser.parse(
+        trackId: 't3',
+        source: LyricsSource.lrclib,
+        rawContent: raw,
+      );
+      expect(data.isSynced, isTrue);
+      expect(data.lines.single.timeMs, 9500);
+    });
+
     test('falls back cleanly to plain lyrics when no timestamps exist', () {
       final data = LrcParser.parse(
         trackId: 't2',

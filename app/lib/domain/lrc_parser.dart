@@ -1,8 +1,13 @@
+import 'dart:math' as math;
+
 import '../core/models/lyrics_data.dart';
 
-/// Parses LRC timestamped lyrics (`[mm:ss.xx]` or `[mm:ss.xxx]`) and resolves active lines.
+/// Parses LRC timestamped lyrics (`[mm:ss.xx]` or `[mm:ss.xxx]`), handles `[offset:...]` tags, and resolves active lines.
 class LrcParser {
-  static final RegExp _tagRegex = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
+  static final RegExp _tagRegex =
+      RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
+  static final RegExp _offsetRegex =
+      RegExp(r'^\[offset:\s*([+-]?\d+)\s*\]$', caseSensitive: false);
 
   /// Parses raw [rawContent] into a [LyricsData] model.
   static LyricsData parse({
@@ -15,17 +20,24 @@ class LrcParser {
       return LyricsData.empty(trackId);
     }
 
-    final parsedLines = <LyricLine>[];
+    var offsetMs = 0;
+    final rawEntries = <(int, String)>[];
     final plainLines = <String>[];
 
     for (final rawLine in trimmed.split(RegExp(r'\r?\n'))) {
+      final lineTrimmed = rawLine.trim();
+      final offsetMatch = _offsetRegex.firstMatch(lineTrimmed);
+      if (offsetMatch != null) {
+        offsetMs = int.tryParse(offsetMatch.group(1) ?? '0') ?? 0;
+        continue;
+      }
+
       final matches = _tagRegex.allMatches(rawLine).toList();
       if (matches.isEmpty) {
         // Ignore LRC metadata headers like [ar:...], [ti:...]
-        if (!RegExp(r'^\[[a-zA-Z]+:.*\]$').hasMatch(rawLine.trim())) {
-          final clean = rawLine.trim();
-          if (clean.isNotEmpty) {
-            plainLines.add(clean);
+        if (!RegExp(r'^\[[a-zA-Z]+:.*\]$').hasMatch(lineTrimmed)) {
+          if (lineTrimmed.isNotEmpty) {
+            plainLines.add(lineTrimmed);
           }
         }
         continue;
@@ -42,14 +54,23 @@ class LrcParser {
           _ => int.parse(fracStr.substring(0, 3)),
         };
         final timeMs = (mins * 60 + secs) * 1000 + millis;
-        parsedLines.add(LyricLine(timeMs: timeMs, text: text.isEmpty ? '♪' : text));
+        rawEntries.add((timeMs, text.isEmpty ? '♪' : text));
       }
       if (text.isNotEmpty) {
         plainLines.add(text);
       }
     }
 
-    parsedLines.sort((a, b) => a.timeMs.compareTo(b.timeMs));
+    // Standard LRC offset spec: positive [offset:+ms] shifts lyrics earlier.
+    final parsedLines = rawEntries
+        .map(
+          (e) => LyricLine(
+            timeMs: math.max(0, e.$1 - offsetMs),
+            text: e.$2,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => a.timeMs.compareTo(b.timeMs));
 
     if (parsedLines.isNotEmpty) {
       return LyricsData(

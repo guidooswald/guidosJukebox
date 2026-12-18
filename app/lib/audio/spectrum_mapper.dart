@@ -1,16 +1,19 @@
 import 'dart:math' as math;
 
-/// Maps linear FFT bins into perceptually balanced logarithmic frequency bands.
+/// Maps dB-scaled FFT bins from SoLoud into perceptually balanced logarithmic frequency bands.
 class SpectrumMapper {
-  /// Maps linear [fft] magnitudes (`[0.0, 1.0]`) into [barCount] log-spaced bands
-  /// with pink-noise treble tilt and logarithmic dB-like amplitude compression so
-  /// bass frequencies do not overpower mids and highs.
+  /// Maps [fft] magnitudes (`[0.0, 1.0]`, already dB-scaled by SoLoud) into [barCount]
+  /// logarithmically spaced frequency bands with gentle treble tilt, noise-floor gate,
+  /// and contrast shaping so bars stay dynamic rather than pinning near `1.0`.
   static List<double> mapLogSpectrum(List<double> fft, int barCount) {
     if (barCount <= 0) return const [];
     if (fft.isEmpty) return List<double>.filled(barCount, 0.0);
 
     const minBin = 1;
-    final maxBin = math.max(minBin + 1, math.min(235, fft.length - 1));
+    final maxBin = math.max(
+      minBin + 2,
+      math.min((fft.length * 0.78).round(), fft.length - 1),
+    );
     final ratio = maxBin / minBin;
     final out = List<double>.filled(barCount, 0.0);
 
@@ -20,25 +23,24 @@ class SpectrumMapper {
       final start = f0.floor().clamp(0, fft.length - 1);
       final end = math.max(start + 1, f1.ceil()).clamp(1, fft.length);
 
-      var sumSq = 0.0;
+      var sum = 0.0;
       var peak = 0.0;
       final count = end - start;
       for (var b = start; b < end; b++) {
         final v = fft[b].clamp(0.0, 1.0);
-        sumSq += v * v;
+        sum += v;
         if (v > peak) peak = v;
       }
-      final rms = math.sqrt(sumSq / math.max(1, count));
-      final combined = rms * 0.55 + peak * 0.45;
+      final avg = sum / math.max(1, count);
+      final combined = avg * 0.25 + peak * 0.75;
 
-      // Perceptual tilt attenuates low-end rumble and lifts upper mids/highs.
+      // Gentle bass-to-treble tilt (0.80 -> 1.25) keeps treble harmonics balanced with bass.
       final normIdx = barCount == 1 ? 0.5 : i / (barCount - 1);
-      final tilt = 0.58 + 1.55 * normIdx;
-      final tilted = (combined * tilt).clamp(0.0, 1.0);
+      final tilt = 0.80 + 0.45 * normIdx;
+      final gated = ((combined * tilt) - 0.04).clamp(0.0, 1.0);
 
-      // Logarithmic dB-like compression keeps soft upper harmonics visible.
-      final compressed = math.log(1.0 + 11.0 * tilted) / math.log(12.0);
-      out[i] = compressed.clamp(0.0, 1.0);
+      // Contrast shaping keeps valleys crisp and peaks punchy instead of saturating.
+      out[i] = math.pow(gated, 1.4).toDouble().clamp(0.0, 1.0);
     }
 
     return out;

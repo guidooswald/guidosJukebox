@@ -36,6 +36,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
   /// High-frequency notifiers decoupled from full shell rebuilds.
   final ValueNotifier<int> positionNotifier = ValueNotifier<int>(0);
   final ValueNotifier<double> blendProgressNotifier = ValueNotifier<double>(0.0);
+  final ValueNotifier<int> lyricsOffsetNotifier = ValueNotifier<int>(0);
 
   Timer? _tickTimer;
   bool _preloadingNext = false;
@@ -121,19 +122,44 @@ class DualDeckOrchestrator extends ChangeNotifier {
       queue: queueEngine.entries,
     );
     _clearPreload();
+    _loadLyricsOffsetForTrack(track.id);
     positionNotifier.value = track.fadeInCueMs;
     blendProgressNotifier.value = 0.0;
     notifyListeners();
     _events.add('track_changed');
 
-    unawaited(_resolveAndAttachCurrentLyrics(track));
+    unawaited(_resolveAndAttachCurrentLyrics(track, actualDurationMs: effectiveDuration));
     unawaited(_resolveAndAttachArtwork(track));
   }
 
-  Future<void> _resolveAndAttachCurrentLyrics(Track track) async {
+  void _loadLyricsOffsetForTrack(String trackId) {
+    final saved = int.tryParse(database.getSetting('lyrics_offset_$trackId') ?? '');
+    lyricsOffsetNotifier.value = saved ?? 0;
+  }
+
+  void nudgeLyricsOffset(int deltaMs) {
+    final track = _snapshot.currentTrack;
+    if (track == null) return;
+    final next = (lyricsOffsetNotifier.value + deltaMs).clamp(-15000, 15000);
+    lyricsOffsetNotifier.value = next;
+    database.setSetting('lyrics_offset_${track.id}', next.toString());
+  }
+
+  void resetLyricsOffset() {
+    final track = _snapshot.currentTrack;
+    if (track == null) return;
+    lyricsOffsetNotifier.value = 0;
+    database.setSetting('lyrics_offset_${track.id}', '0');
+  }
+
+  Future<void> _resolveAndAttachCurrentLyrics(
+    Track track, {
+    int? actualDurationMs,
+  }) async {
     final lyrics = await lyricsResolver.resolve(
       track,
       allowOnlineLookup: _snapshot.onlineLyricsEnabled,
+      actualDurationMs: actualDurationMs,
     );
     if (_snapshot.currentTrack?.id == track.id) {
       _snapshot = _snapshot.copyWith(currentLyrics: lyrics);
@@ -452,6 +478,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _incomingLyrics = await lyricsResolver.resolve(
       incoming,
       allowOnlineLookup: _snapshot.onlineLyricsEnabled,
+      actualDurationMs: loadedDurationMs,
     );
     unawaited(_resolveAndAttachArtwork(incoming));
 
@@ -583,6 +610,11 @@ class DualDeckOrchestrator extends ChangeNotifier {
       queue: queueEngine.entries,
     );
     _clearPreload();
+    if (promotedTrack != null) {
+      _loadLyricsOffsetForTrack(promotedTrack.id);
+    } else {
+      lyricsOffsetNotifier.value = 0;
+    }
     positionNotifier.value = _snapshot.positionMs;
     blendProgressNotifier.value = 0.0;
     notifyListeners();
@@ -602,6 +634,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _tickTimer?.cancel();
     positionNotifier.dispose();
     blendProgressNotifier.dispose();
+    lyricsOffsetNotifier.dispose();
     await _events.close();
     await audioEngine.dispose();
     super.dispose();

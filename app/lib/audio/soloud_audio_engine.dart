@@ -20,7 +20,7 @@ class AudioFrame {
   });
 
   factory AudioFrame.empty() => AudioFrame(
-        fft: Float32List(256),
+        fft: Float32List(512),
         wave: Float32List(256),
         bands24: List<int>.filled(24, 0),
         bassEnergy: 0,
@@ -65,13 +65,21 @@ class SoLoudAudioEngine {
   Future<void> init() async {
     if (_initialized) return;
     await _soloud.init();
-    _soloud.setVisualizationEnabled(
-      true,
-      windowSize: 512,
-      kind: VisualizationKind.waveAndFft,
-    );
+    _configureVisualization(true);
     _visSub = _soloud.audioVisualizationEvents.listen(_onVisualizationData);
     _initialized = true;
+  }
+
+  void _configureVisualization(bool enabled) {
+    // Mastered music frequently exceeds -30 dB; calibrate the window (-66..-14 dB)
+    // and enable C++ FFT attack/decay smoothing so bars never pin at 100% or flicker.
+    _soloud.setFftDecibelRange(-66.0, -14.0);
+    _soloud.setFftSmoothing(0.84, attack: 0.25);
+    _soloud.setVisualizationEnabled(
+      enabled,
+      windowSize: 1024,
+      kind: VisualizationKind.waveAndFft,
+    );
   }
 
   void _onVisualizationData(AudioVisualizationData data) {
@@ -79,8 +87,8 @@ class SoLoudAudioEngine {
     final rawWave = data.waveData ?? Float32List(0);
     if (rawFft.isEmpty && rawWave.isEmpty) return;
 
-    final fft = Float32List(256);
-    final fftLen = math.min(256, rawFft.length);
+    final fft = Float32List(512);
+    final fftLen = math.min(512, rawFft.length);
     for (var i = 0; i < fftLen; i++) {
       fft[i] = rawFft[i].clamp(0.0, 1.0);
     }
@@ -92,12 +100,12 @@ class SoLoudAudioEngine {
     }
 
     final bands24 = _downsample24(fft);
-    final bass = _avgRange(fft, 0, 10);
-    final mid = _avgRange(fft, 10, 64);
-    final high = _avgRange(fft, 64, 180);
+    final bass = _avgRange(fft, 1, 14);
+    final mid = _avgRange(fft, 14, 96);
+    final high = _avgRange(fft, 96, 320);
 
     _rollingBass = _rollingBass * 0.90 + bass * 0.10;
-    if (bass > _rollingBass * 1.32 && bass > 0.12) {
+    if (bass > _rollingBass * 1.28 && bass > 0.12) {
       _beatDecay = math.min(1.0, (bass - _rollingBass) * 3.5);
     } else {
       _beatDecay *= 0.86;
@@ -134,11 +142,7 @@ class SoLoudAudioEngine {
   void setVisualizationActive(bool enabled) {
     if (!_initialized) return;
     try {
-      _soloud.setVisualizationEnabled(
-        enabled,
-        windowSize: 512,
-        kind: VisualizationKind.waveAndFft,
-      );
+      _configureVisualization(enabled);
     } catch (_) {
       // Ignore visualization toggle errors during teardown or device transitions.
     }
