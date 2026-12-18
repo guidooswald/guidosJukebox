@@ -1,0 +1,1446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Guido's Jukebox — Interactive Architecture Explorer</title>
+  <style>
+    :root {
+      --bg-0: #090b10;
+      --bg-1: #111520;
+      --bg-2: #181e2e;
+      --bg-3: #222a40;
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.22);
+      --text-0: #f3f6fc;
+      --text-1: #b6c0d4;
+      --text-2: #7e8aa3;
+      --accent: #7c5cff;
+      --accent-2: #00d4ff;
+      --accent-3: #ff4f9a;
+      --ok: #22d393;
+      --warn: #ffb648;
+      --danger: #ff5c72;
+      --radius: 14px;
+      --shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: radial-gradient(circle at 15% -10%, rgba(124, 92, 255, 0.16), transparent 42%),
+                  radial-gradient(circle at 85% 0%, rgba(0, 212, 255, 0.12), transparent 38%),
+                  var(--bg-0);
+      color: var(--text-0);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(17, 21, 32, 0.85);
+      backdrop-filter: blur(14px);
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+
+    .header-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-badge {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(124, 92, 255, 0.4);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 12.5px;
+      color: var(--text-2);
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--bg-2);
+      color: var(--text-1);
+      padding: 9px 15px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .tab-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--text-0);
+    }
+
+    .tab-btn.active {
+      background: linear-gradient(135deg, rgba(124, 92, 255, 0.28), rgba(0, 212, 255, 0.18));
+      border-color: rgba(124, 92, 255, 0.75);
+      color: #fff;
+      box-shadow: 0 0 0 1px rgba(124, 92, 255, 0.35);
+    }
+
+    main {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+
+    .tab-panel {
+      display: none;
+      animation: fadeIn 0.2s ease;
+    }
+    .tab-panel.active { display: block; }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .card {
+      background: rgba(17, 21, 32, 0.88);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .section-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .section-title h2 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: -0.01em;
+    }
+
+    .section-title p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--text-2);
+    }
+
+    .pill-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pill-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--bg-2);
+      color: var(--text-1);
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .pill-btn:hover { border-color: var(--border-strong); color: var(--text-0); }
+    .pill-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-3);
+      color: var(--text-0);
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); border-color: var(--accent-2); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #5b3df5);
+      border-color: transparent;
+    }
+    .btn-accent {
+      background: linear-gradient(135deg, #0ea5e9, #00d4ff);
+      color: #06131f;
+      border-color: transparent;
+    }
+    .btn-danger {
+      background: rgba(255, 92, 114, 0.18);
+      border-color: rgba(255, 92, 114, 0.45);
+      color: #ff99a8;
+    }
+
+    /* Topology Grid */
+    .topology-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
+      gap: 20px;
+    }
+    @media (max-width: 1040px) {
+      .topology-layout { grid-template-columns: 1fr; }
+    }
+
+    .svg-wrap {
+      background: radial-gradient(circle at 50% 50%, rgba(34, 42, 64, 0.45), rgba(9, 11, 16, 0.9));
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    svg#topologySvg {
+      width: 100%;
+      height: auto;
+      display: block;
+      user-select: none;
+    }
+
+    .topo-node {
+      cursor: pointer;
+      transition: opacity 0.25s ease, filter 0.2s ease;
+    }
+    .topo-node:hover rect.node-box {
+      stroke: var(--accent-2);
+      stroke-width: 2;
+    }
+    .topo-node.selected rect.node-box {
+      stroke: #fff;
+      stroke-width: 2.4;
+      filter: drop-shadow(0 0 10px rgba(0, 212, 255, 0.45));
+    }
+    .topo-node.dimmed { opacity: 0.24; }
+    .topo-edge {
+      transition: opacity 0.25s ease, stroke 0.25s ease;
+    }
+    .topo-edge.dimmed { opacity: 0.12; }
+
+    .inspector h3 {
+      margin: 0 0 6px;
+      font-size: 17px;
+      color: #fff;
+    }
+    .inspector .subtitle {
+      font-size: 12.5px;
+      color: var(--accent-2);
+      font-family: var(--font-mono);
+      margin-bottom: 14px;
+    }
+    .inspector p {
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--text-1);
+      margin: 0 0 14px;
+    }
+    .inspector ul {
+      margin: 0 0 16px;
+      padding-left: 18px;
+      color: var(--text-1);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .tag {
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      background: var(--bg-3);
+      border: 1px solid var(--border);
+      color: var(--text-1);
+      padding: 4px 8px;
+      border-radius: 6px;
+    }
+
+    /* Blendover Simulator */
+    .blend-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .col-7 { grid-column: span 7; }
+    .col-5 { grid-column: span 5; }
+    .col-12 { grid-column: span 12; }
+    @media (max-width: 980px) {
+      .col-7, .col-5 { grid-column: span 12; }
+    }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 16px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-bottom: 16px;
+    }
+
+    input[type="range"] {
+      accent-color: var(--accent-2);
+      cursor: pointer;
+    }
+
+    .meter-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .deck-box {
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .deck-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .bar-track {
+      height: 8px;
+      background: var(--bg-0);
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 8px 0;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.05s linear;
+    }
+
+    .stage-preview {
+      position: relative;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      min-height: 310px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px;
+      background: #0d101b;
+    }
+
+    canvas#fftCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0.9;
+    }
+
+    .stage-overlay {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 100%;
+      min-height: 274px;
+    }
+
+    .now-playing-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(9, 11, 16, 0.68);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 7px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      width: fit-content;
+    }
+
+    .lyrics-stage {
+      text-align: center;
+      padding: 18px 10px;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85);
+    }
+
+    .lyric-line {
+      font-size: 20px;
+      font-weight: 700;
+      margin: 6px 0;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .lyric-sub {
+      font-size: 13.5px;
+      color: rgba(255, 255, 255, 0.72);
+    }
+
+    /* Queue Simulator */
+    .queue-layout {
+      display: grid;
+      grid-template-columns: minmax(290px, 1fr) minmax(0, 1.45fr);
+      gap: 20px;
+    }
+    @media (max-width: 960px) {
+      .queue-layout { grid-template-columns: 1fr; }
+    }
+
+    .form-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .form-row label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-1);
+    }
+    select, input[type="text"] {
+      background: var(--bg-2);
+      border: 1px solid var(--border-strong);
+      color: var(--text-0);
+      padding: 9px 11px;
+      border-radius: 9px;
+      font-size: 13.5px;
+    }
+
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .queue-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 14px;
+    }
+    .queue-item.autodj {
+      border-style: dashed;
+      border-color: rgba(0, 212, 255, 0.4);
+    }
+
+    .q-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .q-pos {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--bg-3);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 12.5px;
+      flex-shrink: 0;
+    }
+    .q-meta {
+      min-width: 0;
+    }
+    .q-title {
+      font-weight: 700;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .q-sub {
+      font-size: 12px;
+      color: var(--text-2);
+      margin-top: 2px;
+    }
+
+    .q-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .round-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 3px 7px;
+      border-radius: 6px;
+      background: rgba(124, 92, 255, 0.22);
+      color: #c8baff;
+      border: 1px solid rgba(124, 92, 255, 0.4);
+    }
+
+    .status-toast {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      background: rgba(0, 212, 255, 0.12);
+      border: 1px solid rgba(0, 212, 255, 0.32);
+      color: #bdf3ff;
+      min-height: 36px;
+      display: flex;
+      align-items: center;
+    }
+    .status-toast.warn {
+      background: rgba(255, 182, 72, 0.14);
+      border-color: rgba(255, 182, 72, 0.4);
+      color: #ffe0ad;
+    }
+
+    /* ADR Grid */
+    .adr-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 16px;
+    }
+
+    .adr-card {
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.16s ease, transform 0.16s ease;
+    }
+    .adr-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+    }
+    .adr-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .adr-id {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent-2);
+      background: rgba(0, 212, 255, 0.12);
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .adr-cat {
+      font-size: 11.5px;
+      color: var(--text-2);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .adr-card h3 {
+      margin: 0;
+      font-size: 15.5px;
+      line-height: 1.35;
+    }
+    .adr-card .decision {
+      font-size: 13px;
+      color: var(--text-0);
+      background: rgba(255, 255, 255, 0.03);
+      border-left: 3px solid var(--accent);
+      padding: 8px 10px;
+      border-radius: 0 8px 8px 0;
+      line-height: 1.45;
+    }
+    .adr-card .rationale {
+      font-size: 12.5px;
+      color: var(--text-1);
+      line-height: 1.5;
+    }
+
+    footer {
+      max-width: 1360px;
+      margin: 8px auto 32px;
+      padding: 0 24px;
+      font-size: 12.5px;
+      color: var(--text-2);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-badge">GJ</div>
+        <div>
+          <h1>Guido's Jukebox — Architecture Explorer</h1>
+          <p>Living Design Visualization &bull; Flutter + flutter_soloud + Dart shelf + SQLite/FTS5 + Impeller Shaders</p>
+        </div>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="topology">1. System Topology</button>
+        <button class="tab-btn" data-tab="blendover">2. Dual-Deck Blendover &amp; DSP</button>
+        <button class="tab-btn" data-tab="queue">3. Fair Queue Simulator</button>
+        <button class="tab-btn" data-tab="adrs">4. ADR Explorer (11)</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- TAB 1: TOPOLOGY -->
+    <section id="tab-topology" class="tab-panel active">
+      <div class="section-bar">
+        <div class="section-title">
+          <h2>System Topology &amp; Deployment Modes</h2>
+          <p>Switch deployment modes or click any node in the diagram to inspect responsibilities, protocols, and ADRs.</p>
+        </div>
+        <div class="pill-group" id="modeSwitcher">
+          <button class="pill-btn active" data-mode="party">Party LAN Mode (Host + QR + TV)</button>
+          <button class="pill-btn" data-mode="kiosk">Standalone Single-Device Kiosk</button>
+          <button class="pill-btn" data-mode="remote">Desktop Host + Android Tablet Remote</button>
+        </div>
+      </div>
+
+      <div class="topology-layout">
+        <div class="card svg-wrap">
+          <svg id="topologySvg" viewBox="0 0 880 520" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#6ee7ff" />
+              </marker>
+              <marker id="arrowPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa" />
+              </marker>
+            </defs>
+
+            <!-- Host Container -->
+            <rect x="235" y="28" width="405" height="464" rx="18" fill="rgba(124,92,255,0.06)" stroke="rgba(124,92,255,0.38)" stroke-dasharray="6 4" />
+            <text x="255" y="54" fill="#c8baff" font-size="13" font-weight="700">HOST DEVICE (Windows / macOS / Android Tablet)</text>
+
+            <!-- Edges -->
+            <g id="edges">
+              <path class="topo-edge" data-modes="party,kiosk,remote" d="M 185 118 L 265 118" stroke="#6ee7ff" stroke-width="2.2" fill="none" marker-end="url(#arrow)" />
+              <path class="topo-edge" data-modes="party,kiosk,remote" d="M 185 260 L 265 260" stroke="#6ee7ff" stroke-width="2.2" fill="none" marker-end="url(#arrow)" />
+              <path class="topo-edge" data-modes="party,kiosk,remote" d="M 185 402 L 265 390" stroke="#a78bfa" stroke-width="2" stroke-dasharray="5 4" fill="none" marker-end="url(#arrowPurple)" />
+
+              <!-- Inside Host -->
+              <path class="topo-edge" data-modes="party,kiosk,remote" d="M 437 152 L 437 195" stroke="#a78bfa" stroke-width="2" fill="none" marker-end="url(#arrowPurple)" />
+              <path class="topo-edge" data-modes="party,kiosk,remote" d="M 437 282 L 437 325" stroke="#6ee7ff" stroke-width="2" fill="none" marker-end="url(#arrow)" />
+              <path class="topo-edge" data-modes="party,remote" d="M 520 245 L 520 398" stroke="#6ee7ff" stroke-width="2" fill="none" marker-end="url(#arrow)" />
+
+              <!-- LAN Outputs -->
+              <path class="topo-edge" data-modes="party" d="M 615 415 L 685 125" stroke="#6ee7ff" stroke-width="2.2" fill="none" marker-end="url(#arrow)" />
+              <path class="topo-edge" data-modes="party,remote" d="M 615 425 L 685 265" stroke="#a78bfa" stroke-width="2.2" fill="none" marker-end="url(#arrowPurple)" />
+              <path class="topo-edge" data-modes="party" d="M 615 435 L 685 405" stroke="#6ee7ff" stroke-width="2.2" fill="none" marker-end="url(#arrow)" />
+            </g>
+
+            <!-- Storage & External Nodes (Left) -->
+            <g class="topo-node selected" data-id="storage" data-modes="party,kiosk,remote">
+              <rect class="node-box" x="22" y="76" width="163" height="84" rx="12" fill="#181e2e" stroke="rgba(255,255,255,0.18)" />
+              <text x="36" y="102" fill="#fff" font-size="13" font-weight="700">Local / NAS Music</text>
+              <text x="36" y="122" fill="#94a3b8" font-size="11">MP3, FLAC, M4A, OGG</text>
+              <text x="36" y="140" fill="#00d4ff" font-size="10.5">Guest Uploads + .lrc</text>
+            </g>
+
+            <g class="topo-node" data-id="sqlite" data-modes="party,kiosk,remote">
+              <rect class="node-box" x="22" y="218" width="163" height="84" rx="12" fill="#181e2e" stroke="rgba(255,255,255,0.18)" />
+              <text x="36" y="244" fill="#fff" font-size="13" font-weight="700">SQLite + FTS5</text>
+              <text x="36" y="264" fill="#94a3b8" font-size="11">Drift ORM + Full-Text</text>
+              <text x="36" y="282" fill="#00d4ff" font-size="10.5">Cues, Lyrics, Queue</text>
+            </g>
+
+            <g class="topo-node" data-id="lrclib" data-modes="party,kiosk,remote">
+              <rect class="node-box" x="22" y="360" width="163" height="84" rx="12" fill="#181e2e" stroke="rgba(255,255,255,0.18)" />
+              <text x="36" y="386" fill="#fff" font-size="13" font-weight="700">LRCLIB API (Opt.)</text>
+              <text x="36" y="406" fill="#94a3b8" font-size="11">Synced Lyrics Fallback</text>
+              <text x="36" y="424" fill="#a78bfa" font-size="10.5">Cached Offline in DB</text>
+            </g>
+
+            <!-- Host Internal Nodes (Center) -->
+            <g class="topo-node" data-id="flutter_ui" data-modes="party,kiosk,remote">
+              <rect class="node-box" x="265" y="76" width="345" height="76" rx="12" fill="#1c2336" stroke="rgba(255,255,255,0.2)" />
+              <text x="283" y="103" fill="#fff" font-size="13.5" font-weight="700">Flutter Presentation Layer (Impeller GPU)</text>
+              <text x="283" y="123" fill="#b6c0d4" font-size="11.5">Split Kiosk &bull; Stage Fullscreen &bull; GLSL Shaders &bull; Lyrics &bull; PIN Modal</text>
+            </g>
+
+            <g class="topo-node" data-id="domain_core" data-modes="party,kiosk,remote">
+              <rect class="node-box" x="265" y="195" width="345" height="88" rx="12" fill="#1c2336" stroke="rgba(124,92,255,0.55)" />
+              <text x="283" y="222" fill="#fff" font-size="13.5" font-weight="700">Dart Domain Core (JukeboxSessionPort)</text>
+              <text x="283" y="242" fill="#b6c0d4" font-size="11.5">Fair Round-Robin Queue &bull; Auto-DJ &bull; Blendover Engine</text>
+              <text x="283" y="260" fill="#00d4ff" font-size="11">LyricsResolver &bull; Palette Extractor &bull; Library Scanner</text>
+            </g>
+
+            <g class="topo-node" data-id="soloud" data-modes="party,kiosk,remote">
+              <rect class="node-box" x="265" y="325" width="195" height="145" rx="12" fill="#1b2438" stroke="rgba(0,212,255,0.45)" />
+              <text x="281" y="352" fill="#fff" font-size="13" font-weight="700">flutter_soloud</text>
+              <text x="281" y="372" fill="#b6c0d4" font-size="11">Dual-Deck Voices (A/B)</text>
+              <text x="281" y="390" fill="#b6c0d4" font-size="11">Equal-Power + EQ Sweep</text>
+              <text x="281" y="408" fill="#b6c0d4" font-size="11">256-bin FFT + Waveform</text>
+              <text x="281" y="432" fill="#22d393" font-size="11" font-weight="600">Output -&gt; Speakers</text>
+            </g>
+
+            <g class="topo-node" data-id="shelf" data-modes="party,remote">
+              <rect class="node-box" x="475" y="325" width="140" height="145" rx="12" fill="#1b2438" stroke="rgba(124,92,255,0.45)" />
+              <text x="489" y="352" fill="#fff" font-size="13" font-weight="700">Dart shelf</text>
+              <text x="489" y="372" fill="#b6c0d4" font-size="11">REST API (:8765)</text>
+              <text x="489" y="390" fill="#b6c0d4" font-size="11">WS /guest /stage</text>
+              <text x="489" y="408" fill="#b6c0d4" font-size="11">UploadGuard</text>
+              <text x="489" y="432" fill="#c8baff" font-size="11" font-weight="600">mDNS + QR Join</text>
+            </g>
+
+            <!-- LAN Clients (Right) -->
+            <g class="topo-node" data-id="phones" data-modes="party">
+              <rect class="node-box" x="685" y="76" width="173" height="86" rx="12" fill="#181e2e" stroke="rgba(255,255,255,0.18)" />
+              <text x="699" y="102" fill="#fff" font-size="13" font-weight="700">Guest Phones (QR)</text>
+              <text x="699" y="122" fill="#94a3b8" font-size="11">&lt;100KB Static Web App</text>
+              <text x="699" y="140" fill="#00d4ff" font-size="10.5">Search, Queue, Upload</text>
+            </g>
+
+            <g class="topo-node" data-id="tablet_remote" data-modes="party,remote">
+              <rect class="node-box" x="685" y="218" width="173" height="86" rx="12" fill="#181e2e" stroke="rgba(255,255,255,0.18)" />
+              <text x="699" y="244" fill="#fff" font-size="13" font-weight="700">Android Tablet</text>
+              <text x="699" y="264" fill="#94a3b8" font-size="11">Flutter Thin Remote</text>
+              <text x="699" y="282" fill="#a78bfa" font-size="10.5">mDNS Auto-Paired</text>
+            </g>
+
+            <g class="topo-node" data-id="tv_stage" data-modes="party">
+              <rect class="node-box" x="685" y="360" width="173" height="86" rx="12" fill="#181e2e" stroke="rgba(255,255,255,0.18)" />
+              <text x="699" y="386" fill="#fff" font-size="13" font-weight="700">TV /stage Display</text>
+              <text x="699" y="406" fill="#94a3b8" font-size="11">Any Browser Fullscreen</text>
+              <text x="699" y="424" fill="#00d4ff" font-size="10.5">25Hz FFT + Lyrics Sync</text>
+            </g>
+          </svg>
+        </div>
+
+        <aside class="card inspector" id="nodeInspector">
+          <!-- Populated by JS -->
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 2: DUAL-DECK BLENDOVER -->
+    <section id="tab-blendover" class="tab-panel">
+      <div class="section-bar">
+        <div class="section-title">
+          <h2>Dual-Deck Dynamic Blendover &amp; Visualizer Pipeline</h2>
+          <p>Simulate or scrub a live track transition to inspect equal-power gain curves, outro cue detection, color morphing, and FFT visuals.</p>
+        </div>
+        <div class="pill-group">
+          <button class="btn btn-primary" id="btnSimulateBlend">Simulate Blendover (6s)</button>
+          <button class="btn" id="btnResetBlend">Reset to Track A</button>
+        </div>
+      </div>
+
+      <div class="blend-grid">
+        <div class="card col-7">
+          <div class="controls-row">
+            <label for="blendSlider" style="font-size:13px;font-weight:700;">Transition Scrubber (<span id="blendPctLabel">0%</span>)</label>
+            <input id="blendSlider" type="range" min="0" max="100" value="0" style="flex:1;min-width:160px;" />
+            <label style="font-size:12.5px;display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" id="eqSweepToggle" checked />
+              <span>Subtle Bass EQ Sweep</span>
+            </label>
+          </div>
+
+          <canvas id="curveCanvas" width="700" height="225" style="width:100%;height:auto;background:#0b0e17;border:1px solid var(--border);border-radius:12px;"></canvas>
+
+          <div class="meter-grid">
+            <div class="deck-box">
+              <div class="deck-head">
+                <span style="color:#00d4ff;">DECK A &mdash; Outgoing</span>
+                <span id="deckAGainLabel" style="font-family:var(--font-mono);">100%</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-2);">Midnight City &bull; -14.0 LUFS &bull; Outro Cue @ -28 dBFS</div>
+              <div class="bar-track"><div id="deckABar" class="bar-fill" style="width:100%;background:linear-gradient(90deg,#00d4ff,#7c5cff);"></div></div>
+              <div id="deckAEqLabel" style="font-size:11.5px;color:var(--text-2);font-family:var(--font-mono);">HPF: Bypassed (20 Hz)</div>
+            </div>
+            <div class="deck-box">
+              <div class="deck-head">
+                <span style="color:#ff4f9a;">DECK B &mdash; Incoming</span>
+                <span id="deckBGainLabel" style="font-family:var(--font-mono);">0%</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-2);">Digital Love &bull; -14.0 LUFS &bull; Silence Trimmed (180ms)</div>
+              <div class="bar-track"><div id="deckBBar" class="bar-fill" style="width:0%;background:linear-gradient(90deg,#ff4f9a,#ffb648);"></div></div>
+              <div id="deckBEqLabel" style="font-size:11.5px;color:var(--text-2);font-family:var(--font-mono);">Preloaded @ T-15s</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card col-5">
+          <div class="stage-preview" id="stagePreview">
+            <canvas id="fftCanvas" width="460" height="310"></canvas>
+            <div class="stage-overlay">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div class="now-playing-pill">
+                  <span id="stageSwatch" style="width:10px;height:10px;border-radius:50%;background:#00d4ff;display:inline-block;"></span>
+                  <span id="stageTrackLabel">Deck A: Midnight City (M83)</span>
+                </div>
+                <span class="tag" id="paletteHexTag">#00D4FF -&gt; #FF4F9A</span>
+              </div>
+
+              <div class="lyrics-stage">
+                <div class="lyric-sub" id="lyricPrev">Waiting in a car, waiting for a ride in the dark</div>
+                <div class="lyric-line" id="lyricMain">The city is my church...</div>
+                <div class="lyric-sub" id="lyricNext">Incoming (Deck B): Last night I had a dream about you</div>
+              </div>
+
+              <div style="display:flex;justify-content:space-between;font-size:11.5px;color:rgba(255,255,255,0.75);font-family:var(--font-mono);">
+                <span>256-bin FFT -&gt; Impeller Shader (60fps)</span>
+                <span>/ws/stage: 24 bands @ 25Hz</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: FAIR QUEUE SIMULATOR -->
+    <section id="tab-queue" class="tab-panel">
+      <div class="section-bar">
+        <div class="section-title">
+          <h2>Dynamic Playlist Governance Simulator</h2>
+          <p>Test Fair Round-Robin turn interleaving, crowd upvotes, duplicate cooldowns, Auto-DJ fallback, and Host PIN controls.</p>
+        </div>
+        <div class="pill-group">
+          <button class="btn" id="btnTogglePin">Host PIN Mode: OFF</button>
+          <button class="btn btn-accent" id="btnNextTrack">Play / Blend Next</button>
+          <button class="btn btn-danger" id="btnResetQueue">Reset Demo Queue</button>
+        </div>
+      </div>
+
+      <div class="queue-layout">
+        <div class="card">
+          <h3 style="margin-top:0;font-size:16px;">Add Request (Guest or Kiosk)</h3>
+          <div class="form-row">
+            <label for="guestSelect">Who is requesting?</label>
+            <select id="guestSelect">
+              <option value="Alice">Alice (Phone QR)</option>
+              <option value="Bob">Bob (Phone QR)</option>
+              <option value="Charlie">Charlie (Phone QR)</option>
+              <option value="Kiosk">Living Room Kiosk</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label for="songSelect">Track from Local / Uploaded Library</label>
+            <select id="songSelect">
+              <option value="Daft Punk — Around the World">Daft Punk &mdash; Around the World</option>
+              <option value="Fleetwood Mac — Dreams">Fleetwood Mac &mdash; Dreams</option>
+              <option value="Justice — D.A.N.C.E.">Justice &mdash; D.A.N.C.E.</option>
+              <option value="Gorillaz — Feel Good Inc.">Gorillaz &mdash; Feel Good Inc.</option>
+              <option value="Tame Impala — The Less I Know The Better">Tame Impala &mdash; The Less I Know The Better</option>
+              <option value="Parcels — Tieduprightnow">Parcels &mdash; Tieduprightnow</option>
+              <option value="Disclosure — Latch">Disclosure &mdash; Latch</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" id="btnEnqueue" style="width:100%;">Enqueue Track</button>
+
+          <div class="status-toast" id="queueToast">Ready. Try adding 3 songs as Alice, then 1 song as Bob to see Fair Round-Robin!</div>
+
+          <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);font-size:12.5px;color:var(--text-1);line-height:1.55;">
+            <strong>Rules Active:</strong>
+            <ul style="margin:6px 0 0;padding-left:18px;">
+              <li><strong>Fair Round-Robin:</strong> Each guest's next request enters <code>max(currentRound, guestLastRound + 1)</code>.</li>
+              <li><strong>Upvote Priority:</strong> Within the same round, higher votes play first.</li>
+              <li><strong>Duplicate Cooldown:</strong> Rejects songs already queued or played recently (unless Host PIN overrides).</li>
+              <li><strong>Auto-DJ:</strong> Automatically fills when empty; yields immediately to guest requests.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+            <div>
+              <div style="font-size:11.5px;color:var(--accent-2);text-transform:uppercase;letter-spacing:0.06em;">Now Playing</div>
+              <div id="nowPlayingTitle" style="font-size:17px;font-weight:700;margin-top:2px;">M83 &mdash; Midnight City (requested by Alice)</div>
+            </div>
+            <span class="tag" id="recentPlayedTag">Cooldown History: 1 track</span>
+          </div>
+
+          <div style="font-size:12.5px;font-weight:700;color:var(--text-2);margin:14px 0 8px;">UP NEXT (DETERMINISTIC ORDER)</div>
+          <div class="queue-list" id="queueList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: ADR EXPLORER -->
+    <section id="tab-adrs" class="tab-panel">
+      <div class="section-bar">
+        <div class="section-title">
+          <h2>Architectural Decision Records (ADR-001 to ADR-011)</h2>
+          <p>Every resolved decision from the architecture interview, filterable by domain.</p>
+        </div>
+        <div class="pill-group" id="adrFilter">
+          <button class="pill-btn active" data-cat="all">All (11)</button>
+          <button class="pill-btn" data-cat="Audio">Audio &amp; DSP</button>
+          <button class="pill-btn" data-cat="UI & Visuals">UI &amp; Visuals</button>
+          <button class="pill-btn" data-cat="Networking">LAN &amp; Multi-User</button>
+          <button class="pill-btn" data-cat="Data & Ops">Data &amp; Ops</button>
+        </div>
+      </div>
+      <div class="adr-grid" id="adrGrid"></div>
+    </section>
+  </main>
+
+  <footer>
+    <span>Guido's Jukebox &bull; Living Architecture Visualization (synced with <code>docs/ARCHITECTURE.md</code>)</span>
+    <span>100% Self-Contained Offline HTML &bull; No External Assets</span>
+  </footer>
+
+  <script>
+    // -------- TAB SWITCHING --------
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+      });
+    });
+
+    // -------- TAB 1: TOPOLOGY INSPECTOR & MODES --------
+    const NODE_INFO = {
+      storage: {
+        title: "Local Music Library / NAS + Guest Uploads",
+        subtitle: "MP3, FLAC, M4A, OGG, WAV + .lrc sidecars",
+        desc: "Primary audio source providing direct file/PCM access so the DSP engine can normalize loudness, detect outro fades, and extract real-time FFT frames completely offline.",
+        points: [
+          "Incremental file watcher & mtime scan in background isolate",
+          "Guest uploads isolated in Session Temp or Permanent Guest Imports folder",
+          "Reads embedded album art & ID3/Vorbis/MP4 lyric tags"
+        ],
+        tags: ["ADR-001", "ADR-007", "Offline-First"]
+      },
+      sqlite: {
+        title: "SQLite + FTS5 (Drift ORM)",
+        subtitle: "Local ACID Persistence & <10ms Search",
+        desc: "Stores the full track catalog, FTS5 full-text search index, precomputed ReplayGain/outro cues, cached lyrics, queue rounds, votes, and play history.",
+        points: [
+          "Scales smoothly to 50,000+ local tracks",
+          "Caches LRCLIB lyrics locally so repeated plays are 100% offline",
+          "Crash-safe queue & session recovery"
+        ],
+        tags: ["ADR-008", "ADR-010", "Drift", "FTS5"]
+      },
+      lrclib: {
+        title: "LRCLIB Public REST API (Optional)",
+        subtitle: "HTTPS Fallback for Synced LRC Lyrics",
+        desc: "Queried only when a track has neither embedded lyrics tags nor a local .lrc sidecar file and internet connectivity is available.",
+        points: [
+          "Zero API keys or user accounts required",
+          "Results immediately cached in SQLite lyrics_cache",
+          "Gracefully skipped when operating fully offline"
+        ],
+        tags: ["ADR-008", "Lyrics Pipeline"]
+      },
+      flutter_ui: {
+        title: "Flutter Presentation Layer (Impeller GPU)",
+        subtitle: "Windows, macOS, and Android Tablet Native UI",
+        desc: "Single native touch-and-desktop UI rendering Jukebox Split View, Party Stage Fullscreen, QR onboarding modal, and Host PIN admin controls.",
+        points: [
+          "60fps GLSL FragmentProgram shaders driven by live FFT",
+          "Binds to abstract JukeboxSessionPort (works identically as Host or Thin Remote)",
+          "Touch-first ergonomics on Android tablets + keyboard shortcuts on desktop"
+        ],
+        tags: ["ADR-002", "ADR-003", "ADR-009"]
+      },
+      domain_core: {
+        title: "Dart Domain Core (JukeboxSessionPort)",
+        subtitle: "Pure Dart Business Logic & Orchestration",
+        desc: "Coordinates Dual-Deck Blendover timing, Fair Round-Robin queue scheduling, Auto-DJ fallback, Lyrics resolution, and album-art palette extraction.",
+        points: [
+          "Pluggable TransitionStrategy interface (Smart v1 -> Beat-Match v2)",
+          "Deterministic queue ordering on every add/vote/skip",
+          "Publishes state streams consumed by both local UI and Dart shelf WebSockets"
+        ],
+        tags: ["ADR-004", "ADR-005", "ADR-006"]
+      },
+      soloud: {
+        title: "flutter_soloud Audio Engine",
+        subtitle: "C++ SoLoud FFI • Dual-Deck + 256-bin FFT",
+        desc: "Cross-platform native audio mixer powering Deck A and Deck B, equal-power volume ramps, optional biquad filter sweeps, and real-time FFT/waveform taps.",
+        points: [
+          "Same Dart/C++ package across Windows (WASAPI), macOS (CoreAudio), Android (Oboe/AAudio)",
+          "256-bin FFT + waveform read at 60Hz locally and throttled to 25Hz for TV /stage",
+          "Master soft limiter prevents clipping during track overlaps"
+        ],
+        tags: ["ADR-004", "ADR-005", "ADR-009"]
+      },
+      shelf: {
+        title: "Embedded Dart shelf HTTP/WS Server",
+        subtitle: "Port 8765 • Static Web + REST + WebSockets",
+        desc: "Runs directly inside the Host app to serve the <100KB Guest Companion Web App, TV /stage view, REST API, WebSocket broadcasts, and UploadGuard.",
+        points: [
+          "Magic-byte + size validation for guest audio uploads",
+          "mDNS (bonsoir) advertisement for zero-IP tablet pairing",
+          "QR code encodes http://<lan-ip>:8765/?join=<session>"
+        ],
+        tags: ["ADR-004", "ADR-007", "ADR-010"]
+      },
+      phones: {
+        title: "Guest Phones (Zero-Install Web UI)",
+        subtitle: "Lightweight HTML/CSS/TS (<100KB)",
+        desc: "Guests scan the QR code on the jukebox screen to search the library, request songs, upvote upcoming tracks, or upload audio from their phone.",
+        points: [
+          "Persistent guest_token ensures fair round-robin turns",
+          "Real-time WebSocket updates for queue position and Now Playing",
+          "Instant load even on crowded party Wi-Fi"
+        ],
+        tags: ["ADR-006", "ADR-007", "ADR-010"]
+      },
+      tablet_remote: {
+        title: "Android Tablet (Flexible Host or Thin Remote)",
+        subtitle: "Flutter App • Auto-Discovered via mDNS",
+        desc: "Can either run standalone connected to speakers (Host Mode) or auto-pair over Wi-Fi via mDNS as a dedicated coffee-table Kiosk & Host PIN controller.",
+        points: [
+          "Android Host mode uses Foreground Service + WakeLock for reliable background audio",
+          "Thin Remote mode shares the exact same UI widgets via RemoteJukeboxSession"
+        ],
+        tags: ["ADR-002", "ADR-003", "ADR-010"]
+      },
+      tv_stage: {
+        title: "TV / Projector Browser (/stage)",
+        subtitle: "Fullscreen WebGL2/Canvas Stage View",
+        desc: "Any smart TV, Apple TV/Chromecast browser, or secondary monitor opens /stage to display synchronized shader visuals, album art, and big-screen lyrics.",
+        points: [
+          "Receives compact 24-band Uint8 FFT frames at ~25Hz (<1.5 KB/s)",
+          "Displays synced lyrics & Next-Up notifications during blendovers"
+        ],
+        tags: ["ADR-009"]
+      }
+    };
+
+    function renderInspector(nodeId) {
+      const info = NODE_INFO[nodeId] || NODE_INFO.storage;
+      const el = document.getElementById('nodeInspector');
+      el.innerHTML = `
+        <h3>${info.title}</h3>
+        <div class="subtitle">${info.subtitle}</div>
+        <p>${info.desc}</p>
+        <ul>${info.points.map(pt => `<li>${pt}</li>`).join('')}</ul>
+        <div class="tag-row">${info.tags.map(t => `<span class="tag">${t}</span>`).join('')}</div>
+      `;
+    }
+
+    document.querySelectorAll('.topo-node').forEach(node => {
+      node.addEventListener('click', () => {
+        document.querySelectorAll('.topo-node').forEach(n => n.classList.remove('selected'));
+        node.classList.add('selected');
+        renderInspector(node.dataset.id);
+      });
+    });
+
+    document.querySelectorAll('#modeSwitcher .pill-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#modeSwitcher .pill-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const mode = btn.dataset.mode;
+        document.querySelectorAll('.topo-node, .topo-edge').forEach(el => {
+          const modes = (el.dataset.modes || '').split(',');
+          el.classList.toggle('dimmed', !modes.includes(mode));
+        });
+      });
+    });
+    renderInspector('storage');
+
+    // -------- TAB 2: BLENDOVER & VISUALIZER SIMULATOR --------
+    let blendT = 0;
+    let animFrame = null;
+    let simInterval = null;
+    const blendSlider = document.getElementById('blendSlider');
+    const eqToggle = document.getElementById('eqSweepToggle');
+
+    function lerpColor(hexA, hexB, t) {
+      const a = [parseInt(hexA.slice(1,3),16), parseInt(hexA.slice(3,5),16), parseInt(hexA.slice(5,7),16)];
+      const b = [parseInt(hexB.slice(1,3),16), parseInt(hexB.slice(3,5),16), parseInt(hexB.slice(5,7),16)];
+      const r = Math.round(a[0] + (b[0]-a[0])*t);
+      const g = Math.round(a[1] + (b[1]-a[1])*t);
+      const bl = Math.round(a[2] + (b[2]-a[2])*t);
+      return `rgb(${r},${g},${bl})`;
+    }
+
+    function drawCurves(t) {
+      const canvas = document.getElementById('curveCanvas');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // Grid
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 4; i++) {
+        ctx.beginPath(); ctx.moveTo(0, (h/4)*i); ctx.lineTo(w, (h/4)*i); ctx.stroke();
+      }
+      // Outro cue marker
+      ctx.strokeStyle = 'rgba(255,182,72,0.5)';
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath(); ctx.moveTo(40, 18); ctx.lineTo(40, h-24); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ffb648';
+      ctx.font = '11px ui-monospace, monospace';
+      ctx.fillText('fadeOutCueMs (-28 dBFS)', 46, 28);
+
+      const padX = 40, usableW = w - 80, topY = 36, botY = h - 28;
+      // Deck A curve cos(pi/2 * x)
+      ctx.strokeStyle = '#00d4ff';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let i = 0; i <= 100; i++) {
+        const xNorm = i / 100;
+        const g = Math.cos((Math.PI / 2) * xNorm);
+        const px = padX + xNorm * usableW;
+        const py = botY - g * (botY - topY);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      // Deck B curve sin(pi/2 * x)
+      ctx.strokeStyle = '#ff4f9a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let i = 0; i <= 100; i++) {
+        const xNorm = i / 100;
+        const g = Math.sin((Math.PI / 2) * xNorm);
+        const px = padX + xNorm * usableW;
+        const py = botY - g * (botY - topY);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      // Playhead
+      const curX = padX + t * usableW;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(curX, topY - 12); ctx.lineTo(curX, botY + 6); ctx.stroke();
+    }
+
+    function updateBlendUI(pct) {
+      blendT = pct / 100;
+      const gA = Math.cos((Math.PI / 2) * blendT);
+      const gB = Math.sin((Math.PI / 2) * blendT);
+      document.getElementById('blendPctLabel').textContent = `${Math.round(pct)}%`;
+      document.getElementById('deckAGainLabel').textContent = `${Math.round(gA * 100)}%`;
+      document.getElementById('deckBGainLabel').textContent = `${Math.round(gB * 100)}%`;
+      document.getElementById('deckABar').style.width = `${gA * 100}%`;
+      document.getElementById('deckBBar').style.width = `${gB * 100}%`;
+
+      if (eqToggle.checked && blendT > 0.6) {
+        const hpf = Math.round(20 + ((blendT - 0.6) / 0.4) * 140);
+        document.getElementById('deckAEqLabel').textContent = `HPF Sweep Active: ${hpf} Hz (clean bass handoff)`;
+      } else {
+        document.getElementById('deckAEqLabel').textContent = `HPF: Bypassed (20 Hz)`;
+      }
+      document.getElementById('deckBEqLabel').textContent = blendT === 0
+        ? 'Preloaded @ T-15s'
+        : (blendT >= 1 ? 'Active Primary Deck' : 'Equal-Power Fade In');
+
+      const morphed = lerpColor('#00d4ff', '#ff4f9a', blendT);
+      document.getElementById('stageSwatch').style.background = morphed;
+      document.getElementById('stagePreview').style.background =
+        `radial-gradient(circle at 30% 25%, ${lerpColor('#00d4ff','#ff4f9a',blendT)}44, #090b10 75%)`;
+
+      const trackLbl = document.getElementById('stageTrackLabel');
+      const lPrev = document.getElementById('lyricPrev');
+      const lMain = document.getElementById('lyricMain');
+      const lNext = document.getElementById('lyricNext');
+      if (blendT < 0.5) {
+        trackLbl.textContent = blendT === 0 ? 'Deck A: Midnight City (M83)' : 'Blending A -> B: Midnight City / Digital Love';
+        lPrev.textContent = 'Waiting in a car, waiting for a ride in the dark';
+        lMain.textContent = 'The city is my church...';
+        lMain.style.opacity = Math.max(0.25, 1 - blendT * 1.4);
+        lNext.textContent = 'Incoming (Deck B): Last night I had a dream about you';
+      } else {
+        trackLbl.textContent = blendT >= 0.99 ? 'Deck B: Digital Love (Daft Punk)' : 'Blending A -> B: Digital Love taking lead';
+        lPrev.textContent = 'Fading out: The city is my church...';
+        lMain.textContent = 'Last night I had a dream about you';
+        lMain.style.opacity = Math.min(1, (blendT - 0.35) * 1.5);
+        lNext.textContent = 'In this dream I was dancing right beside you';
+      }
+      drawCurves(blendT);
+    }
+
+    function renderFFT(time) {
+      const c = document.getElementById('fftCanvas');
+      const ctx = c.getContext('2d');
+      const w = c.width, h = c.height;
+      ctx.clearRect(0, 0, w, h);
+      const bands = 24;
+      const bw = (w - 40) / bands;
+      const color = lerpColor('#00d4ff', '#ff4f9a', blendT);
+
+      for (let i = 0; i < bands; i++) {
+        const wave = Math.sin(time * 0.004 + i * 0.45) * 0.5 + 0.5;
+        const beat = Math.sin(time * 0.007 - i * 0.12) * 0.5 + 0.5;
+        const amp = (0.22 + 0.58 * wave * beat) * (1 - (i / bands) * 0.35);
+        const bh = amp * (h * 0.52);
+        const x = 20 + i * bw + 3;
+        const y = h - bh - 26;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.38;
+        ctx.fillRect(x, y, bw - 6, bh);
+      }
+      ctx.globalAlpha = 1;
+      animFrame = requestAnimationFrame(renderFFT);
+    }
+
+    blendSlider.addEventListener('input', e => {
+      clearInterval(simInterval);
+      updateBlendUI(Number(e.target.value));
+    });
+    eqToggle.addEventListener('change', () => updateBlendUI(Number(blendSlider.value)));
+    document.getElementById('btnResetBlend').addEventListener('click', () => {
+      clearInterval(simInterval);
+      blendSlider.value = 0;
+      updateBlendUI(0);
+    });
+    document.getElementById('btnSimulateBlend').addEventListener('click', () => {
+      clearInterval(simInterval);
+      let p = 0;
+      blendSlider.value = 0;
+      updateBlendUI(0);
+      simInterval = setInterval(() => {
+        p += 1.5;
+        if (p >= 100) {
+          p = 100;
+          clearInterval(simInterval);
+        }
+        blendSlider.value = p;
+        updateBlendUI(p);
+      }, 60);
+    });
+    updateBlendUI(0);
+    renderFFT(0);
+
+    // -------- TAB 3: FAIR QUEUE SIMULATOR --------
+    let hostPinMode = false;
+    let currentRound = 1;
+    let seqCounter = 1;
+    let nowPlaying = { title: "M83 — Midnight City", guest: "Alice", isAutoDj: false };
+    let cooldownSet = new Set(["M83 — Midnight City"]);
+    const autoDjPool = [
+      "Kavinsky — Nightcall",
+      "Roosevelt — Shadows",
+      "Phoenix — Lisztomania",
+      "Empire of the Sun — Walking On A Dream"
+    ];
+    let queueEntries = [];
+
+    function seedQueue() {
+      currentRound = 1;
+      seqCounter = 1;
+      nowPlaying = { title: "M83 — Midnight City", guest: "Alice", isAutoDj: false };
+      cooldownSet = new Set(["M83 — Midnight City"]);
+      queueEntries = [
+        { id: seqCounter++, title: "Daft Punk — Around the World", guest: "Alice", round: 1, votes: 2, isAutoDj: false },
+        { id: seqCounter++, title: "Fleetwood Mac — Dreams", guest: "Bob", round: 1, votes: 1, isAutoDj: false },
+        { id: seqCounter++, title: "Gorillaz — Feel Good Inc.", guest: "Alice", round: 2, votes: 0, isAutoDj: false }
+      ];
+      sortQueue();
+      renderQueue("Demo queue reset. Try adding tracks as Charlie or Alice!", false);
+    }
+
+    function sortQueue() {
+      queueEntries.sort((a, b) => {
+        if (a.isAutoDj !== b.isAutoDj) return a.isAutoDj ? 1 : -1;
+        if (a.round !== b.round) return a.round - b.round;
+        if (a.votes !== b.votes) return b.votes - a.votes;
+        return a.id - b.id;
+      });
+    }
+
+    function renderQueue(toastMsg, isWarn) {
+      document.getElementById('nowPlayingTitle').textContent =
+        `${nowPlaying.title} (${nowPlaying.isAutoDj ? 'Auto-DJ' : 'requested by ' + nowPlaying.guest})`;
+      document.getElementById('recentPlayedTag').textContent = `Cooldown History: ${cooldownSet.size} track(s)`;
+
+      const toast = document.getElementById('queueToast');
+      if (toastMsg) {
+        toast.textContent = toastMsg;
+        toast.className = 'status-toast' + (isWarn ? ' warn' : '');
+      }
+
+      const listEl = document.getElementById('queueList');
+      if (queueEntries.length === 0) {
+        listEl.innerHTML = `<div class="queue-item autodj"><div class="q-meta"><div class="q-title">Queue is empty</div><div class="q-sub">Click "Play / Blend Next" to watch Auto-DJ step in!</div></div></div>`;
+        return;
+      }
+
+      listEl.innerHTML = queueEntries.map((item, idx) => `
+        <div class="queue-item ${item.isAutoDj ? 'autodj' : ''}">
+          <div class="q-left">
+            <div class="q-pos">${idx + 1}</div>
+            <div class="q-meta">
+              <div class="q-title">${item.title}</div>
+              <div class="q-sub">${item.isAutoDj ? 'Auto-DJ Fallback (yields to guests)' : 'Requested by ' + item.guest}</div>
+            </div>
+          </div>
+          <div class="q-actions">
+            ${item.isAutoDj ? '<span class="tag">AUTO-DJ</span>' : `<span class="round-badge">Round ${item.round}</span>`}
+            <button class="btn" onclick="upvoteEntry(${item.id})">&#9650; ${item.votes}</button>
+            ${hostPinMode ? `<button class="btn btn-danger" onclick="removeEntry(${item.id})">Remove</button>` : ''}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    window.upvoteEntry = function(id) {
+      const entry = queueEntries.find(q => q.id === id);
+      if (!entry) return;
+      entry.votes += 1;
+      sortQueue();
+      renderQueue(`Upvoted "${entry.title}" (${entry.votes} votes).`, false);
+    };
+
+    window.removeEntry = function(id) {
+      if (!hostPinMode) return;
+      queueEntries = queueEntries.filter(q => q.id !== id);
+      renderQueue(`Host PIN removed entry #${id}.`, false);
+    };
+
+    document.getElementById('btnEnqueue').addEventListener('click', () => {
+      const guest = document.getElementById('guestSelect').value;
+      const title = document.getElementById('songSelect').value;
+      const inQueue = queueEntries.some(q => q.title === title);
+      if ((inQueue || cooldownSet.has(title)) && !hostPinMode) {
+        renderQueue(`Blocked by Duplicate Cooldown: "${title}" is already queued or played recently (enable Host PIN to override).`, true);
+        return;
+      }
+
+      // Drop Auto-DJ placeholders if any
+      queueEntries = queueEntries.filter(q => !q.isAutoDj);
+
+      const guestLastRound = queueEntries
+        .filter(q => q.guest === guest)
+        .reduce((max, q) => Math.max(max, q.round), currentRound - 1);
+      const assignedRound = Math.max(currentRound, guestLastRound + 1);
+
+      queueEntries.push({ id: seqCounter++, title, guest, round: assignedRound, votes: 0, isAutoDj: false });
+      sortQueue();
+      renderQueue(`Added "${title}" for ${guest} at Round ${assignedRound}.`, false);
+    });
+
+    document.getElementById('btnNextTrack').addEventListener('click', () => {
+      if (queueEntries.length === 0) {
+        const pick = autoDjPool.find(t => !cooldownSet.has(t)) || autoDjPool[0];
+        nowPlaying = { title: pick, guest: "Auto-DJ", isAutoDj: true };
+        cooldownSet.add(pick);
+        renderQueue(`Queue was empty -> Auto-DJ started "${pick}".`, false);
+        return;
+      }
+      const next = queueEntries.shift();
+      nowPlaying = { title: next.title, guest: next.guest, isAutoDj: next.isAutoDj };
+      cooldownSet.add(next.title);
+      if (queueEntries.length > 0 && !queueEntries[0].isAutoDj) {
+        currentRound = queueEntries[0].round;
+      }
+      renderQueue(`Blended into "${next.title}"!`, false);
+    });
+
+    document.getElementById('btnTogglePin').addEventListener('click', (e) => {
+      hostPinMode = !hostPinMode;
+      e.target.textContent = `Host PIN Mode: ${hostPinMode ? 'ON' : 'OFF'}`;
+      e.target.classList.toggle('btn-primary', hostPinMode);
+      renderQueue(hostPinMode ? 'Host PIN unlocked: Delete & cooldown override enabled.' : 'Host PIN locked.', false);
+    });
+
+    document.getElementById('btnResetQueue').addEventListener('click', seedQueue);
+    seedQueue();
+
+    // -------- TAB 4: ADR EXPLORER --------
+    const ADRS = [
+      { id: "ADR-001", cat: "Audio", title: "Local Music Library + Optional Guest Uploads", decision: "Local folders/NAS (MP3, FLAC, M4A, OGG, WAV) + sandboxed LAN guest uploads.", rationale: "Full raw PCM access enables real-time 256-bin FFT visualizers, LUFS normalization, and custom dual-deck crossfades 100% offline." },
+      { id: "ADR-002", cat: "Networking", title: "Flexible Host + LAN Companion Topology", decision: "Windows, macOS, and Android tablets can each act as Host or Thin Remote.", rationale: "Supports standalone living-room speakers on any device while also enabling a desktop host paired with a coffee-table tablet remote." },
+      { id: "ADR-003", cat: "UI & Visuals", title: "Flutter (Dart) Native App + Bundled Web Companion", decision: "Single Flutter codebase across Win/macOS/Android + static web UI for phones/TV.", rationale: "Native 60fps Impeller GPU shaders and tablet touch ergonomics without forcing guests to install an app." },
+      { id: "ADR-004", cat: "Audio", title: "Pure Dart + flutter_soloud + Dart shelf Server", decision: "C++ SoLoud FFI audio engine + Dart shelf HTTP/WebSocket server in one toolchain.", rationale: "Eliminates multi-toolchain Rust/C++ NDK build overhead in v1 while providing dual-deck voices, filters, and 256-bin FFT." },
+      { id: "ADR-005", cat: "Audio", title: "Smart Dynamic Crossfade (v1)", decision: "Dual-deck equal-power crossfade + ReplayGain + outro RMS energy detection + optional bass EQ sweep.", rationale: "Sounds musical immediately across diverse genres while keeping a TransitionStrategy interface ready for future BPM beat-matching." },
+      { id: "ADR-006", cat: "Networking", title: "Fair Round-Robin Queue + Upvotes + Auto-DJ + PIN", decision: "Round-robin per guest, upvote priority within rounds, duplicate cooldown, Auto-DJ fallback, Host PIN.", rationale: "Prevents one guest from monopolizing the playlist while protecting destructive controls behind a PIN." },
+      { id: "ADR-007", cat: "Networking", title: "Lightweight Guest Web UI (<100KB) + Managed Uploads", decision: "Static HTML/CSS/TS served by Dart shelf + UploadGuard (session or permanent storage).", rationale: "Instant page loads on crowded party Wi-Fi with safe magic-byte and size-cap validation on uploads." },
+      { id: "ADR-008", cat: "Data & Ops", title: "Hybrid Synced Lyrics Pipeline", decision: "Embedded tags -> local .lrc sidecar -> LRCLIB REST API fallback -> SQLite cache.", rationale: "Works offline first, requires no API keys, and permanently caches fetched synced lyrics locally." },
+      { id: "ADR-009", cat: "UI & Visuals", title: "Multi-Preset GPU Visualizer + Color Morph + /stage", decision: "Impeller GLSL shaders + OKLab artwork palette morphing + Split/Stage + LAN /stage TV display.", rationale: "Delivers cohesive party lighting and sing-along lyrics on both the host display and any smart TV browser." },
+      { id: "ADR-010", cat: "Data & Ops", title: "SQLite (Drift + FTS5) + mDNS + QR Code", decision: "Local SQLite with FTS5 full-text search, bonsoir mDNS pairing, and QR join links.", rationale: "Sub-10ms search over 50k+ tracks and zero-typing LAN connection for phones and tablets." },
+      { id: "ADR-011", cat: "Data & Ops", title: "Living Architecture Spec + Interactive Visualizer", decision: "Maintain docs/ARCHITECTURE.md (ADRs + Mermaid) alongside docs/architecture-visualizer.html.", rationale: "Combines diffable GitHub-native diagrams with an interactive simulator for topology, DSP, and queue rules." }
+    ];
+
+    function renderAdrs(cat) {
+      const filtered = cat === 'all' ? ADRS : ADRS.filter(a => a.cat === cat);
+      document.getElementById('adrGrid').innerHTML = filtered.map(a => `
+        <article class="adr-card">
+          <div class="adr-top">
+            <span class="adr-id">${a.id}</span>
+            <span class="adr-cat">${a.cat}</span>
+          </div>
+          <h3>${a.title}</h3>
+          <div class="decision">${a.decision}</div>
+          <div class="rationale">${a.rationale}</div>
+        </article>
+      `).join('');
+    }
+
+    document.querySelectorAll('#adrFilter .pill-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#adrFilter .pill-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderAdrs(btn.dataset.cat);
+      });
+    });
+    renderAdrs('all');
+  </script>
+</body>
+</html>
