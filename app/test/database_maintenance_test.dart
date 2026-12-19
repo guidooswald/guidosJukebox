@@ -137,5 +137,76 @@ void main() {
       expect(db.getSetting('theme_id'), 'studio-dark');
       expect(db.getSetting('blend_sec'), '8.0');
     });
+
+    test('genre and directory counts and combined search filters work', () {
+      final genres = db.getGenreCounts();
+      expect(genres.length, 2);
+      expect(genres.map((g) => g.genre).toSet(), {'Rock', 'Jazz'});
+
+      final dirs = db.getDirectoryCounts();
+      expect(dirs.length, 2);
+      expect(dirs.map((d) => d.directory).toSet(), {
+        r'D:\music\Jazz',
+        r'D:\music\Rock',
+      });
+
+      final rockOnly = db.searchTracks('', genre: 'rock');
+      expect(rockOnly.map((t) => t.id).toList(), ['t1']);
+
+      final jazzDir = db.searchTracks('', directory: r'D:\music\Jazz');
+      expect(jazzDir.map((t) => t.id).toList(), ['t2']);
+
+      final combined = db.searchTracks(
+        'Track',
+        genre: 'Jazz',
+        directory: r'D:\music\Jazz',
+      );
+      expect(combined.map((t) => t.id).toList(), ['t2']);
+
+      final mismatch = db.searchTracks(
+        'Track',
+        genre: 'Rock',
+        directory: r'D:\music\Jazz',
+      );
+      expect(mismatch, isEmpty);
+    });
+
+    test('Track.hasEmbeddedLyrics detects non-empty embedded lyrics', () {
+      final withLyrics = Track(
+        id: 'l1',
+        filePath: 'a.mp3',
+        title: 'With',
+        artist: 'A',
+        album: '',
+        genre: '',
+        durationMs: 1000,
+        embeddedLyrics: 'Verse 1 line',
+        addedAtMs: 1,
+      );
+      final blankLyrics = Track(
+        id: 'l2',
+        filePath: 'b.mp3',
+        title: 'Blank',
+        artist: 'A',
+        album: '',
+        genre: '',
+        durationMs: 1000,
+        embeddedLyrics: '   ',
+        addedAtMs: 1,
+      );
+      final noLyrics = Track(
+        id: 'l3',
+        filePath: 'c.mp3',
+        title: 'None',
+        artist: 'A',
+        album: '',
+        genre: '',
+        durationMs: 1000,
+        addedAtMs: 1,
+      );
+      expect(withLyrics.hasEmbeddedLyrics, isTrue);
+      expect(blankLyrics.hasEmbeddedLyrics, isFalse);
+      expect(noLyrics.hasEmbeddedLyrics, isFalse);
+    });
   });
 }

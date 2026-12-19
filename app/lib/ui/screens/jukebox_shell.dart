@@ -51,6 +51,10 @@ class _JukeboxShellState extends State<JukeboxShell> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   List<Track> _libraryResults = [];
+  String? _selectedGenre;
+  String? _selectedDirectory;
+  List<({String genre, int count})> _genreCounts = const [];
+  List<({String directory, int count})> _directoryCounts = const [];
   bool _isScanning = false;
   String? _scanBanner;
   int _rightTab = 0; // 0 = Up Next Queue, 1 = Library Browser
@@ -61,6 +65,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
   @override
   void initState() {
     super.initState();
+    _refreshFilterCounts();
     _refreshSearch();
     _syncMaximizedState();
     widget.orchestrator.libraryVersionNotifier.addListener(_onLibraryChanged);
@@ -69,6 +74,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
 
   void _onLibraryChanged() {
     if (mounted) {
+      _refreshFilterCounts();
       _refreshSearch();
     }
   }
@@ -113,13 +119,59 @@ class _JukeboxShellState extends State<JukeboxShell> {
     super.dispose();
   }
 
+  void _refreshFilterCounts() {
+    _genreCounts = widget.database.getGenreCounts();
+    _directoryCounts = widget.database.getDirectoryCounts();
+    if (_selectedGenre != null &&
+        !_genreCounts.any(
+          (g) => g.genre.toLowerCase() == _selectedGenre!.toLowerCase(),
+        )) {
+      _selectedGenre = null;
+    }
+    if (_selectedDirectory != null &&
+        !_directoryCounts.any(
+          (d) =>
+              d.directory.toLowerCase() == _selectedDirectory!.toLowerCase(),
+        )) {
+      _selectedDirectory = null;
+    }
+  }
+
   void _refreshSearch() {
     setState(() {
       _libraryResults = widget.database.searchTracks(
         _searchController.text,
+        genre: _selectedGenre,
+        directory: _selectedDirectory,
         limit: 200,
       );
     });
+  }
+
+  String _shortDirLabel(String dir) {
+    final base = p.basename(dir);
+    return base.isNotEmpty ? base : dir;
+  }
+
+  Future<void> _openFilterPicker({
+    required String title,
+    required String allLabel,
+    required String? selectedValue,
+    required List<({String value, String label, int count})> items,
+    required ValueChanged<String?> onSelected,
+  }) async {
+    final picked = await showDialog<({bool cleared, String? value})>(
+      context: context,
+      builder: (_) => _FilterPickerDialog(
+        title: title,
+        allLabel: allLabel,
+        selectedValue: selectedValue,
+        items: items,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    onSelected(picked.cleared ? null : picked.value);
+    _refreshSearch();
   }
 
   Future<void> _pickAndScanFolder() async {
@@ -167,6 +219,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
           });
         },
       );
+      _refreshFilterCounts();
       _refreshSearch();
       setState(() => _rightTab = 1);
       _showToast('Indexed $total tracks from library.');
@@ -953,6 +1006,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
             previousEndedAtPosMs: snap.previousEndedAtPosMs,
             previousEndOffsetInCurrentMs: snap.previousEndOffsetInCurrentMs,
             previousBlendDurationMs: snap.previousBlendDurationMs,
+            introAdaptiveCurve: snap.introAdaptiveCurve,
             blendoverPlan: snap.blendoverPlan,
             durationMs: snap.durationMs > 0 ? snap.durationMs : dur,
             isPlaying: snap.isPlaying,
@@ -1208,96 +1262,278 @@ class _JukeboxShellState extends State<JukeboxShell> {
   }
 
   Widget _buildLibraryList(JukeboxPalette pal) {
+    final hasActiveFilters = _selectedGenre != null ||
+        _selectedDirectory != null ||
+        _searchController.text.trim().isNotEmpty;
+
+    final filterBar = Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: _filterChipButton(
+              pal,
+              icon: Icons.category_outlined,
+              label: _selectedGenre ?? 'Genre',
+              active: _selectedGenre != null,
+              onTap: () => _openFilterPicker(
+                title: 'Filter by Genre',
+                allLabel: 'All Genres',
+                selectedValue: _selectedGenre,
+                items: _genreCounts
+                    .map(
+                      (g) => (
+                        value: g.genre,
+                        label: g.genre,
+                        count: g.count,
+                      ),
+                    )
+                    .toList(),
+                onSelected: (v) => _selectedGenre = v,
+              ),
+              onClear: _selectedGenre != null
+                  ? () {
+                      _selectedGenre = null;
+                      _refreshSearch();
+                    }
+                  : null,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _filterChipButton(
+              pal,
+              icon: Icons.folder_outlined,
+              label: _selectedDirectory != null
+                  ? _shortDirLabel(_selectedDirectory!)
+                  : 'Folder',
+              active: _selectedDirectory != null,
+              onTap: () => _openFilterPicker(
+                title: 'Filter by Folder',
+                allLabel: 'All Folders',
+                selectedValue: _selectedDirectory,
+                items: _directoryCounts
+                    .map(
+                      (d) => (
+                        value: d.directory,
+                        label: d.directory,
+                        count: d.count,
+                      ),
+                    )
+                    .toList(),
+                onSelected: (v) => _selectedDirectory = v,
+              ),
+              onClear: _selectedDirectory != null
+                  ? () {
+                      _selectedDirectory = null;
+                      _refreshSearch();
+                    }
+                  : null,
+            ),
+          ),
+        ],
+      ),
+    );
+
     if (_libraryResults.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.library_music_outlined, size: 40, color: pal.textMuted),
-            const SizedBox(height: 10),
-            Text(
-              'No tracks indexed yet',
-              style: TextStyle(
-                color: pal.textPrimary,
-                fontWeight: FontWeight.w600,
+      return Column(
+        children: [
+          filterBar,
+          Expanded(
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.library_music_outlined,
+                    size: 40,
+                    color: pal.textMuted,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    hasActiveFilters
+                        ? 'No matching tracks'
+                        : 'No tracks indexed yet',
+                    style: TextStyle(
+                      color: pal.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (hasActiveFilters)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        _searchController.clear();
+                        _selectedGenre = null;
+                        _selectedDirectory = null;
+                        _refreshSearch();
+                      },
+                      icon: const Icon(Icons.filter_alt_off_outlined, size: 16),
+                      label: const Text('Clear Filters'),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: _scanWindowsMusicFolder,
+                      icon: const Icon(Icons.folder_copy_outlined, size: 16),
+                      label: const Text('Scan Windows Music Folder'),
+                    ),
+                ],
               ),
             ),
-            const SizedBox(height: 8),
-            FilledButton.icon(
-              onPressed: _scanWindowsMusicFolder,
-              icon: const Icon(Icons.folder_copy_outlined, size: 16),
-              label: const Text('Scan Windows Music Folder'),
-            ),
-          ],
-        ),
+          ),
+        ],
       );
     }
 
-    return ListView.separated(
-      itemCount: _libraryResults.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final track = _libraryResults[index];
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onSecondaryTap: () => _showTrackMetadata(track),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(
-              color: pal.raised,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: pal.border),
-            ),
-            child: Row(
-              children: [
-                _buildArtworkBox(pal, track, 40),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      children: [
+        filterBar,
+        Expanded(
+          child: ListView.separated(
+            itemCount: _libraryResults.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final track = _libraryResults[index];
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onSecondaryTap: () => _showTrackMetadata(track),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: pal.raised,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: pal.border),
+                  ),
+                  child: Row(
                     children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: pal.textPrimary,
-                          fontSize: 13.5,
+                      _buildArtworkBox(pal, track, 40),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: pal.textPrimary,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ),
+                                if (track.hasEmbeddedLyrics) ...[
+                                  const SizedBox(width: 6),
+                                  Tooltip(
+                                    message: 'Embedded lyrics in file',
+                                    child: Icon(
+                                      Icons.lyrics_outlined,
+                                      size: 14,
+                                      color: pal.accent.withValues(alpha: 0.88),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            Text(
+                              track.displaySubtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: pal.textMuted,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      Text(
-                        track.displaySubtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: pal.textMuted),
+                      IconButton(
+                        tooltip: 'Play / Blend Now',
+                        icon: Icon(
+                          Icons.play_circle_outline,
+                          color: pal.textSecondary,
+                        ),
+                        onPressed: () => widget.orchestrator.playTrackNow(
+                          track,
+                          requestedBy: 'Kiosk',
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed: () => _enqueueFromKiosk(track),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        child:
+                            const Text('Queue', style: TextStyle(fontSize: 12)),
                       ),
                     ],
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Play / Blend Now',
-                  icon: Icon(
-                    Icons.play_circle_outline,
-                    color: pal.textSecondary,
-                  ),
-                  onPressed: () => widget.orchestrator.playTrackNow(
-                    track,
-                    requestedBy: 'Kiosk',
-                  ),
-                ),
-                FilledButton(
-                  onPressed: () => _enqueueFromKiosk(track),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                  ),
-                  child: const Text('Queue', style: TextStyle(fontSize: 12)),
-                ),
-              ],
-            ),
+              );
+            },
           ),
-        );
-      },
+        ),
+      ],
+    );
+  }
+
+  Widget _filterChipButton(
+    JukeboxPalette pal, {
+    required IconData icon,
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+    VoidCallback? onClear,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 9),
+        decoration: BoxDecoration(
+          color: active ? pal.accent.withValues(alpha: 0.14) : pal.raised,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: active ? pal.accent : pal.border),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 14,
+              color: active ? pal.accent : pal.textSecondary,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: active ? pal.accent : pal.textSecondary,
+                ),
+              ),
+            ),
+            if (onClear != null)
+              GestureDetector(
+                onTap: onClear,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Icon(Icons.close, size: 14, color: pal.accent),
+                ),
+              )
+            else
+              Icon(Icons.expand_more, size: 15, color: pal.textMuted),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2000,6 +2236,159 @@ class _HoverWindowButtonState extends State<_HoverWindowButton> {
               size: widget.iconSize,
               color: _hovered ? widget.hoverColor : widget.color,
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterPickerDialog extends StatefulWidget {
+  const _FilterPickerDialog({
+    required this.title,
+    required this.allLabel,
+    required this.selectedValue,
+    required this.items,
+  });
+
+  final String title;
+  final String allLabel;
+  final String? selectedValue;
+  final List<({String value, String label, int count})> items;
+
+  @override
+  State<_FilterPickerDialog> createState() => _FilterPickerDialogState();
+}
+
+class _FilterPickerDialogState extends State<_FilterPickerDialog> {
+  final TextEditingController _query = TextEditingController();
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final q = _query.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? widget.items
+        : widget.items
+            .where((it) => it.label.toLowerCase().contains(q))
+            .toList();
+
+    return Dialog(
+      backgroundColor: pal.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: pal.border),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: pal.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.close, size: 18, color: pal.textMuted),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _query,
+                autofocus: true,
+                onChanged: (_) => setState(() {}),
+                style: TextStyle(fontSize: 13, color: pal.textPrimary),
+                decoration: InputDecoration(
+                  hintText: 'Filter list...',
+                  prefixIcon:
+                      Icon(Icons.search, size: 18, color: pal.textMuted),
+                  filled: true,
+                  fillColor: pal.raised,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: pal.border),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: filtered.length + 1,
+                  itemBuilder: (ctx, index) {
+                    if (index == 0) {
+                      final active = widget.selectedValue == null;
+                      return ListTile(
+                        dense: true,
+                        selected: active,
+                        title: Text(
+                          widget.allLabel,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: active ? pal.accent : pal.textPrimary,
+                          ),
+                        ),
+                        trailing: active
+                            ? Icon(Icons.check, size: 16, color: pal.accent)
+                            : null,
+                        onTap: () => Navigator.of(ctx).pop(
+                          (cleared: true, value: null),
+                        ),
+                      );
+                    }
+                    final item = filtered[index - 1];
+                    final active = widget.selectedValue?.toLowerCase() ==
+                        item.value.toLowerCase();
+                    return ListTile(
+                      dense: true,
+                      selected: active,
+                      title: Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight:
+                              active ? FontWeight.w700 : FontWeight.w500,
+                          color: active ? pal.accent : pal.textPrimary,
+                        ),
+                      ),
+                      trailing: Text(
+                        '${item.count}',
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          color: pal.textMuted,
+                        ),
+                      ),
+                      onTap: () => Navigator.of(ctx).pop(
+                        (cleared: false, value: item.value),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         ),
       ),

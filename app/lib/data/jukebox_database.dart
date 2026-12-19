@@ -246,18 +246,85 @@ class JukeboxDatabase {
     return _rowToTrack(res.first);
   }
 
-  List<Track> getAllTracks({int limit = 2000}) {
+  List<Track> getAllTracks({
+    String? genre,
+    String? directory,
+    int limit = 2000,
+  }) {
+    final whereClauses = <String>[];
+    final params = <Object?>[];
+
+    if (genre != null && genre.trim().isNotEmpty) {
+      whereClauses.add('LOWER(TRIM(genre)) = LOWER(?)');
+      params.add(genre.trim());
+    }
+    if (directory != null && directory.trim().isNotEmpty) {
+      final normDir = p.normalize(directory.trim());
+      final sep = normDir.endsWith(r'\') || normDir.endsWith('/') ? '' : r'\';
+      final fwd = normDir.replaceAll(r'\', '/');
+      final fwdSep = fwd.endsWith('/') ? '' : '/';
+      whereClauses.add(
+        '(LOWER(file_path) LIKE LOWER(?) OR LOWER(file_path) LIKE LOWER(?))',
+      );
+      params.add('$normDir$sep%');
+      params.add('$fwd$fwdSep%');
+    }
+
+    final whereSql =
+        whereClauses.isEmpty ? '' : 'WHERE ${whereClauses.join(' AND ')}';
+    params.add(limit);
+
     final res = _db.select(
-      'SELECT * FROM tracks ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC LIMIT ?;',
-      [limit],
+      'SELECT * FROM tracks $whereSql ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC LIMIT ?;',
+      params,
     );
     return res.map(_rowToTrack).toList();
   }
 
-  List<Track> searchTracks(String query, {int limit = 120}) {
+  List<({String genre, int count})> getGenreCounts() {
+    final res = _db.select('''
+      SELECT TRIM(genre) AS g, COUNT(*) AS cnt
+      FROM tracks
+      WHERE TRIM(genre) != ''
+      GROUP BY LOWER(TRIM(genre))
+      ORDER BY cnt DESC, g COLLATE NOCASE ASC;
+    ''');
+    return res
+        .map((r) => (genre: r['g'] as String, count: r['cnt'] as int))
+        .toList();
+  }
+
+  List<({String directory, int count})> getDirectoryCounts() {
+    final res = _db.select('SELECT file_path FROM tracks;');
+    final counts = <String, ({String label, int count})>{};
+    for (final row in res) {
+      final dir = p.normalize(p.dirname(row['file_path'] as String));
+      final key = Platform.isWindows ? dir.toLowerCase() : dir;
+      final existing = counts[key];
+      if (existing == null) {
+        counts[key] = (label: dir, count: 1);
+      } else {
+        counts[key] = (label: existing.label, count: existing.count + 1);
+      }
+    }
+    final list = counts.values
+        .map((e) => (directory: e.label, count: e.count))
+        .toList()
+      ..sort(
+        (a, b) => a.directory.toLowerCase().compareTo(b.directory.toLowerCase()),
+      );
+    return list;
+  }
+
+  List<Track> searchTracks(
+    String query, {
+    String? genre,
+    String? directory,
+    int limit = 120,
+  }) {
     final cleaned = query.trim();
     if (cleaned.isEmpty) {
-      return getAllTracks(limit: limit);
+      return getAllTracks(genre: genre, directory: directory, limit: limit);
     }
 
     final tokens = cleaned
@@ -267,8 +334,28 @@ class JukeboxDatabase {
         .toList();
 
     if (tokens.isEmpty) {
-      return getAllTracks(limit: limit);
+      return getAllTracks(genre: genre, directory: directory, limit: limit);
     }
+
+    final extraClauses = <String>[];
+    final extraParams = <Object?>[];
+    if (genre != null && genre.trim().isNotEmpty) {
+      extraClauses.add('LOWER(TRIM(t.genre)) = LOWER(?)');
+      extraParams.add(genre.trim());
+    }
+    if (directory != null && directory.trim().isNotEmpty) {
+      final normDir = p.normalize(directory.trim());
+      final sep = normDir.endsWith(r'\') || normDir.endsWith('/') ? '' : r'\';
+      final fwd = normDir.replaceAll(r'\', '/');
+      final fwdSep = fwd.endsWith('/') ? '' : '/';
+      extraClauses.add(
+        '(LOWER(t.file_path) LIKE LOWER(?) OR LOWER(t.file_path) LIKE LOWER(?))',
+      );
+      extraParams.add('$normDir$sep%');
+      extraParams.add('$fwd$fwdSep%');
+    }
+    final extraSql =
+        extraClauses.isEmpty ? '' : 'AND ${extraClauses.join(' AND ')}';
 
     final ftsQuery = tokens.map((t) => '$t*').join(' ');
     try {
@@ -276,19 +363,19 @@ class JukeboxDatabase {
         SELECT t.*
         FROM tracks_fts f
         JOIN tracks t ON t.id = f.track_id
-        WHERE tracks_fts MATCH ?
+        WHERE tracks_fts MATCH ? $extraSql
         ORDER BY bm25(tracks_fts), t.artist COLLATE NOCASE ASC
         LIMIT ?;
-      ''', [ftsQuery, limit]);
+      ''', [ftsQuery, ...extraParams, limit]);
       return res.map(_rowToTrack).toList();
     } catch (_) {
       final likePattern = '%$cleaned%';
       final res = _db.select('''
-        SELECT * FROM tracks
-        WHERE title LIKE ? OR artist LIKE ? OR album LIKE ? OR genre LIKE ?
-        ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC
+        SELECT * FROM tracks t
+        WHERE (t.title LIKE ? OR t.artist LIKE ? OR t.album LIKE ? OR t.genre LIKE ?) $extraSql
+        ORDER BY t.artist COLLATE NOCASE ASC, t.title COLLATE NOCASE ASC
         LIMIT ?;
-      ''', [likePattern, likePattern, likePattern, likePattern, limit]);
+      ''', [likePattern, likePattern, likePattern, likePattern, ...extraParams, limit]);
       return res.map(_rowToTrack).toList();
     }
   }

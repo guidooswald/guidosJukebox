@@ -41,6 +41,9 @@ class Track {
   final int fileMtimeMs;
   final int addedAtMs;
 
+  bool get hasEmbeddedLyrics =>
+      embeddedLyrics != null && embeddedLyrics!.trim().isNotEmpty;
+
   String get displaySubtitle {
     if (album.isNotEmpty) {
       return '$artist • $album';

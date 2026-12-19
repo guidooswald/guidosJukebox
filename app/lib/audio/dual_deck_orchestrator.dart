@@ -392,6 +392,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
   Future<void> seekTo(int positionMs) async {
     if (_snapshot.currentTrack == null) return;
+    if (_transitionActive) {
+      await _finishTransition();
+    }
     await audioEngine.seekDeck(_snapshot.activeDeck, positionMs);
     _snapshot = _snapshot.copyWith(positionMs: positionMs);
     positionNotifier.value = positionMs;
@@ -701,10 +704,26 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _activeBlendDurationMs = isManualSkip
         ? math.max(500, math.min(plan.blendDurationMs, baseBlendMs))
         : math.max(500, plan.blendDurationMs);
-    _outgoingEndedAtPosMs = audioEngine.getDeckPositionMs(outgoingSlot);
+    final prevTrack = _snapshot.currentTrack;
+    final prevAnalysis = _snapshot.currentAnalysis;
+    final prevDur = _snapshot.durationMs;
+    final outStartPosMs = audioEngine.getDeckPositionMs(outgoingSlot);
+    final prevBlendMs = _activeBlendDurationMs;
+    final prevEndPos = prevDur > 0
+        ? math.min(prevDur, outStartPosMs + prevBlendMs)
+        : outStartPosMs + prevBlendMs;
+    final prevEndOffsetInCurrentMs = incoming.fadeInCueMs + prevBlendMs;
+    final introCurve = BlendoverCurve.buildAdaptiveIncomingCurve(
+      steps: 32,
+      triggerMs: outStartPosMs,
+      blendDurationMs: math.max(1, prevBlendMs),
+      outgoingAnalysis: prevAnalysis,
+    );
+
+    _outgoingEndedAtPosMs = outStartPosMs;
     _peakAdaptiveInGain = 0.0;
-    _outgoingRefEnergy = _snapshot.currentAnalysis != null
-        ? BlendoverCurve.referenceEnergy(_snapshot.currentAnalysis!)
+    _outgoingRefEnergy = prevAnalysis != null
+        ? BlendoverCurve.referenceEnergy(prevAnalysis)
         : null;
 
     _outgoingSlot = outgoingSlot;
@@ -724,6 +743,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _transitionActive = true;
     _transitionStartedAt = DateTime.now();
 
+    queueEngine.markTrackPlayed(incoming.id);
     database.recordPlayHistory(trackId: incoming.id, guestName: requestedBy);
     _incomingLyrics = await lyricsResolver.resolve(
       incoming,
@@ -732,16 +752,49 @@ class DualDeckOrchestrator extends ChangeNotifier {
     );
     unawaited(_resolveAndAttachArtwork(incoming));
 
+    // Switch Now Playing, lyrics, and timeline immediately to the new song at crossfade start.
+    _currentRequestedByGuestId = requestedByGuestId;
+    _incomingRequestedByGuestId = null;
+    if (_autoDjPreviewTrack?.id == incoming.id) {
+      _autoDjPreviewTrack = null;
+    }
+
     _snapshot = _snapshot.copyWith(
+      activeDeck: incomingSlot,
+      currentTrack: incoming,
+      currentRequestedBy: requestedBy,
+      previousTrack: prevTrack,
+      previousAnalysis: prevAnalysis,
+      previousEndedAtPosMs: prevEndPos,
+      previousEndOffsetInCurrentMs: prevEndOffsetInCurrentMs,
+      previousBlendDurationMs: prevBlendMs,
+      introAdaptiveCurve: introCurve,
+      clearPreviousTrack: prevTrack == null,
+      positionMs: incoming.fadeInCueMs,
+      durationMs: loadedDurationMs,
       isPlaying: true,
       isBlending: true,
       blendProgress: 0.0,
-      nextTrack: incoming,
-      incomingLyrics: _incomingLyrics,
+      currentLyrics: _incomingLyrics,
+      clearIncomingLyrics: true,
+      currentAnalysis: incomingAnalysis,
+      clearCurrentAnalysis: incomingAnalysis == null,
+      clearNextAnalysis: true,
       blendoverPlan: plan,
+      queue: queueEngine.entries,
     );
+    _preloadedSlot = null;
+    _preloadedTrack = null;
+    _preloadedDurationMs = 0;
+    _incomingLyrics = null;
+    _preloadingNext = false;
+
+    _loadLyricsOffsetForTrack(incoming.id);
+    positionNotifier.value = incoming.fadeInCueMs;
     blendProgressNotifier.value = 0.0;
+    _syncNextTrackPreview(notify: false);
     notifyListeners();
+    _events.add('track_changed');
     _events.add('transition_started');
     unawaited(_ensureAnalysisForCurrentAndNext());
     return true;
@@ -754,8 +807,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final durMs = _snapshot.durationMs;
 
     if (_transitionActive && _transitionStartedAt != null) {
-      if (posMs > _outgoingEndedAtPosMs) {
-        _outgoingEndedAtPosMs = posMs;
+      final outPosMs = audioEngine.getDeckPositionMs(_outgoingSlot);
+      if (outPosMs > _outgoingEndedAtPosMs) {
+        _outgoingEndedAtPosMs = outPosMs;
       }
       final elapsedMs =
           DateTime.now().difference(_transitionStartedAt!).inMilliseconds;
@@ -763,17 +817,17 @@ class DualDeckOrchestrator extends ChangeNotifier {
           .clamp(0.0, 1.0);
 
       final outPre = BlendoverCurve.linearPreGainFromDb(
-        _snapshot.currentTrack!.replayGainDb,
+        _snapshot.previousTrack?.replayGainDb ?? 0.0,
       );
       final inPre = BlendoverCurve.linearPreGainFromDb(
-        _preloadedTrack?.replayGainDb ?? 0.0,
+        _snapshot.currentTrack!.replayGainDb,
       );
 
       final outGain = BlendoverCurve.outgoingGain(t) * outPre;
       final rawIn = BlendoverCurve.computeAdaptiveIncomingGain(
         t: t,
-        outgoingAnalysis: _snapshot.currentAnalysis,
-        outgoingPosMs: posMs,
+        outgoingAnalysis: _snapshot.previousAnalysis,
+        outgoingPosMs: outPosMs,
         cachedOutRefEnergy: _outgoingRefEnergy,
       );
       if (rawIn > _peakAdaptiveInGain) {
@@ -861,72 +915,22 @@ class DualDeckOrchestrator extends ChangeNotifier {
   Future<void> _finishTransition() async {
     if (!_transitionActive) return;
     _transitionActive = false;
+    _transitionStartedAt = null;
+    _peakAdaptiveInGain = 0.0;
+    _outgoingRefEnergy = null;
     final finishedOutgoing = _outgoingSlot;
-    final promotedTrack = _preloadedTrack;
-    final promotedDuration = _preloadedDurationMs;
-    final promotedLyrics = _incomingLyrics;
-    final promotedGuest = _incomingRequestedBy ?? 'Auto-DJ';
-    final promotedGuestId = _incomingRequestedByGuestId;
-    final promotedAnalysis =
-        (promotedTrack != null && _snapshot.nextAnalysis?.trackId == promotedTrack.id)
-            ? _snapshot.nextAnalysis
-            : null;
-    final prevTrack = _snapshot.currentTrack;
-    final prevAnalysis = _snapshot.currentAnalysis;
-    final prevDur = _snapshot.durationMs;
-    final prevEndPos = prevTrack != null
-        ? (prevDur > 0
-            ? _outgoingEndedAtPosMs.clamp(math.min(1000, prevDur), prevDur).toInt()
-            : _outgoingEndedAtPosMs)
-        : 0;
-    final prevBlendMs = _activeBlendDurationMs;
 
     await audioEngine.stopAndClearDeck(finishedOutgoing);
 
-    final promotedPosMs = audioEngine.getDeckPositionMs(_incomingSlot);
-    final prevEndOffsetInCurrentMs =
-        promotedPosMs > 0 ? promotedPosMs : prevBlendMs;
-
-    _currentRequestedByGuestId = promotedGuestId;
-    _incomingRequestedByGuestId = null;
-    if (_autoDjPreviewTrack?.id == promotedTrack?.id) {
-      _autoDjPreviewTrack = null;
-    }
-
+    // Track, previous history, analysis, and playhead already switched at crossfade start —
+    // only clear blending flags here so there is zero jump when crossfade finishes.
     _snapshot = _snapshot.copyWith(
-      activeDeck: _incomingSlot,
-      currentTrack: promotedTrack,
-      currentRequestedBy: promotedGuest,
-      previousTrack: prevTrack,
-      previousAnalysis: prevAnalysis,
-      previousEndedAtPosMs: prevEndPos,
-      previousEndOffsetInCurrentMs: prevEndOffsetInCurrentMs,
-      previousBlendDurationMs: prevBlendMs,
-      clearPreviousTrack: prevTrack == null,
-      positionMs: promotedPosMs,
-      durationMs: promotedDuration,
       isBlending: false,
       blendProgress: 0.0,
-      currentLyrics: promotedLyrics,
-      clearIncomingLyrics: true,
-      currentAnalysis: promotedAnalysis,
-      clearCurrentAnalysis: promotedAnalysis == null,
-      clearNextAnalysis: true,
-      queue: queueEngine.entries,
     );
-    _clearPreload();
-    if (promotedTrack != null) {
-      _loadLyricsOffsetForTrack(promotedTrack.id);
-    } else {
-      lyricsOffsetNotifier.value = 0;
-    }
-    _syncNextTrackPreview(notify: false);
-    _recomputeBlendoverPlan();
-    positionNotifier.value = _snapshot.positionMs;
     blendProgressNotifier.value = 0.0;
     notifyListeners();
-    _events.add('track_changed');
-    unawaited(_ensureAnalysisForCurrentAndNext());
+    _events.add('state_sync');
   }
 
   void _syncNextTrackPreview({bool notify = true}) {

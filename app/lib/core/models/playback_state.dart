@@ -41,6 +41,7 @@ class PlaybackSnapshot {
     this.previousEndedAtPosMs = 0,
     this.previousEndOffsetInCurrentMs = 0,
     this.previousBlendDurationMs = 0,
+    this.introAdaptiveCurve,
     this.nextTrack,
     this.positionMs = 0,
     this.durationMs = 0,
@@ -75,6 +76,7 @@ class PlaybackSnapshot {
   final int previousEndedAtPosMs;
   final int previousEndOffsetInCurrentMs;
   final int previousBlendDurationMs;
+  final List<double>? introAdaptiveCurve;
   final Track? nextTrack;
   final int positionMs;
   final int durationMs;
@@ -112,6 +114,7 @@ class PlaybackSnapshot {
     int? previousEndedAtPosMs,
     int? previousEndOffsetInCurrentMs,
     int? previousBlendDurationMs,
+    List<double>? introAdaptiveCurve,
     bool clearPreviousTrack = false,
     Track? nextTrack,
     bool clearNextTrack = false,
@@ -166,6 +169,9 @@ class PlaybackSnapshot {
       previousBlendDurationMs: clearPreviousTrack
           ? 0
           : (previousBlendDurationMs ?? this.previousBlendDurationMs),
+      introAdaptiveCurve: clearPreviousTrack
+          ? null
+          : (introAdaptiveCurve ?? this.introAdaptiveCurve),
       nextTrack: clearNextTrack ? null : (nextTrack ?? this.nextTrack),
       positionMs: positionMs ?? this.positionMs,
       durationMs: durationMs ?? this.durationMs,
