@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,9 +10,164 @@ import '../../core/models/track.dart';
 import '../../core/models/track_analysis.dart';
 import '../core/jukebox_themes.dart';
 
-/// Full-song scrolling multi-band waveform timeline (Bass / Vocals / Instruments)
-/// displaying 20% playback history, 80% upcoming track, and the live mix-in overlap
-/// with the next track.
+/// Pre-computed static multi-band waveform silhouette in track-local coordinates
+/// (`x` in seconds, `y` in normalized `[-1.0, +1.0]`). Translated rigidly across
+/// the canvas at 60fps so waveforms never shimmer or resample during scrolling
+/// or zooming.
+class _TrackWaveformGeometry {
+  const _TrackWaveformGeometry({
+    required this.trackId,
+    required this.analysis,
+    required this.durationMs,
+    required this.triggerMs,
+    required this.blendMs,
+    required this.hasOverlap,
+    required this.isOutgoing,
+    required this.instPath,
+    required this.vocalPath,
+    required this.bassPath,
+  });
+
+  final String trackId;
+  final TrackAnalysis? analysis;
+  final int durationMs;
+  final int triggerMs;
+  final int blendMs;
+  final bool hasOverlap;
+  final bool isOutgoing;
+  final Path instPath;
+  final Path vocalPath;
+  final Path bassPath;
+
+  static _TrackWaveformGeometry build({
+    required String trackId,
+    required TrackAnalysis? analysis,
+    required int durationMs,
+    required int triggerMs,
+    required int blendMs,
+    required bool hasOverlap,
+    required bool isOutgoing,
+    required List<double> adaptiveInCurve,
+  }) {
+    final safeDurMs = math.max(1000, durationMs);
+    final durSec = safeDurMs / 1000.0;
+
+    final int binCount;
+    final bool hasRealData = analysis != null && analysis.binCount > 0;
+    if (hasRealData) {
+      binCount = math.min(analysis.binCount, 2400);
+    } else {
+      binCount = 48;
+    }
+
+    final xs = List<double>.filled(binCount, 0.0);
+    final centers = List<double>.filled(binCount, 0.0);
+    final instH = List<double>.filled(binCount, 0.0);
+    final vocalH = List<double>.filled(binCount, 0.0);
+    final bassH = List<double>.filled(binCount, 0.0);
+
+    final srcCount = analysis?.binCount ?? 0;
+    final hasMulti = analysis?.isMultiBand ?? false;
+
+    for (var i = 0; i < binCount; i++) {
+      final frac = binCount > 1 ? i / (binCount - 1) : 0.0;
+      final localMs = frac * safeDurMs;
+      xs[i] = frac * durSec;
+
+      double fadeMul = 1.0;
+      double centerY = 0.0;
+      double laneScale = 1.0;
+
+      if (hasOverlap && blendMs > 0) {
+        if (isOutgoing && localMs >= triggerMs) {
+          final p = ((localMs - triggerMs) / blendMs).clamp(0.0, 1.0);
+          fadeMul = BlendoverCurve.outgoingGain(p);
+          centerY = -0.25 * p;
+          laneScale = 0.84;
+        } else if (!isOutgoing && localMs <= blendMs) {
+          final p = (localMs / blendMs).clamp(0.0, 1.0);
+          fadeMul = _sampleCurve(adaptiveInCurve, p);
+          centerY = 0.25 * (1.0 - p);
+          laneScale = 0.84;
+        }
+      }
+
+      double bassNorm;
+      double vocalNorm;
+      double instNorm;
+
+      if (hasRealData) {
+        final srcIdx = (frac * (srcCount - 1)).round().clamp(0, srcCount - 1);
+        bassNorm = analysis.bassBins[srcIdx] / 255.0;
+        vocalNorm = hasMulti ? analysis.vocalBins[srcIdx] / 255.0 : bassNorm;
+        instNorm = hasMulti ? analysis.instrumentBins[srcIdx] / 255.0 : bassNorm;
+      } else {
+        // Static low-amplitude placeholder ribbon while background analysis runs.
+        bassNorm = 0.22;
+        vocalNorm = 0.16;
+        instNorm = 0.10;
+      }
+
+      final scale = laneScale * fadeMul;
+      final b = bassNorm * 0.50;
+      final v = vocalNorm * 0.35;
+      final h = instNorm * 0.25;
+
+      centers[i] = centerY;
+      instH[i] = math.max(0.018, (b + v + h).clamp(0.0, 1.0) * scale);
+      vocalH[i] = math.max(0.014, (b + v).clamp(0.0, 1.0) * scale);
+      bassH[i] = math.max(0.010, b.clamp(0.0, 1.0) * scale);
+    }
+
+    return _TrackWaveformGeometry(
+      trackId: trackId,
+      analysis: analysis,
+      durationMs: safeDurMs,
+      triggerMs: triggerMs,
+      blendMs: blendMs,
+      hasOverlap: hasOverlap,
+      isOutgoing: isOutgoing,
+      instPath: _buildSymmetricPath(xs, centers, instH),
+      vocalPath: _buildSymmetricPath(xs, centers, vocalH),
+      bassPath: _buildSymmetricPath(xs, centers, bassH),
+    );
+  }
+
+  static Path _buildSymmetricPath(
+    List<double> xs,
+    List<double> centers,
+    List<double> halfHeights,
+  ) {
+    final path = Path();
+    final n = xs.length;
+    if (n == 0) return path;
+    path.moveTo(xs[0], centers[0] - halfHeights[0]);
+    for (var i = 1; i < n; i++) {
+      path.lineTo(xs[i], centers[i] - halfHeights[i]);
+    }
+    for (var i = n - 1; i >= 0; i--) {
+      path.lineTo(xs[i], centers[i] + halfHeights[i]);
+    }
+    path.close();
+    return path;
+  }
+
+  static double _sampleCurve(List<double> curve, double t) {
+    if (curve.isEmpty) return BlendoverCurve.incomingGain(t);
+    if (curve.length == 1) return curve.first;
+    final pos = t.clamp(0.0, 1.0) * (curve.length - 1);
+    final lo = pos.floor();
+    final hi = pos.ceil();
+    if (lo == hi) return curve[lo];
+    final frac = pos - lo;
+    return curve[lo] + (curve[hi] - curve[lo]) * frac;
+  }
+}
+
+/// Static pre-computed multi-band waveform timeline (Bass / Vocals / Instruments)
+/// that glides rigidly past a fixed Now Playing bar (20% history / 80% upcoming).
+/// Supports mousewheel zoom, trackpad/touch pinch-to-zoom, click/drag seeking,
+/// and starts with a 5-minute visible window.
 class SongMixTimeline extends StatefulWidget {
   const SongMixTimeline({
     super.key,
@@ -28,6 +184,10 @@ class SongMixTimeline extends StatefulWidget {
     this.onSeek,
     this.height = 88,
   });
+
+  static const double defaultWindowMs = 5 * 60 * 1000.0; // 5 minutes
+  static const double minWindowMs = 20 * 1000.0; // 20 seconds
+  static const double maxWindowMs = 20 * 60 * 1000.0; // 20 minutes
 
   final ValueListenable<int> positionListenable;
   final ValueListenable<double> blendProgressListenable;
@@ -52,8 +212,19 @@ class _SongMixTimelineState extends State<SongMixTimeline>
   int _lastAnchorPosMs = 0;
   DateTime _lastAnchorTime = DateTime.now();
   double _smoothPosMs = 0.0;
+
+  double _visibleWindowMs = SongMixTimeline.defaultWindowMs;
+  double _scaleBaseWindowMs = SongMixTimeline.defaultWindowMs;
+  bool _isPinching = false;
   bool _isDragging = false;
   double? _dragPosMs;
+
+  _TrackWaveformGeometry? _currentGeom;
+  _TrackWaveformGeometry? _nextGeom;
+  List<double> _adaptiveInCurve = const [0.0, 1.0];
+  int _cachedEffectiveDurMs = 0;
+  int _cachedTriggerMs = 0;
+  int _cachedBlendMs = 0;
 
   @override
   void initState() {
@@ -62,6 +233,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
     _smoothPosMs = _lastAnchorPosMs.toDouble();
     _lastAnchorTime = DateTime.now();
     widget.positionListenable.addListener(_onPositionAnchor);
+    _rebuildGeometriesIfNeeded(force: true);
     _ticker = createTicker(_onTick);
     if (widget.isPlaying) {
       _ticker.start();
@@ -84,14 +256,108 @@ class _SongMixTimelineState extends State<SongMixTimeline>
     } else if (widget.isPlaying) {
       final elapsed =
           DateTime.now().difference(_lastAnchorTime).inMilliseconds;
-      // Smoothly extrapolate between 50ms audio engine polls.
       final extrapolated = _lastAnchorPosMs + elapsed.clamp(0, 120);
-      final maxDur = widget.durationMs > 0 ? widget.durationMs : extrapolated;
+      final maxDur =
+          _cachedEffectiveDurMs > 0 ? _cachedEffectiveDurMs : extrapolated;
       _smoothPosMs = extrapolated.clamp(0, maxDur).toDouble();
     } else {
       _smoothPosMs = _lastAnchorPosMs.toDouble();
     }
     setState(() {});
+  }
+
+  (int, int, int) _computeTiming() {
+    final effectiveDur = widget.durationMs > 0
+        ? widget.durationMs
+        : (widget.currentAnalysis?.durationMs ?? 0);
+    final plan = widget.blendoverPlan;
+    final blendMs = plan?.blendDurationMs ?? 6000;
+    final triggerMs = plan?.triggerPositionMs ??
+        math.max(
+          0,
+          effectiveDur - math.min(blendMs, (effectiveDur * 0.45).round()),
+        );
+    return (effectiveDur, triggerMs, blendMs);
+  }
+
+  void _rebuildGeometriesIfNeeded({bool force = false}) {
+    final (effectiveDur, triggerMs, blendMs) = _computeTiming();
+    final hasNext = widget.nextTrack != null;
+    final hasOverlap = hasNext && blendMs > 0;
+    final timingChanged = effectiveDur != _cachedEffectiveDurMs ||
+        triggerMs != _cachedTriggerMs ||
+        blendMs != _cachedBlendMs;
+
+    _cachedEffectiveDurMs = effectiveDur;
+    _cachedTriggerMs = triggerMs;
+    _cachedBlendMs = blendMs;
+
+    final currentTrack = widget.currentTrack;
+    final curAnalysis = widget.currentAnalysis;
+    final needAdaptiveCurve = force ||
+        timingChanged ||
+        !identical(_currentGeom?.analysis, curAnalysis);
+
+    if (needAdaptiveCurve) {
+      _adaptiveInCurve = BlendoverCurve.buildAdaptiveIncomingCurve(
+        steps: 32,
+        triggerMs: triggerMs,
+        blendDurationMs: math.max(1, blendMs),
+        outgoingAnalysis: curAnalysis,
+      );
+    }
+
+    if (currentTrack == null || effectiveDur <= 0) {
+      _currentGeom = null;
+    } else if (force ||
+        _currentGeom == null ||
+        _currentGeom!.trackId != currentTrack.id ||
+        !identical(_currentGeom!.analysis, curAnalysis) ||
+        _currentGeom!.durationMs != effectiveDur ||
+        _currentGeom!.triggerMs != triggerMs ||
+        _currentGeom!.blendMs != blendMs ||
+        _currentGeom!.hasOverlap != hasOverlap) {
+      _currentGeom = _TrackWaveformGeometry.build(
+        trackId: currentTrack.id,
+        analysis: curAnalysis,
+        durationMs: effectiveDur,
+        triggerMs: triggerMs,
+        blendMs: blendMs,
+        hasOverlap: hasOverlap,
+        isOutgoing: true,
+        adaptiveInCurve: _adaptiveInCurve,
+      );
+    }
+
+    final nextTrack = widget.nextTrack;
+    final nextAnalysis = widget.nextAnalysis;
+    if (nextTrack == null) {
+      _nextGeom = null;
+    } else {
+      final nextDur = (nextAnalysis?.durationMs ?? 0) > 0
+          ? nextAnalysis!.durationMs
+          : math.max(30000, (effectiveDur * 0.75).round());
+      if (force ||
+          needAdaptiveCurve ||
+          _nextGeom == null ||
+          _nextGeom!.trackId != nextTrack.id ||
+          !identical(_nextGeom!.analysis, nextAnalysis) ||
+          _nextGeom!.durationMs != nextDur ||
+          _nextGeom!.triggerMs != triggerMs ||
+          _nextGeom!.blendMs != blendMs ||
+          _nextGeom!.hasOverlap != (blendMs > 0)) {
+        _nextGeom = _TrackWaveformGeometry.build(
+          trackId: nextTrack.id,
+          analysis: nextAnalysis,
+          durationMs: nextDur,
+          triggerMs: triggerMs,
+          blendMs: blendMs,
+          hasOverlap: blendMs > 0,
+          isOutgoing: false,
+          adaptiveInCurve: _adaptiveInCurve,
+        );
+      }
+    }
   }
 
   @override
@@ -109,6 +375,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
       _smoothPosMs = _lastAnchorPosMs.toDouble();
       _lastAnchorTime = DateTime.now();
     }
+    _rebuildGeometriesIfNeeded();
     if (widget.isPlaying && !_ticker.isActive) {
       _lastAnchorTime = DateTime.now();
       _ticker.start();
@@ -125,14 +392,47 @@ class _SongMixTimelineState extends State<SongMixTimeline>
     super.dispose();
   }
 
+  void _handlePointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      GestureBinding.instance.pointerSignalResolver.register(event, (ev) {
+        final scroll = ev as PointerScrollEvent;
+        final factor = math.pow(1.0015, scroll.scrollDelta.dy).toDouble();
+        setState(() {
+          _visibleWindowMs = (_visibleWindowMs * factor).clamp(
+            SongMixTimeline.minWindowMs,
+            SongMixTimeline.maxWindowMs,
+          );
+        });
+      });
+    } else if (event is PointerScaleEvent) {
+      if (event.scale <= 0) return;
+      GestureBinding.instance.pointerSignalResolver.register(event, (ev) {
+        final scaleEv = ev as PointerScaleEvent;
+        setState(() {
+          _visibleWindowMs = (_visibleWindowMs / scaleEv.scale).clamp(
+            SongMixTimeline.minWindowMs,
+            SongMixTimeline.maxWindowMs,
+          );
+        });
+      });
+    }
+  }
+
+  void _resetZoom() {
+    setState(() {
+      _visibleWindowMs = SongMixTimeline.defaultWindowMs;
+    });
+  }
+
   void _seekFromLocalX(double localX, double width) {
-    if (widget.onSeek == null || widget.durationMs <= 0 || width <= 0) return;
+    if (widget.onSeek == null || _cachedEffectiveDurMs <= 0 || width <= 0) {
+      return;
+    }
     final playheadX = width * 0.20;
-    final upcomingSpanMs = math.max(30000, widget.durationMs).toDouble();
-    final pxPerMs = (width * 0.80) / upcomingSpanMs;
+    final pxPerMs = width / _visibleWindowMs;
     final targetMs = (_smoothPosMs + (localX - playheadX) / pxPerMs)
         .round()
-        .clamp(0, widget.durationMs);
+        .clamp(0, _cachedEffectiveDurMs);
     _dragPosMs = targetMs.toDouble();
     _smoothPosMs = targetMs.toDouble();
     _lastAnchorPosMs = targetMs;
@@ -141,12 +441,20 @@ class _SongMixTimelineState extends State<SongMixTimeline>
     setState(() {});
   }
 
+  static String _formatWindowLabel(double windowMs) {
+    final seconds = windowMs / 1000.0;
+    if (seconds < 90) {
+      return '${seconds.round()}s';
+    }
+    return '${(seconds / 60.0).toStringAsFixed(1)}m';
+  }
+
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
     final canSeek = widget.onSeek != null &&
         widget.currentTrack != null &&
-        widget.durationMs > 0;
+        _cachedEffectiveDurMs > 0;
 
     final bassColor =
         pal.isDark ? const Color(0xFFE85D2A) : const Color(0xFFD1481B);
@@ -155,118 +463,195 @@ class _SongMixTimelineState extends State<SongMixTimeline>
     final instColor =
         pal.isDark ? const Color(0xFF34C78B) : const Color(0xFF1E9B67);
 
-    final effectiveDur = widget.durationMs > 0
-        ? widget.durationMs
-        : (widget.currentAnalysis?.durationMs ?? 0);
     final plan = widget.blendoverPlan;
-    final blendMs = plan?.blendDurationMs ?? 6000;
-    final triggerMs = plan?.triggerPositionMs ??
-        math.max(0, effectiveDur - math.min(blendMs, (effectiveDur * 0.45).round()));
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final child = Container(
-          height: widget.height,
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: pal.canvas,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: pal.border),
+        final canvasLayer = CustomPaint(
+          painter: _SongMixTimelinePainter(
+            palette: pal,
+            bassColor: bassColor,
+            vocalColor: vocalColor,
+            instColor: instColor,
+            smoothPosMs: _smoothPosMs,
+            visibleWindowMs: _visibleWindowMs,
+            durationMs: _cachedEffectiveDurMs,
+            triggerMs: _cachedTriggerMs,
+            blendMs: _cachedBlendMs,
+            isBeatAware: plan?.isBeatAware ?? false,
+            outgoingBeatEndMs: plan?.outgoingBeatEndMs,
+            incomingBeatStartMs: plan?.incomingBeatStartMs,
+            currentGeom: _currentGeom,
+            nextGeom: _nextGeom,
+            adaptiveInCurve: _adaptiveInCurve,
+            hasCurrentTrack: widget.currentTrack != null,
+            hasNextTrack: widget.nextTrack != null,
+            isBlending: widget.isBlending,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              CustomPaint(
-                painter: _SongMixTimelinePainter(
-                  palette: pal,
-                  bassColor: bassColor,
-                  vocalColor: vocalColor,
-                  instColor: instColor,
-                  smoothPosMs: _smoothPosMs,
-                  durationMs: effectiveDur,
-                  triggerMs: triggerMs,
-                  blendMs: blendMs,
-                  isBeatAware: plan?.isBeatAware ?? false,
-                  outgoingBeatEndMs: plan?.outgoingBeatEndMs,
-                  incomingBeatStartMs: plan?.incomingBeatStartMs,
-                  currentAnalysis: widget.currentAnalysis,
-                  nextAnalysis: widget.nextAnalysis,
-                  hasCurrentTrack: widget.currentTrack != null,
-                  hasNextTrack: widget.nextTrack != null,
-                  isBlending: widget.isBlending,
-                ),
-              ),
-              // Compact HUD legend & status badges
-              Positioned(
-                top: 5,
-                left: 8,
-                right: 8,
-                child: IgnorePointer(
+        );
+
+        final interactiveLayer = MouseRegion(
+          cursor: canSeek ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: canSeek
+                ? (d) => _seekFromLocalX(d.localPosition.dx, width)
+                : null,
+            onScaleStart: (details) {
+              _scaleBaseWindowMs = _visibleWindowMs;
+              _isPinching = details.pointerCount >= 2;
+              _isDragging = false;
+            },
+            onScaleUpdate: (details) {
+              if (details.pointerCount >= 2 ||
+                  (details.scale - 1.0).abs() > 0.01) {
+                _isPinching = true;
+                _isDragging = false;
+                setState(() {
+                  _visibleWindowMs = (_scaleBaseWindowMs / details.scale).clamp(
+                    SongMixTimeline.minWindowMs,
+                    SongMixTimeline.maxWindowMs,
+                  );
+                });
+              } else if (!_isPinching && canSeek) {
+                _isDragging = true;
+                _seekFromLocalX(details.localFocalPoint.dx, width);
+              }
+            },
+            onScaleEnd: (_) {
+              _isPinching = false;
+              _isDragging = false;
+              _dragPosMs = null;
+            },
+            child: canvasLayer,
+          ),
+        );
+
+        return Listener(
+          onPointerSignal: _handlePointerSignal,
+          child: Container(
+            height: widget.height,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: pal.canvas,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: pal.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                interactiveLayer,
+                // Compact HUD legend & status badges (zoom pill is independently clickable)
+                Positioned(
+                  top: 5,
+                  left: 8,
+                  right: 8,
                   child: Row(
                     children: [
-                      _legendDot(bassColor, 'Bass', pal),
+                      IgnorePointer(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _legendDot(bassColor, 'Bass', pal),
+                            const SizedBox(width: 8),
+                            _legendDot(vocalColor, 'Vocals', pal),
+                            const SizedBox(width: 8),
+                            _legendDot(instColor, 'Instruments', pal),
+                            if (plan != null && widget.currentTrack != null) ...[
+                              const SizedBox(width: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: plan.isBeatAware
+                                      ? pal.accent.withValues(alpha: 0.16)
+                                      : pal.surface.withValues(alpha: 0.85),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: plan.isBeatAware
+                                        ? pal.accent.withValues(alpha: 0.7)
+                                        : pal.border,
+                                  ),
+                                ),
+                                child: Text(
+                                  plan.isBeatAware
+                                      ? 'BEAT-SAFE ${(plan.blendDurationMs / 1000).toStringAsFixed(1)}s'
+                                      : 'MIX ${(plan.blendDurationMs / 1000).toStringAsFixed(1)}s',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w700,
+                                    color: plan.isBeatAware
+                                        ? pal.accent
+                                        : pal.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                       const SizedBox(width: 8),
-                      _legendDot(vocalColor, 'Vocals', pal),
-                      const SizedBox(width: 8),
-                      _legendDot(instColor, 'Instruments', pal),
-                      if (plan != null && widget.currentTrack != null) ...[
-                        const SizedBox(width: 10),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: plan.isBeatAware
-                                ? pal.accent.withValues(alpha: 0.16)
-                                : pal.surface.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(
-                              color: plan.isBeatAware
-                                  ? pal.accent.withValues(alpha: 0.7)
-                                  : pal.border,
-                            ),
-                          ),
-                          child: Text(
-                            plan.isBeatAware
-                                ? 'BEAT-SAFE ${(plan.blendDurationMs / 1000).toStringAsFixed(1)}s'
-                                : 'MIX ${(plan.blendDurationMs / 1000).toStringAsFixed(1)}s',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.w700,
-                              color: plan.isBeatAware
-                                  ? pal.accent
-                                  : pal.textMuted,
+                      Tooltip(
+                        message:
+                            'Scroll or pinch to zoom — click to reset to 5m',
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _resetZoom,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: pal.surface.withValues(alpha: 0.88),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: pal.border),
+                              ),
+                              child: Text(
+                                _formatWindowLabel(_visibleWindowMs),
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                  color: pal.textSecondary,
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ],
+                      ),
                       const Spacer(),
                       if (widget.nextTrack != null)
-                        ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: width * 0.36),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: pal.surface.withValues(alpha: 0.88),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: pal.border),
-                            ),
-                            child: Text(
-                              'NEXT → ${widget.nextTrack!.title}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontFamily: 'monospace',
-                                fontWeight: FontWeight.w600,
-                                color: pal.textSecondary,
+                        IgnorePointer(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: width * 0.32),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: pal.surface.withValues(alpha: 0.88),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: pal.border),
+                              ),
+                              child: Text(
+                                'NEXT → ${widget.nextTrack!.title}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w600,
+                                  color: pal.textSecondary,
+                                ),
                               ),
                             ),
                           ),
@@ -274,43 +659,21 @@ class _SongMixTimelineState extends State<SongMixTimeline>
                     ],
                   ),
                 ),
-              ),
-              if (widget.currentTrack == null)
-                Center(
-                  child: Text(
-                    'Full-song mix timeline ready — load a track to inspect bass, vocals & instruments',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontFamily: 'monospace',
-                      color: pal.textMuted,
+                if (widget.currentTrack == null)
+                  IgnorePointer(
+                    child: Center(
+                      child: Text(
+                        'Full-song mix timeline ready — load a track to inspect bass, vocals & instruments',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                          color: pal.textMuted,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-            ],
-          ),
-        );
-
-        if (!canSeek) return child;
-        return MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (d) => _seekFromLocalX(d.localPosition.dx, width),
-            onHorizontalDragStart: (d) {
-              _isDragging = true;
-              _seekFromLocalX(d.localPosition.dx, width);
-            },
-            onHorizontalDragUpdate: (d) =>
-                _seekFromLocalX(d.localPosition.dx, width),
-            onHorizontalDragEnd: (_) {
-              _isDragging = false;
-              _dragPosMs = null;
-            },
-            onHorizontalDragCancel: () {
-              _isDragging = false;
-              _dragPosMs = null;
-            },
-            child: child,
+              ],
+            ),
           ),
         );
       },
@@ -348,14 +711,16 @@ class _SongMixTimelinePainter extends CustomPainter {
     required this.vocalColor,
     required this.instColor,
     required this.smoothPosMs,
+    required this.visibleWindowMs,
     required this.durationMs,
     required this.triggerMs,
     required this.blendMs,
     required this.isBeatAware,
     required this.outgoingBeatEndMs,
     required this.incomingBeatStartMs,
-    required this.currentAnalysis,
-    required this.nextAnalysis,
+    required this.currentGeom,
+    required this.nextGeom,
+    required this.adaptiveInCurve,
     required this.hasCurrentTrack,
     required this.hasNextTrack,
     required this.isBlending,
@@ -366,14 +731,16 @@ class _SongMixTimelinePainter extends CustomPainter {
   final Color vocalColor;
   final Color instColor;
   final double smoothPosMs;
+  final double visibleWindowMs;
   final int durationMs;
   final int triggerMs;
   final int blendMs;
   final bool isBeatAware;
   final int? outgoingBeatEndMs;
   final int? incomingBeatStartMs;
-  final TrackAnalysis? currentAnalysis;
-  final TrackAnalysis? nextAnalysis;
+  final _TrackWaveformGeometry? currentGeom;
+  final _TrackWaveformGeometry? nextGeom;
+  final List<double> adaptiveInCurve;
   final bool hasCurrentTrack;
   final bool hasNextTrack;
   final bool isBlending;
@@ -382,14 +749,14 @@ class _SongMixTimelinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final playheadX = size.width * 0.20;
     const topHudPad = 21.0;
-    const bottomPad = 6.0;
+    const bottomRulerPad = 14.0;
     final trackTop = topHudPad;
-    final trackBottom = size.height - bottomPad;
+    final trackBottom = size.height - bottomRulerPad;
     final trackHeight = math.max(18.0, trackBottom - trackTop);
     final midY = trackTop + trackHeight * 0.5;
     final maxHalfAmp = trackHeight * 0.46;
 
-    // 20% history region background subtle tint
+    // Subtle 20% history tint
     canvas.drawRect(
       Rect.fromLTWH(0, 0, playheadX, size.height),
       Paint()..color = palette.surface.withValues(alpha: 0.36),
@@ -409,13 +776,13 @@ class _SongMixTimelinePainter extends CustomPainter {
       return;
     }
 
-    final upcomingSpanMs = math.max(30000, durationMs).toDouble();
-    final pxPerMs = (size.width * 0.80) / upcomingSpanMs;
+    final pxPerMs = size.width / visibleWindowMs;
+    final pxPerSec = pxPerMs * 1000.0;
 
     final mixStartX = playheadX + (triggerMs - smoothPosMs) * pxPerMs;
     final mixEndX = playheadX + (durationMs - smoothPosMs) * pxPerMs;
 
-    // Shade the crossfade mix corridor
+    // Mix corridor shading
     if (mixEndX > 0 && mixStartX < size.width && blendMs > 0) {
       final left = mixStartX.clamp(0.0, size.width);
       final right = mixEndX.clamp(0.0, size.width);
@@ -441,42 +808,22 @@ class _SongMixTimelinePainter extends CustomPainter {
       }
     }
 
-    // Draw outgoing (current) track multi-band waveform
-    _drawTrackWaveform(
-      canvas: canvas,
-      size: size,
-      playheadX: playheadX,
-      trackStartMs: 0.0,
-      trackDurationMs: durationMs.toDouble(),
-      pxPerMs: pxPerMs,
-      analysis: currentAnalysis,
-      baseCenterY: midY,
-      maxHalfAmp: maxHalfAmp,
-      isOutgoing: true,
-      hasOverlap: hasNextTrack && blendMs > 0,
+    // Two clipped passes for rigid GPU-translated static waveforms:
+    // Pass 1: 20% history (dimmed)
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, trackTop, playheadX, trackHeight));
+    _drawStaticWaveforms(canvas, playheadX, midY, pxPerMs, pxPerSec, maxHalfAmp, 0.42);
+    canvas.restore();
+
+    // Pass 2: 80% upcoming (crisp)
+    canvas.save();
+    canvas.clipRect(
+      Rect.fromLTWH(playheadX, trackTop, size.width - playheadX, trackHeight),
     );
+    _drawStaticWaveforms(canvas, playheadX, midY, pxPerMs, pxPerSec, maxHalfAmp, 0.92);
+    canvas.restore();
 
-    // Draw incoming (next) track multi-band waveform starting at triggerMs
-    if (hasNextTrack) {
-      final nextDur = (nextAnalysis?.durationMs ?? 0) > 0
-          ? nextAnalysis!.durationMs.toDouble()
-          : math.max(30000.0, durationMs * 0.75);
-      _drawTrackWaveform(
-        canvas: canvas,
-        size: size,
-        playheadX: playheadX,
-        trackStartMs: triggerMs.toDouble(),
-        trackDurationMs: nextDur,
-        pxPerMs: pxPerMs,
-        analysis: nextAnalysis,
-        baseCenterY: midY,
-        maxHalfAmp: maxHalfAmp,
-        isOutgoing: false,
-        hasOverlap: blendMs > 0,
-      );
-    }
-
-    // Crossfade cos / sin envelope overlay curves through the mix zone
+    // Outgoing cos & adaptive incoming crossfade envelope curves
     if (blendMs > 0 && mixEndX > mixStartX) {
       _drawCrossfadeCurves(
         canvas: canvas,
@@ -488,7 +835,7 @@ class _SongMixTimelinePainter extends CustomPainter {
       );
     }
 
-    // Optional beat-boundary markers when beat detection is enabled
+    // Beat-boundary markers when beat detection is enabled
     if (isBeatAware) {
       if (outgoingBeatEndMs != null) {
         final bx = playheadX + (outgoingBeatEndMs! - smoothPosMs) * pxPerMs;
@@ -517,119 +864,117 @@ class _SongMixTimelinePainter extends CustomPainter {
       }
     }
 
+    // Subtle zoom-adaptive time ruler ticks moving rigidly with the track
+    _drawTimeRuler(canvas, size, playheadX, trackBottom, pxPerMs);
+
     _drawPlayhead(canvas, size, playheadX);
   }
 
-  void _drawTrackWaveform({
-    required Canvas canvas,
-    required Size size,
-    required double playheadX,
-    required double trackStartMs,
-    required double trackDurationMs,
-    required double pxPerMs,
-    required TrackAnalysis? analysis,
-    required double baseCenterY,
-    required double maxHalfAmp,
-    required bool isOutgoing,
-    required bool hasOverlap,
-  }) {
-    final startX = playheadX + (trackStartMs - smoothPosMs) * pxPerMs;
-    final endX =
-        playheadX + (trackStartMs + trackDurationMs - smoothPosMs) * pxPerMs;
-    if (endX <= 0 || startX >= size.width) return;
-
-    final drawStart = startX.clamp(0.0, size.width).floor();
-    final drawEnd = endX.clamp(0.0, size.width).ceil();
-    final step = 2.0;
-
-    final binCount = analysis?.binCount ?? 0;
-    final analysisDur = (analysis?.durationMs ?? 0) > 0
-        ? analysis!.durationMs.toDouble()
-        : trackDurationMs;
-
-    final instPaint = Paint()..strokeWidth = 1.6;
-    final vocalPaint = Paint()..strokeWidth = 1.6;
-    final bassPaint = Paint()..strokeWidth = 1.6;
-
-    for (var x = drawStart.toDouble(); x < drawEnd; x += step) {
-      final worldMs = smoothPosMs + (x - playheadX) / pxPerMs;
-      final localMs = worldMs - trackStartMs;
-      if (localMs < 0 || localMs > trackDurationMs) continue;
-
-      double fadeMul = 1.0;
-      double centerY = baseCenterY;
-      double laneScale = 1.0;
-
-      if (hasOverlap && blendMs > 0) {
-        if (isOutgoing && localMs >= triggerMs) {
-          final p = ((localMs - triggerMs) / blendMs).clamp(0.0, 1.0);
-          fadeMul = BlendoverCurve.outgoingGain(p);
-          // Shift outgoing subtly upward in the mix zone so both tracks read clearly.
-          centerY = baseCenterY - (maxHalfAmp * 0.28) * p;
-          laneScale = 0.85;
-        } else if (!isOutgoing && localMs <= blendMs) {
-          final p = (localMs / blendMs).clamp(0.0, 1.0);
-          fadeMul = BlendoverCurve.incomingGain(p);
-          // Shift incoming subtly downward while fading in, then center.
-          centerY = baseCenterY + (maxHalfAmp * 0.28) * (1.0 - p);
-          laneScale = 0.85;
-        }
-      }
-
-      double bassNorm;
-      double vocalNorm;
-      double instNorm;
-
-      if (analysis != null && binCount > 0) {
-        final idx = ((localMs / math.max(1.0, analysisDur)) * (binCount - 1))
-            .round()
-            .clamp(0, binCount - 1);
-        bassNorm = analysis.bassBins[idx] / 255.0;
-        vocalNorm = analysis.vocalBins[idx] / 255.0;
-        instNorm = analysis.instrumentBins[idx] / 255.0;
-      } else {
-        // Gentle placeholder envelope while track analysis completes.
-        const pulse = 0.24;
-        bassNorm = pulse * 0.85;
-        vocalNorm = pulse * 0.60;
-        instNorm = pulse * 0.35;
-      }
-
-      final isHistory = x < playheadX;
-      final baseAlpha = (analysis != null ? 0.90 : 0.32) *
-          (isHistory ? 0.42 : 1.0) *
-          (0.25 + 0.75 * fadeMul);
-
-      final maxH = maxHalfAmp * laneScale * fadeMul;
-      // Stacked outward symmetric bands: bass core -> vocals mid -> instruments outer.
-      final totalNorm =
-          (bassNorm * 0.50 + vocalNorm * 0.35 + instNorm * 0.25).clamp(0.0, 1.0);
-      final outerH = math.max(1.5, totalNorm * maxH);
-      final midH = math.max(1.2, (bassNorm * 0.50 + vocalNorm * 0.35).clamp(0.0, 1.0) * maxH);
-      final innerH = math.max(1.0, (bassNorm * 0.50).clamp(0.0, 1.0) * maxH);
-
-      final colX = x + 0.8;
-      // Instruments (outermost layer)
-      instPaint.color = instColor.withValues(alpha: baseAlpha * 0.88);
-      canvas.drawLine(
-        Offset(colX, centerY - outerH),
-        Offset(colX, centerY + outerH),
-        instPaint,
+  void _drawStaticWaveforms(
+    Canvas canvas,
+    double playheadX,
+    double midY,
+    double pxPerMs,
+    double pxPerSec,
+    double maxHalfAmp,
+    double alphaMul,
+  ) {
+    if (currentGeom != null) {
+      final originX = playheadX - smoothPosMs * pxPerMs;
+      _paintGeometry(
+        canvas,
+        currentGeom!,
+        originX,
+        midY,
+        pxPerSec,
+        maxHalfAmp,
+        currentGeom!.analysis != null ? alphaMul : alphaMul * 0.36,
       );
-      // Vocals (middle layer)
-      vocalPaint.color = vocalColor.withValues(alpha: baseAlpha * 0.92);
-      canvas.drawLine(
-        Offset(colX, centerY - midH),
-        Offset(colX, centerY + midH),
-        vocalPaint,
+    }
+    if (nextGeom != null && hasNextTrack) {
+      final originX = playheadX + (triggerMs - smoothPosMs) * pxPerMs;
+      _paintGeometry(
+        canvas,
+        nextGeom!,
+        originX,
+        midY,
+        pxPerSec,
+        maxHalfAmp,
+        nextGeom!.analysis != null ? alphaMul : alphaMul * 0.36,
       );
-      // Bass (inner punchy core)
-      bassPaint.color = bassColor.withValues(alpha: baseAlpha);
-      canvas.drawLine(
-        Offset(colX, centerY - innerH),
-        Offset(colX, centerY + innerH),
-        bassPaint,
-      );
+    }
+  }
+
+  void _paintGeometry(
+    Canvas canvas,
+    _TrackWaveformGeometry geom,
+    double originX,
+    double midY,
+    double pxPerSec,
+    double maxHalfAmp,
+    double alpha,
+  ) {
+    canvas.save();
+    canvas.translate(originX, midY);
+    canvas.scale(pxPerSec, maxHalfAmp);
+    canvas.drawPath(
+      geom.instPath,
+      Paint()..color = instColor.withValues(alpha: alpha * 0.88),
+    );
+    canvas.drawPath(
+      geom.vocalPath,
+      Paint()..color = vocalColor.withValues(alpha: alpha * 0.92),
+    );
+    canvas.drawPath(
+      geom.bassPath,
+      Paint()..color = bassColor.withValues(alpha: alpha),
+    );
+    canvas.restore();
+  }
+
+  void _drawTimeRuler(
+    Canvas canvas,
+    Size size,
+    double playheadX,
+    double topY,
+    double pxPerMs,
+  ) {
+    final stepSec = visibleWindowMs <= 45000
+        ? 5
+        : visibleWindowMs <= 150000
+            ? 15
+            : visibleWindowMs <= 420000
+                ? 30
+                : 60;
+    final stepMs = stepSec * 1000;
+    final leftMs = smoothPosMs - playheadX / pxPerMs;
+    final rightMs = smoothPosMs + (size.width - playheadX) / pxPerMs;
+    final firstTickMs = math.max(0, (leftMs / stepMs).ceil() * stepMs);
+
+    final tickPaint = Paint()
+      ..color = palette.border.withValues(alpha: 0.9)
+      ..strokeWidth = 1;
+
+    for (var tMs = firstTickMs; tMs <= rightMs; tMs += stepMs) {
+      final x = playheadX + (tMs - smoothPosMs) * pxPerMs;
+      if (x < -12 || x > size.width + 12) continue;
+      canvas.drawLine(Offset(x, topY), Offset(x, topY + 3.5), tickPaint);
+
+      final sec = tMs ~/ 1000;
+      final label =
+          '${sec ~/ 60}:${(sec % 60).toString().padLeft(2, '0')}';
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            fontSize: 8.5,
+            fontFamily: 'monospace',
+            color: palette.textMuted.withValues(alpha: 0.85),
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(x + 3, topY + 1));
     }
   }
 
@@ -645,14 +990,14 @@ class _SongMixTimelinePainter extends CustomPainter {
     final h = bottom - top;
     final outPath = Path();
     final inPath = Path();
-    const steps = 20;
+    final steps = math.max(1, adaptiveInCurve.length - 1);
     var started = false;
     for (var i = 0; i <= steps; i++) {
       final t = i / steps;
       final x = startX + t * span;
       if (x < -8 || x > clipWidth + 8) continue;
       final outY = bottom - BlendoverCurve.outgoingGain(t) * h;
-      final inY = bottom - BlendoverCurve.incomingGain(t) * h;
+      final inY = bottom - adaptiveInCurve[i] * h;
       if (!started) {
         outPath.moveTo(x, outY);
         inPath.moveTo(x, inY);
@@ -674,9 +1019,9 @@ class _SongMixTimelinePainter extends CustomPainter {
     canvas.drawPath(
       inPath,
       Paint()
-        ..color = palette.accent.withValues(alpha: 0.92)
+        ..color = palette.accent.withValues(alpha: 0.94)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
+        ..strokeWidth = 1.6,
     );
   }
 
@@ -716,5 +1061,18 @@ class _SongMixTimelinePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _SongMixTimelinePainter oldDelegate) => true;
+  bool shouldRepaint(covariant _SongMixTimelinePainter old) {
+    return old.smoothPosMs != smoothPosMs ||
+        old.visibleWindowMs != visibleWindowMs ||
+        old.currentGeom != currentGeom ||
+        old.nextGeom != nextGeom ||
+        old.adaptiveInCurve != adaptiveInCurve ||
+        old.triggerMs != triggerMs ||
+        old.blendMs != blendMs ||
+        old.isBlending != isBlending ||
+        old.isBeatAware != isBeatAware ||
+        old.hasCurrentTrack != hasCurrentTrack ||
+        old.hasNextTrack != hasNextTrack ||
+        old.palette != palette;
+  }
 }

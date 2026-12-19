@@ -148,5 +148,83 @@ void main() {
       expect(plan.blendDurationMs, 1500); // Safe minimum floor
       expect(plan.triggerPositionMs, 198500);
     });
+
+    test('computeAdaptiveIncomingGain matches equal-power when outgoing stays loud', () {
+      final loud = TrackAnalysis(
+        trackId: 'loud',
+        fileMtimeMs: 1,
+        durationMs: 10000,
+        bpm: 120,
+        beatStartMs: 0,
+        beatEndMs: 10000,
+        bassBins: Uint8List.fromList(List<int>.filled(40, 220)),
+        vocalBins: Uint8List.fromList(List<int>.filled(40, 200)),
+        instrumentBins: Uint8List.fromList(List<int>.filled(40, 180)),
+        beatTimesMs: const [],
+      );
+
+      for (final t in [0.0, 0.25, 0.5, 0.75, 1.0]) {
+        final adaptive = BlendoverCurve.computeAdaptiveIncomingGain(
+          t: t,
+          outgoingAnalysis: loud,
+          outgoingPosMs: (t * 10000).round(),
+        );
+        expect(adaptive, closeTo(BlendoverCurve.incomingGain(t), 0.02));
+      }
+    });
+
+    test('computeAdaptiveIncomingGain ramps faster when outgoing bassdrum stops', () {
+      final bass = Uint8List.fromList(
+        List<int>.generate(100, (i) => i < 80 ? 220 : 18),
+      );
+      final vocal = Uint8List.fromList(
+        List<int>.generate(100, (i) => i < 80 ? 180 : 25),
+      );
+      final inst = Uint8List.fromList(
+        List<int>.generate(100, (i) => i < 80 ? 150 : 20),
+      );
+      final fading = TrackAnalysis(
+        trackId: 'fade',
+        fileMtimeMs: 1,
+        durationMs: 100000,
+        bpm: 120,
+        beatStartMs: 0,
+        beatEndMs: 80000,
+        bassBins: bass,
+        vocalBins: vocal,
+        instrumentBins: inst,
+        beatTimesMs: const [],
+      );
+
+      expect(
+        BlendoverCurve.computeAdaptiveIncomingGain(
+          t: 0.0,
+          outgoingAnalysis: fading,
+          outgoingPosMs: 80000,
+        ),
+        0.0,
+      );
+
+      final at20pct = BlendoverCurve.computeAdaptiveIncomingGain(
+        t: 0.2,
+        outgoingAnalysis: fading,
+        outgoingPosMs: 84000,
+      );
+      final baselineAt20pct = BlendoverCurve.incomingGain(0.2);
+      expect(baselineAt20pct, lessThan(0.35));
+      expect(at20pct, greaterThan(0.85));
+
+      final curve = BlendoverCurve.buildAdaptiveIncomingCurve(
+        steps: 32,
+        triggerMs: 80000,
+        blendDurationMs: 20000,
+        outgoingAnalysis: fading,
+      );
+      expect(curve.first, 0.0);
+      expect(curve.last, 1.0);
+      for (var i = 1; i < curve.length; i++) {
+        expect(curve[i], greaterThanOrEqualTo(curve[i - 1]));
+      }
+    });
   });
 }

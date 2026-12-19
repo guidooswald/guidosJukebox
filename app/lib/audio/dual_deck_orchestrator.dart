@@ -55,6 +55,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
   bool _transitionActive = false;
   DateTime? _transitionStartedAt;
   int _activeBlendDurationMs = 6000;
+  double _peakAdaptiveInGain = 0.0;
+  double? _outgoingRefEnergy;
   DeckSlot _outgoingSlot = DeckSlot.deckA;
   DeckSlot _incomingSlot = DeckSlot.deckB;
   String? _currentRequestedByGuestId;
@@ -653,6 +655,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _activeBlendDurationMs = isManualSkip
         ? math.max(500, math.min(plan.blendDurationMs, baseBlendMs))
         : math.max(500, plan.blendDurationMs);
+    _peakAdaptiveInGain = 0.0;
+    _outgoingRefEnergy = _snapshot.currentAnalysis != null
+        ? BlendoverCurve.referenceEnergy(_snapshot.currentAnalysis!)
+        : null;
 
     _outgoingSlot = outgoingSlot;
     _incomingSlot = incomingSlot;
@@ -714,7 +720,16 @@ class DualDeckOrchestrator extends ChangeNotifier {
       );
 
       final outGain = BlendoverCurve.outgoingGain(t) * outPre;
-      final inGain = BlendoverCurve.incomingGain(t) * inPre;
+      final rawIn = BlendoverCurve.computeAdaptiveIncomingGain(
+        t: t,
+        outgoingAnalysis: _snapshot.currentAnalysis,
+        outgoingPosMs: posMs,
+        cachedOutRefEnergy: _outgoingRefEnergy,
+      );
+      if (rawIn > _peakAdaptiveInGain) {
+        _peakAdaptiveInGain = rawIn;
+      }
+      final inGain = _peakAdaptiveInGain * inPre;
       audioEngine.setDeckVolume(_outgoingSlot, outGain);
       audioEngine.setDeckVolume(_incomingSlot, inGain);
 
@@ -952,6 +967,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _preloadedDurationMs = 0;
     _incomingLyrics = null;
     _preloadingNext = false;
+    _peakAdaptiveInGain = 0.0;
+    _outgoingRefEnergy = null;
   }
 
   @override
