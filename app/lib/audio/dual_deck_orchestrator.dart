@@ -8,6 +8,7 @@ import '../core/models/lyrics_data.dart';
 import '../core/models/playback_state.dart';
 import '../core/models/queue_entry.dart';
 import '../core/models/track.dart';
+import '../core/models/track_analysis.dart';
 import '../data/audio_file_validator.dart';
 import '../data/jukebox_database.dart';
 import '../domain/artwork_resolver.dart';
@@ -15,6 +16,7 @@ import '../domain/lyrics_resolver.dart';
 import '../domain/queue_governance_engine.dart';
 import 'blendover_curve.dart';
 import 'soloud_audio_engine.dart';
+import 'track_analyzer.dart';
 
 /// Coordinates Deck A <-> Deck B playback, dynamic equal-power blendovers, queue governance, and lyrics sync.
 class DualDeckOrchestrator extends ChangeNotifier {
@@ -24,6 +26,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     required this.queueEngine,
     required this.lyricsResolver,
     required this.artworkResolver,
+    required this.trackAnalyzer,
   });
 
   final JukeboxDatabase database;
@@ -31,6 +34,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
   final QueueGovernanceEngine queueEngine;
   final LyricsResolver lyricsResolver;
   final ArtworkResolver artworkResolver;
+  final TrackAnalyzer trackAnalyzer;
 
   PlaybackSnapshot _snapshot = const PlaybackSnapshot();
   PlaybackSnapshot get snapshot => _snapshot;
@@ -50,10 +54,15 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
   bool _transitionActive = false;
   DateTime? _transitionStartedAt;
+  int _activeBlendDurationMs = 6000;
   DeckSlot _outgoingSlot = DeckSlot.deckA;
   DeckSlot _incomingSlot = DeckSlot.deckB;
+  String? _currentRequestedByGuestId;
   String? _incomingRequestedBy;
+  String? _incomingRequestedByGuestId;
   LyricsData? _incomingLyrics;
+  Track? _autoDjPreviewTrack;
+  int _analysisGen = 0;
 
   String? _hostPinCode;
   final StreamController<String> _events = StreamController<String>.broadcast();
@@ -69,6 +78,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
   void _loadSettingsFromDb() {
     final vol = double.tryParse(database.getSetting('volume') ?? '');
     final blendSec = double.tryParse(database.getSetting('blend_sec') ?? '');
+    final beatDet = database.getSetting('beat_detection');
     final eqSweep = database.getSetting('eq_sweep');
     final autoDj = database.getSetting('auto_dj');
     final onlineLyrics = database.getSetting('online_lyrics');
@@ -84,6 +94,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _snapshot = _snapshot.copyWith(
       volume: vol ?? 0.85,
       blendDurationSec: blendSec ?? 6.0,
+      beatDetectionEnabled: beatDet != 'false',
       eqSweepEnabled: eqSweep != 'false',
       autoDjEnabled: autoDj != 'false',
       onlineLyricsEnabled: onlineLyrics != 'false',
@@ -106,21 +117,53 @@ class DualDeckOrchestrator extends ChangeNotifier {
     if (_preloadedTrack?.id == track.id) {
       _clearPreload();
     }
-    _snapshot = _snapshot.copyWith(
-      queue: queueEngine.entries,
-      nextTrack: queueEngine.entries.isNotEmpty
-          ? queueEngine.entries.first.track
-          : null,
-      clearNextTrack: queueEngine.entries.isEmpty,
-    );
+    if (_autoDjPreviewTrack?.id == track.id) {
+      _autoDjPreviewTrack = null;
+    }
+    _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+    _syncNextTrackPreview(notify: false);
     libraryVersionNotifier.value++;
     noticeNotifier.value = 'Removed unplayable track "${track.title}"';
     notifyListeners();
     _events.add('queue_updated');
   }
 
+  /// Renames a guest across all queued songs and active/incoming decks.
+  int renameGuest({required String guestId, required String newName}) {
+    final cleaned = newName.trim();
+    if (cleaned.isEmpty || guestId.trim().isEmpty) return 0;
+    final capped = cleaned.length > 24 ? cleaned.substring(0, 24) : cleaned;
+
+    final updatedCount = queueEngine.renameGuest(
+      guestId: guestId,
+      newName: capped,
+    );
+    var changed = updatedCount > 0;
+
+    if (_currentRequestedByGuestId == guestId &&
+        _snapshot.currentRequestedBy != capped) {
+      _snapshot = _snapshot.copyWith(currentRequestedBy: capped);
+      changed = true;
+    }
+    if (_incomingRequestedByGuestId == guestId &&
+        _incomingRequestedBy != capped) {
+      _incomingRequestedBy = capped;
+      changed = true;
+    }
+    if (changed) {
+      _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      notifyListeners();
+      _events.add('queue_updated');
+    }
+    return updatedCount;
+  }
+
   /// Plays a specific track immediately (using smooth blendover if something is already playing).
-  Future<void> playTrackNow(Track track, {String requestedBy = 'Kiosk'}) async {
+  Future<void> playTrackNow(
+    Track track, {
+    String requestedBy = 'Kiosk',
+    String? requestedByGuestId,
+  }) async {
     if (!AudioFileValidator.isPlayableAudioFile(File(track.filePath))) {
       _evictUnplayableTrack(track);
       return;
@@ -128,7 +171,12 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
     if (_snapshot.currentTrack != null &&
         (_snapshot.isPlaying || _transitionActive)) {
-      await _blendIntoTrack(track, requestedBy: requestedBy);
+      await _blendIntoTrack(
+        track,
+        requestedBy: requestedBy,
+        requestedByGuestId: requestedByGuestId,
+        isManualSkip: true,
+      );
       return;
     }
 
@@ -152,6 +200,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
     queueEngine.markTrackPlayed(track.id);
     database.recordPlayHistory(trackId: track.id, guestName: requestedBy);
+    _currentRequestedByGuestId = requestedByGuestId;
+    if (_autoDjPreviewTrack?.id == track.id) {
+      _autoDjPreviewTrack = null;
+    }
 
     _snapshot = _snapshot.copyWith(
       activeDeck: slot,
@@ -165,17 +217,28 @@ class DualDeckOrchestrator extends ChangeNotifier {
       clearNextTrack: true,
       clearCurrentLyrics: true,
       clearIncomingLyrics: true,
+      clearCurrentAnalysis: true,
+      clearNextAnalysis: true,
+      clearBlendoverPlan: true,
       queue: queueEngine.entries,
     );
     _clearPreload();
     _loadLyricsOffsetForTrack(track.id);
     positionNotifier.value = track.fadeInCueMs;
     blendProgressNotifier.value = 0.0;
+    _syncNextTrackPreview(notify: false);
+    _recomputeBlendoverPlan();
     notifyListeners();
     _events.add('track_changed');
 
-    unawaited(_resolveAndAttachCurrentLyrics(track, actualDurationMs: effectiveDuration));
+    unawaited(
+      _resolveAndAttachCurrentLyrics(
+        track,
+        actualDurationMs: effectiveDuration,
+      ),
+    );
     unawaited(_resolveAndAttachArtwork(track));
+    unawaited(_ensureAnalysisForCurrentAndNext());
   }
 
   void _loadLyricsOffsetForTrack(String trackId) {
@@ -248,7 +311,11 @@ class DualDeckOrchestrator extends ChangeNotifier {
   }) async {
     // If completely idle, start playing right away for instant jukebox gratification.
     if (_snapshot.currentTrack == null && queueEngine.entries.isEmpty) {
-      await playTrackNow(track, requestedBy: guestName);
+      await playTrackNow(
+        track,
+        requestedBy: guestName,
+        requestedByGuestId: guestId,
+      );
       return EnqueueResult.accepted(
         QueueEntry(
           id: 'now_${track.id}',
@@ -271,15 +338,11 @@ class DualDeckOrchestrator extends ChangeNotifier {
       bypassCooldown: bypassCooldown || _snapshot.hostPinUnlocked,
     );
     if (result.accepted) {
-      _snapshot = _snapshot.copyWith(
-        queue: queueEngine.entries,
-        nextTrack: queueEngine.entries.isNotEmpty
-            ? queueEngine.entries.first.track
-            : null,
-        clearNextTrack: queueEngine.entries.isEmpty,
-      );
+      _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _syncNextTrackPreview(notify: false);
       notifyListeners();
       _events.add('queue_updated');
+      unawaited(_ensureAnalysisForCurrentAndNext());
     }
     return result;
   }
@@ -287,15 +350,11 @@ class DualDeckOrchestrator extends ChangeNotifier {
   bool toggleVote({required String entryId, required String guestId}) {
     final ok = queueEngine.toggleVote(entryId: entryId, guestId: guestId);
     if (ok) {
-      _snapshot = _snapshot.copyWith(
-        queue: queueEngine.entries,
-        nextTrack: queueEngine.entries.isNotEmpty
-            ? queueEngine.entries.first.track
-            : null,
-        clearNextTrack: queueEngine.entries.isEmpty,
-      );
+      _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _syncNextTrackPreview(notify: false);
       notifyListeners();
       _events.add('queue_updated');
+      unawaited(_ensureAnalysisForCurrentAndNext());
     }
     return ok;
   }
@@ -303,15 +362,11 @@ class DualDeckOrchestrator extends ChangeNotifier {
   bool removeQueueEntry(String entryId) {
     final ok = queueEngine.removeEntry(entryId);
     if (ok) {
-      _snapshot = _snapshot.copyWith(
-        queue: queueEngine.entries,
-        nextTrack: queueEngine.entries.isNotEmpty
-            ? queueEngine.entries.first.track
-            : null,
-        clearNextTrack: queueEngine.entries.isEmpty,
-      );
+      _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _syncNextTrackPreview(notify: false);
       notifyListeners();
       _events.add('queue_updated');
+      unawaited(_ensureAnalysisForCurrentAndNext());
     }
     return ok;
   }
@@ -350,6 +405,14 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final s = seconds.clamp(2.0, 12.0);
     database.setSetting('blend_sec', s.toStringAsFixed(1));
     _snapshot = _snapshot.copyWith(blendDurationSec: s);
+    _recomputeBlendoverPlan();
+    notifyListeners();
+  }
+
+  void setBeatDetectionEnabled(bool enabled) {
+    database.setSetting('beat_detection', enabled.toString());
+    _snapshot = _snapshot.copyWith(beatDetectionEnabled: enabled);
+    _recomputeBlendoverPlan();
     notifyListeners();
   }
 
@@ -362,7 +425,14 @@ class DualDeckOrchestrator extends ChangeNotifier {
   void setAutoDjEnabled(bool enabled) {
     database.setSetting('auto_dj', enabled.toString());
     _snapshot = _snapshot.copyWith(autoDjEnabled: enabled);
+    if (!enabled) {
+      _autoDjPreviewTrack = null;
+    }
+    _syncNextTrackPreview(notify: false);
     notifyListeners();
+    if (enabled) {
+      unawaited(_ensureAnalysisForCurrentAndNext());
+    }
   }
 
   void setOnlineLyricsEnabled(bool enabled) {
@@ -438,19 +508,45 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
     var skippedCurrent = false;
     for (var attempt = 0; attempt < 5; attempt++) {
-      final nextEntry = queueEngine.popNext(
-        library: database.getAllTracks(limit: 1000),
-        autoDjEnabled: _snapshot.autoDjEnabled,
-        excludeTrackId: _snapshot.currentTrack?.id,
-      );
+      QueueEntry? nextEntry;
+      if (queueEngine.entries.isEmpty &&
+          _snapshot.autoDjEnabled &&
+          _autoDjPreviewTrack != null &&
+          _autoDjPreviewTrack!.id != _snapshot.currentTrack?.id) {
+        final preview = _autoDjPreviewTrack!;
+        _autoDjPreviewTrack = null;
+        queueEngine.markTrackPlayed(preview.id);
+        nextEntry = QueueEntry(
+          id: 'autodj_preview_${preview.id}',
+          track: preview,
+          guestId: 'auto_dj',
+          guestName: 'Auto-DJ',
+          roundIndex: queueEngine.currentRound,
+          voteScore: 0,
+          voterIds: const <String>{},
+          isAutoDj: true,
+          createdAtMs: DateTime.now().millisecondsSinceEpoch,
+        );
+      } else {
+        nextEntry = queueEngine.popNext(
+          library: database.getAllTracks(limit: 1000),
+          autoDjEnabled: _snapshot.autoDjEnabled,
+          excludeTrackId: _snapshot.currentTrack?.id,
+        );
+      }
 
       if (nextEntry == null) {
         if (manualSkip && _snapshot.currentTrack != null) {
           await audioEngine.stopAndClearDeck(_snapshot.activeDeck);
+          _currentRequestedByGuestId = null;
+          _autoDjPreviewTrack = null;
           _snapshot = _snapshot.copyWith(
             clearCurrentTrack: true,
             clearCurrentLyrics: true,
             clearNextTrack: true,
+            clearCurrentAnalysis: true,
+            clearNextAnalysis: true,
+            clearBlendoverPlan: true,
             isPlaying: false,
             positionMs: 0,
             durationMs: 0,
@@ -483,15 +579,21 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
       _events.add('queue_updated');
 
-      final requestedBy =
-          nextEntry.isAutoDj ? 'Auto-DJ' : nextEntry.guestName;
+      final requestedBy = nextEntry.isAutoDj ? 'Auto-DJ' : nextEntry.guestName;
+      final requestedByGuestId = nextEntry.isAutoDj ? null : nextEntry.guestId;
       if (_snapshot.currentTrack == null) {
-        await playTrackNow(nextEntry.track, requestedBy: requestedBy);
+        await playTrackNow(
+          nextEntry.track,
+          requestedBy: requestedBy,
+          requestedByGuestId: requestedByGuestId,
+        );
         if (_snapshot.currentTrack != null) return;
       } else {
         final started = await _blendIntoTrack(
           nextEntry.track,
           requestedBy: requestedBy,
+          requestedByGuestId: requestedByGuestId,
+          isManualSkip: manualSkip,
         );
         if (started) return;
       }
@@ -501,6 +603,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
   Future<bool> _blendIntoTrack(
     Track incoming, {
     required String requestedBy,
+    String? requestedByGuestId,
+    bool isManualSkip = false,
   }) async {
     if (!AudioFileValidator.isPlayableAudioFile(File(incoming.filePath))) {
       _evictUnplayableTrack(incoming);
@@ -534,9 +638,26 @@ class DualDeckOrchestrator extends ChangeNotifier {
       loadedDurationMs = math.max(0, incoming.durationMs);
     }
 
+    final baseBlendMs = (_snapshot.blendDurationSec * 1000).round();
+    final incomingAnalysis = _snapshot.nextAnalysis?.trackId == incoming.id
+        ? _snapshot.nextAnalysis
+        : null;
+    final plan = BlendoverCurve.computeBeatAwarePlan(
+      outgoingDurationMs: _snapshot.durationMs,
+      baseBlendMs: baseBlendMs,
+      beatDetectionEnabled: _snapshot.beatDetectionEnabled,
+      fadeOutCueMs: _snapshot.currentTrack?.fadeOutCueMs,
+      outgoingAnalysis: _snapshot.currentAnalysis,
+      incomingAnalysis: incomingAnalysis,
+    );
+    _activeBlendDurationMs = isManualSkip
+        ? math.max(500, math.min(plan.blendDurationMs, baseBlendMs))
+        : math.max(500, plan.blendDurationMs);
+
     _outgoingSlot = outgoingSlot;
     _incomingSlot = incomingSlot;
     _incomingRequestedBy = requestedBy;
+    _incomingRequestedByGuestId = requestedByGuestId;
     _preloadedTrack = incoming;
     _preloadedDurationMs = loadedDurationMs;
     _preloadedSlot = incomingSlot;
@@ -564,10 +685,12 @@ class DualDeckOrchestrator extends ChangeNotifier {
       blendProgress: 0.0,
       nextTrack: incoming,
       incomingLyrics: _incomingLyrics,
+      blendoverPlan: plan,
     );
     blendProgressNotifier.value = 0.0;
     notifyListeners();
     _events.add('transition_started');
+    unawaited(_ensureAnalysisForCurrentAndNext());
     return true;
   }
 
@@ -580,11 +703,12 @@ class DualDeckOrchestrator extends ChangeNotifier {
     if (_transitionActive && _transitionStartedAt != null) {
       final elapsedMs =
           DateTime.now().difference(_transitionStartedAt!).inMilliseconds;
-      final totalBlendMs = (_snapshot.blendDurationSec * 1000).round();
-      final t = (elapsedMs / math.max(500, totalBlendMs)).clamp(0.0, 1.0);
+      final t = (elapsedMs / math.max(500, _activeBlendDurationMs))
+          .clamp(0.0, 1.0);
 
-      final outPre =
-          BlendoverCurve.linearPreGainFromDb(_snapshot.currentTrack!.replayGainDb);
+      final outPre = BlendoverCurve.linearPreGainFromDb(
+        _snapshot.currentTrack!.replayGainDb,
+      );
       final inPre = BlendoverCurve.linearPreGainFromDb(
         _preloadedTrack?.replayGainDb ?? 0.0,
       );
@@ -611,17 +735,22 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _snapshot = _snapshot.copyWith(positionMs: posMs);
     positionNotifier.value = posMs;
 
-    final blendMs = (_snapshot.blendDurationSec * 1000).round();
-    final triggerMs = BlendoverCurve.computeTriggerPositionMs(
-      durationMs: durMs,
-      blendDurationMs: blendMs,
-      fadeOutCueMs: _snapshot.currentTrack?.fadeOutCueMs,
-    );
+    final plan = _snapshot.blendoverPlan ??
+        BlendoverCurve.computeBeatAwarePlan(
+          outgoingDurationMs: durMs,
+          baseBlendMs: (_snapshot.blendDurationSec * 1000).round(),
+          beatDetectionEnabled: _snapshot.beatDetectionEnabled,
+          fadeOutCueMs: _snapshot.currentTrack?.fadeOutCueMs,
+          outgoingAnalysis: _snapshot.currentAnalysis,
+          incomingAnalysis: _snapshot.nextAnalysis,
+        );
+    final triggerMs = plan.triggerPositionMs;
+    final preloadLeadMs = math.max(15000, plan.blendDurationMs + 5000);
 
-    // Preload upcoming track ~15s before blend trigger
+    // Preload upcoming track before blend trigger
     if (!_preloadingNext &&
         durMs > 0 &&
-        posMs >= math.max(0, triggerMs - 15000)) {
+        posMs >= math.max(0, triggerMs - preloadLeadMs)) {
       _preloadNextCandidate();
     }
 
@@ -634,8 +763,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
   }
 
   void _preloadNextCandidate() {
-    if (queueEngine.entries.isEmpty) return;
-    final next = queueEngine.entries.first.track;
+    final next = queueEngine.entries.isNotEmpty
+        ? queueEngine.entries.first.track
+        : _autoDjPreviewTrack;
+    if (next == null) return;
     if (_preloadedTrack?.id == next.id) return;
 
     _preloadingNext = true;
@@ -670,24 +801,33 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final promotedDuration = _preloadedDurationMs;
     final promotedLyrics = _incomingLyrics;
     final promotedGuest = _incomingRequestedBy ?? 'Auto-DJ';
+    final promotedGuestId = _incomingRequestedByGuestId;
+    final promotedAnalysis =
+        (promotedTrack != null && _snapshot.nextAnalysis?.trackId == promotedTrack.id)
+            ? _snapshot.nextAnalysis
+            : null;
 
     await audioEngine.stopAndClearDeck(finishedOutgoing);
 
-    final nextUp =
-        queueEngine.entries.isNotEmpty ? queueEngine.entries.first.track : null;
+    _currentRequestedByGuestId = promotedGuestId;
+    _incomingRequestedByGuestId = null;
+    if (_autoDjPreviewTrack?.id == promotedTrack?.id) {
+      _autoDjPreviewTrack = null;
+    }
 
     _snapshot = _snapshot.copyWith(
       activeDeck: _incomingSlot,
       currentTrack: promotedTrack,
       currentRequestedBy: promotedGuest,
-      nextTrack: nextUp,
-      clearNextTrack: nextUp == null,
       positionMs: audioEngine.getDeckPositionMs(_incomingSlot),
       durationMs: promotedDuration,
       isBlending: false,
       blendProgress: 0.0,
       currentLyrics: promotedLyrics,
       clearIncomingLyrics: true,
+      currentAnalysis: promotedAnalysis,
+      clearCurrentAnalysis: promotedAnalysis == null,
+      clearNextAnalysis: true,
       queue: queueEngine.entries,
     );
     _clearPreload();
@@ -696,10 +836,114 @@ class DualDeckOrchestrator extends ChangeNotifier {
     } else {
       lyricsOffsetNotifier.value = 0;
     }
+    _syncNextTrackPreview(notify: false);
+    _recomputeBlendoverPlan();
     positionNotifier.value = _snapshot.positionMs;
     blendProgressNotifier.value = 0.0;
     notifyListeners();
     _events.add('track_changed');
+    unawaited(_ensureAnalysisForCurrentAndNext());
+  }
+
+  void _syncNextTrackPreview({bool notify = true}) {
+    Track? next;
+    if (queueEngine.entries.isNotEmpty) {
+      next = queueEngine.entries.first.track;
+      _autoDjPreviewTrack = null;
+    } else if (_snapshot.autoDjEnabled && _snapshot.currentTrack != null) {
+      if (_autoDjPreviewTrack != null &&
+          _autoDjPreviewTrack!.id != _snapshot.currentTrack!.id &&
+          AudioFileValidator.isPlayableAudioFile(
+            File(_autoDjPreviewTrack!.filePath),
+          )) {
+        next = _autoDjPreviewTrack;
+      } else {
+        final library = database.getAllTracks(limit: 1000);
+        final candidates = library
+            .where((t) => t.id != _snapshot.currentTrack!.id)
+            .toList();
+        if (candidates.isNotEmpty) {
+          final pick = candidates[math.Random().nextInt(candidates.length)];
+          _autoDjPreviewTrack = pick;
+          next = pick;
+        }
+      }
+    } else {
+      _autoDjPreviewTrack = null;
+    }
+
+    final changedNextId = _snapshot.nextTrack?.id != next?.id;
+    _snapshot = _snapshot.copyWith(
+      nextTrack: next,
+      clearNextTrack: next == null,
+      clearNextAnalysis: changedNextId,
+    );
+    _recomputeBlendoverPlan();
+    if (notify) {
+      notifyListeners();
+    }
+  }
+
+  void _recomputeBlendoverPlan() {
+    if (_snapshot.currentTrack == null || _snapshot.durationMs <= 0) {
+      _snapshot = _snapshot.copyWith(clearBlendoverPlan: true);
+      return;
+    }
+    final plan = BlendoverCurve.computeBeatAwarePlan(
+      outgoingDurationMs: _snapshot.durationMs,
+      baseBlendMs: (_snapshot.blendDurationSec * 1000).round(),
+      beatDetectionEnabled: _snapshot.beatDetectionEnabled,
+      fadeOutCueMs: _snapshot.currentTrack?.fadeOutCueMs,
+      outgoingAnalysis: _snapshot.currentAnalysis,
+      incomingAnalysis: _snapshot.nextAnalysis,
+    );
+    _snapshot = _snapshot.copyWith(blendoverPlan: plan);
+  }
+
+  Future<void> _ensureAnalysisForCurrentAndNext() async {
+    final gen = ++_analysisGen;
+    final current = _snapshot.currentTrack;
+    final next = _snapshot.nextTrack;
+    final currentDur = _snapshot.durationMs;
+
+    final needCurrent =
+        current != null && _snapshot.currentAnalysis?.trackId != current.id;
+    final needNext = next != null && _snapshot.nextAnalysis?.trackId != next.id;
+    if (!needCurrent && !needNext) return;
+
+    final results = await Future.wait<TrackAnalysis?>([
+      needCurrent
+          ? trackAnalyzer.analyzeTrack(current, knownDurationMs: currentDur)
+          : Future<TrackAnalysis?>.value(_snapshot.currentAnalysis),
+      needNext
+          ? trackAnalyzer.analyzeTrack(next)
+          : Future<TrackAnalysis?>.value(_snapshot.nextAnalysis),
+    ]);
+
+    if (gen != _analysisGen) return;
+
+    var changed = false;
+    final curRes = results[0];
+    final nextRes = results[1];
+    if (current != null &&
+        _snapshot.currentTrack?.id == current.id &&
+        curRes != null &&
+        _snapshot.currentAnalysis?.trackId != curRes.trackId) {
+      _snapshot = _snapshot.copyWith(currentAnalysis: curRes);
+      changed = true;
+    }
+    if (next != null &&
+        _snapshot.nextTrack?.id == next.id &&
+        nextRes != null &&
+        _snapshot.nextAnalysis?.trackId != nextRes.trackId) {
+      _snapshot = _snapshot.copyWith(nextAnalysis: nextRes);
+      changed = true;
+    }
+
+    if (changed) {
+      _recomputeBlendoverPlan();
+      notifyListeners();
+    }
   }
 
   void _clearPreload() {

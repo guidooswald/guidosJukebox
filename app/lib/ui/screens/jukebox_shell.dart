@@ -21,6 +21,7 @@ import '../widgets/host_pin_dialog.dart';
 import '../widgets/lyrics_panel.dart';
 import '../widgets/qr_join_dialog.dart';
 import '../widgets/smart_marquee_text.dart';
+import '../widgets/song_mix_timeline.dart';
 import '../widgets/track_metadata_dialog.dart';
 
 /// Main Jukebox Shell: Split Kiosk View + Party Stage Fullscreen Mode.
@@ -858,7 +859,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                 colorScheme: snap.activeColorScheme,
                 isPlaying: snap.isPlaying,
                 onTap: widget.orchestrator.cycleVisualizerColorScheme,
-                height: 165,
+                height: 145,
               ),
             ],
             const SizedBox(height: 16),
@@ -937,49 +938,60 @@ class _JukeboxShellState extends State<JukeboxShell> {
             ),
           ],
           const SizedBox(height: 14),
+          SongMixTimeline(
+            positionListenable: widget.orchestrator.positionNotifier,
+            blendProgressListenable: widget.orchestrator.blendProgressNotifier,
+            currentTrack: track,
+            nextTrack: nextUpTrack,
+            currentAnalysis: snap.currentAnalysis,
+            nextAnalysis: snap.nextAnalysis,
+            blendoverPlan: snap.blendoverPlan,
+            durationMs: snap.durationMs > 0 ? snap.durationMs : dur,
+            isPlaying: snap.isPlaying,
+            isBlending: snap.isBlending,
+            onSeek: track == null
+                ? null
+                : (posMs) => widget.orchestrator.seekTo(posMs),
+          ),
+          const SizedBox(height: 6),
           ValueListenableBuilder<int>(
             valueListenable: widget.orchestrator.positionNotifier,
             builder: (context, posMs, _) {
-              final clampedPos = posMs.clamp(0, dur);
-              return Column(
+              final plan = snap.blendoverPlan;
+              final blendText = plan != null
+                  ? (plan.isBeatAware
+                      ? 'Beat-Safe Blend: ${(plan.blendDurationMs / 1000).toStringAsFixed(1)}s (Base ${snap.blendDurationSec.toStringAsFixed(1)}s)'
+                      : 'Blend: ${(plan.blendDurationMs / 1000).toStringAsFixed(1)}s Equal-Power')
+                  : 'Blend: ${snap.blendDurationSec.toStringAsFixed(1)}s Equal-Power';
+              return Row(
                 children: [
-                  Slider(
-                    value: clampedPos.toDouble(),
-                    min: 0,
-                    max: dur.toDouble(),
-                    onChanged: track == null
-                        ? null
-                        : (v) => widget.orchestrator.seekTo(v.round()),
+                  Text(
+                    _formatDuration(posMs),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: pal.textSecondary,
+                    ),
                   ),
-                  Row(
-                    children: [
-                      Text(
-                        _formatDuration(posMs),
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          color: pal.textSecondary,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        'Blend: ${snap.blendDurationSec.toStringAsFixed(1)}s Equal-Power',
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11.5,
-                          color: pal.textMuted,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        _formatDuration(snap.durationMs),
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          color: pal.textSecondary,
-                        ),
-                      ),
-                    ],
+                  const Spacer(),
+                  Text(
+                    blendText,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11.5,
+                      color: (plan?.isBeatAware ?? false)
+                          ? pal.accent
+                          : pal.textMuted,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    _formatDuration(snap.durationMs),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: pal.textSecondary,
+                    ),
                   ),
                 ],
               );

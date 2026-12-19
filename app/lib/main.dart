@@ -6,6 +6,8 @@ import 'package:path_provider/path_provider.dart';
 
 import 'audio/dual_deck_orchestrator.dart';
 import 'audio/soloud_audio_engine.dart';
+import 'audio/track_analyzer.dart';
+import 'package:flutter_soloud/flutter_soloud.dart';
 import 'data/jukebox_database.dart';
 import 'data/library_scanner.dart';
 import 'domain/artwork_resolver.dart';
@@ -40,6 +42,11 @@ Future<void> main() async {
     database: database,
     artworkDirectory: artworkDir,
   );
+  final trackAnalyzer = TrackAnalyzer(
+    database: database,
+    fallbackSampleReader: (filePath, bins) => SoLoud.instance
+        .readSamplesFromFile(filePath, bins, average: true),
+  );
 
   final orchestrator = DualDeckOrchestrator(
     database: database,
@@ -47,6 +54,7 @@ Future<void> main() async {
     queueEngine: queueEngine,
     lyricsResolver: lyricsResolver,
     artworkResolver: artworkResolver,
+    trackAnalyzer: trackAnalyzer,
   );
   await orchestrator.initialize();
 

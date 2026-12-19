@@ -103,5 +103,28 @@ void main() {
       expect(auto!.isAutoDj, isTrue);
       expect(auto.track.id, 't2');
     });
+
+    test('renameGuest updates all existing entries for that guest only', () {
+      final engine = QueueGovernanceEngine();
+      engine.enqueue(track: _track('t1', 'Song 1'), guestId: 'g1', guestName: 'Guest-1', nowMs: 100);
+      engine.enqueue(track: _track('t2', 'Song 2'), guestId: 'g2', guestName: 'Bob', nowMs: 200);
+      engine.enqueue(track: _track('t3', 'Song 3'), guestId: 'g1', guestName: 'Guest-1', nowMs: 300);
+
+      final updated = engine.renameGuest(guestId: 'g1', newName: 'Alice');
+      expect(updated, 2);
+
+      final namesByTrack = {for (final e in engine.entries) e.track.id: e.guestName};
+      expect(namesByTrack['t1'], 'Alice');
+      expect(namesByTrack['t2'], 'Bob');
+      expect(namesByTrack['t3'], 'Alice');
+
+      // Enqueueing a new track with an updated name also syncs older entries.
+      engine.enqueue(track: _track('t4', 'Song 4'), guestId: 'g1', guestName: 'Alicia', nowMs: 400);
+      final synced = {for (final e in engine.entries) e.track.id: e.guestName};
+      expect(synced['t1'], 'Alicia');
+      expect(synced['t3'], 'Alicia');
+      expect(synced['t4'], 'Alicia');
+      expect(synced['t2'], 'Bob');
+    });
   });
 }

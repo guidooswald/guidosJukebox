@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/models/lyrics_data.dart';
 import '../core/models/track.dart';
+import '../core/models/track_analysis.dart';
 import 'audio_file_validator.dart';
 
 /// Local SQLite + FTS5 persistence repository for tracks, lyrics, history, and settings.
@@ -93,6 +95,22 @@ class JukeboxDatabase {
       CREATE TABLE IF NOT EXISTS app_settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+      );
+    ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS track_analysis (
+        track_id TEXT PRIMARY KEY,
+        file_mtime_ms INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        bin_duration_ms INTEGER NOT NULL,
+        bpm REAL NOT NULL,
+        beat_start_ms INTEGER NOT NULL,
+        beat_end_ms INTEGER NOT NULL,
+        bass_bins BLOB NOT NULL,
+        vocal_bins BLOB NOT NULL,
+        instrument_bins BLOB NOT NULL,
+        beats_json TEXT NOT NULL
       );
     ''');
   }
@@ -249,6 +267,7 @@ class JukeboxDatabase {
       _db.execute('DELETE FROM tracks WHERE id = ?;', [trackId]);
       _db.execute('DELETE FROM tracks_fts WHERE track_id = ?;', [trackId]);
       _db.execute('DELETE FROM lyrics_cache WHERE track_id = ?;', [trackId]);
+      _db.execute('DELETE FROM track_analysis WHERE track_id = ?;', [trackId]);
       _db.execute('COMMIT;');
     } catch (_) {
       _db.execute('ROLLBACK;');
@@ -276,14 +295,18 @@ class JukeboxDatabase {
       final delFts = _db.prepare('DELETE FROM tracks_fts WHERE track_id = ?;');
       final delLyrics =
           _db.prepare('DELETE FROM lyrics_cache WHERE track_id = ?;');
+      final delAnalysis =
+          _db.prepare('DELETE FROM track_analysis WHERE track_id = ?;');
       for (final id in toDelete) {
         delTrack.execute([id]);
         delFts.execute([id]);
         delLyrics.execute([id]);
+        delAnalysis.execute([id]);
       }
       delTrack.close();
       delFts.close();
       delLyrics.close();
+      delAnalysis.close();
       _db.execute('COMMIT;');
     } catch (_) {
       _db.execute('ROLLBACK;');
@@ -388,6 +411,62 @@ class JukeboxDatabase {
       data.plainText,
       DateTime.now().millisecondsSinceEpoch,
     ]);
+  }
+
+  void saveTrackAnalysis(TrackAnalysis analysis) {
+    _db.execute('''
+      INSERT INTO track_analysis (
+        track_id, file_mtime_ms, duration_ms, bin_duration_ms,
+        bpm, beat_start_ms, beat_end_ms,
+        bass_bins, vocal_bins, instrument_bins, beats_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(track_id) DO UPDATE SET
+        file_mtime_ms = excluded.file_mtime_ms,
+        duration_ms = excluded.duration_ms,
+        bin_duration_ms = excluded.bin_duration_ms,
+        bpm = excluded.bpm,
+        beat_start_ms = excluded.beat_start_ms,
+        beat_end_ms = excluded.beat_end_ms,
+        bass_bins = excluded.bass_bins,
+        vocal_bins = excluded.vocal_bins,
+        instrument_bins = excluded.instrument_bins,
+        beats_json = excluded.beats_json;
+    ''', [
+      analysis.trackId,
+      analysis.fileMtimeMs,
+      analysis.durationMs,
+      analysis.binDurationMs,
+      analysis.bpm,
+      analysis.beatStartMs,
+      analysis.beatEndMs,
+      analysis.bassBins,
+      analysis.vocalBins,
+      analysis.instrumentBins,
+      jsonEncode(analysis.beatTimesMs),
+    ]);
+  }
+
+  TrackAnalysis? getTrackAnalysis(String trackId, int fileMtimeMs) {
+    final res = _db.select(
+      'SELECT * FROM track_analysis WHERE track_id = ? AND file_mtime_ms = ? LIMIT 1;',
+      [trackId, fileMtimeMs],
+    );
+    if (res.isEmpty) return null;
+    final row = res.first;
+    final beatsDecoded = jsonDecode(row['beats_json'] as String) as List<dynamic>;
+    return TrackAnalysis(
+      trackId: row['track_id'] as String,
+      fileMtimeMs: row['file_mtime_ms'] as int,
+      durationMs: row['duration_ms'] as int,
+      binDurationMs: row['bin_duration_ms'] as int,
+      bpm: (row['bpm'] as num).toDouble(),
+      beatStartMs: row['beat_start_ms'] as int,
+      beatEndMs: row['beat_end_ms'] as int,
+      bassBins: Uint8List.fromList(row['bass_bins'] as List<int>),
+      vocalBins: Uint8List.fromList(row['vocal_bins'] as List<int>),
+      instrumentBins: Uint8List.fromList(row['instrument_bins'] as List<int>),
+      beatTimesMs: beatsDecoded.map((e) => (e as num).toInt()).toList(),
+    );
   }
 
   void recordPlayHistory({

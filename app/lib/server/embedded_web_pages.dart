@@ -93,6 +93,19 @@ class EmbeddedWebPages {
       background: var(--raised); border: 1px solid var(--accent); color: var(--text);
       padding: 9px 14px; border-radius: 9px; font-size: 12.5px; display: none; z-index: 40;
     }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px; z-index: 60;
+    }
+    .modal-card {
+      width: 100%; max-width: 380px; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .modal-title { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+    .modal-sub { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.4; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
     .hidden { display: none; }
   </style>
 </head>
@@ -136,10 +149,22 @@ class EmbeddedWebPages {
     </section>
   </main>
   <div class="toast" id="toast"></div>
+  <div class="modal-backdrop hidden" id="nameModal" role="dialog" aria-modal="true" aria-labelledby="nameModalTitle">
+    <form class="modal-card" id="nameForm">
+      <h2 class="modal-title" id="nameModalTitle">What's your name?</h2>
+      <p class="modal-sub" id="nameModalSub">Your name appears next to songs you add to the jukebox queue.</p>
+      <input id="nameInput" class="search-input" style="margin-bottom:0;" type="text" maxlength="24" autocomplete="nickname" placeholder="e.g. Alex" />
+      <div class="modal-actions">
+        <button type="button" class="btn" id="nameCancelBtn">Skip</button>
+        <button type="submit" class="btn primary" id="nameSaveBtn">Join the Party</button>
+      </div>
+    </form>
+  </div>
 
   <script>
     const guestIdKey = 'gj_guest_id';
     const guestNameKey = 'gj_guest_name';
+    const guestNameSetKey = 'gj_guest_name_set';
     let guestId = localStorage.getItem(guestIdKey);
     if (!guestId) {
       guestId = 'g_' + Math.random().toString(36).slice(2, 10);
@@ -147,15 +172,75 @@ class EmbeddedWebPages {
     }
     let guestName = localStorage.getItem(guestNameKey) || 'Guest-' + guestId.slice(2, 6).toUpperCase();
     const guestBtn = document.getElementById('guestBtn');
+    const nameModal = document.getElementById('nameModal');
+    const nameForm = document.getElementById('nameForm');
+    const nameInput = document.getElementById('nameInput');
+    const nameModalTitle = document.getElementById('nameModalTitle');
+    const nameModalSub = document.getElementById('nameModalSub');
+    const nameCancelBtn = document.getElementById('nameCancelBtn');
+    const nameSaveBtn = document.getElementById('nameSaveBtn');
+    let isFirstNamePrompt = false;
     guestBtn.textContent = guestName;
-    guestBtn.onclick = () => {
-      const next = prompt('Enter your display name for the queue:', guestName);
-      if (next && next.trim()) {
-        guestName = next.trim().slice(0, 24);
+
+    function openNameModal(firstStart) {
+      isFirstNamePrompt = !!firstStart;
+      nameModalTitle.textContent = firstStart ? "Welcome! What's your name?" : 'Change Display Name';
+      nameModalSub.textContent = firstStart
+        ? 'Enter your name so everyone knows who queued each song.'
+        : 'Existing songs you added to the queue will update immediately.';
+      nameCancelBtn.textContent = firstStart ? 'Skip' : 'Cancel';
+      nameSaveBtn.textContent = firstStart ? 'Join the Party' : 'Save Name';
+      nameInput.value = firstStart && !localStorage.getItem(guestNameSetKey) ? '' : guestName;
+      nameModal.classList.remove('hidden');
+      setTimeout(() => nameInput.focus(), 40);
+    }
+
+    function closeNameModal() {
+      nameModal.classList.add('hidden');
+    }
+
+    guestBtn.onclick = () => openNameModal(false);
+    nameCancelBtn.onclick = () => {
+      if (isFirstNamePrompt) {
+        localStorage.setItem(guestNameSetKey, '1');
         localStorage.setItem(guestNameKey, guestName);
-        guestBtn.textContent = guestName;
       }
+      closeNameModal();
     };
+    nameModal.addEventListener('click', (ev) => {
+      if (ev.target === nameModal && !isFirstNamePrompt) closeNameModal();
+    });
+
+    nameForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const raw = nameInput.value.trim().slice(0, 24);
+      if (!raw) {
+        nameInput.focus();
+        return;
+      }
+      guestName = raw;
+      localStorage.setItem(guestNameKey, guestName);
+      localStorage.setItem(guestNameSetKey, '1');
+      guestBtn.textContent = guestName;
+      closeNameModal();
+      try {
+        const res = await fetch('/api/guest/name', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ guestId, guestName })
+        });
+        const data = await res.json();
+        const count = data.updatedCount || 0;
+        if (count > 0) {
+          showToast('Name updated — ' + count + ' queued song(s) updated');
+        } else {
+          showToast('Hi, ' + guestName + '!');
+        }
+      } catch (_) {
+        showToast('Saved locally as ' + guestName);
+      }
+      refreshState();
+    });
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -295,6 +380,9 @@ class EmbeddedWebPages {
 
     refreshState();
     connectWs();
+    if (!localStorage.getItem(guestNameSetKey)) {
+      openNameModal(true);
+    }
   </script>
 </body>
 </html>''';

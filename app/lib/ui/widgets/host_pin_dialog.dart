@@ -115,6 +115,15 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
+                      title: const Text('Beat-Aware Blendover'),
+                      subtitle: const Text(
+                        'Avoids mixing beat-on-beat and dynamically adjusts crossfade time (up to +100% max)',
+                      ),
+                      value: snap.beatDetectionEnabled,
+                      onChanged: widget.orchestrator.setBeatDetectionEnabled,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
                       title: const Text('Subtle Bass EQ Sweep'),
                       subtitle: const Text(
                         'Gently rolls off outgoing bass during final overlap',

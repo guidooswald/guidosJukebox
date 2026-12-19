@@ -1,6 +1,8 @@
+import '../../audio/blendover_curve.dart';
 import 'lyrics_data.dart';
 import 'queue_entry.dart';
 import 'track.dart';
+import 'track_analysis.dart';
 
 /// Active playback deck slot.
 enum DeckSlot { deckA, deckB }
@@ -42,6 +44,7 @@ class PlaybackSnapshot {
     this.blendProgress = 0.0,
     this.volume = 0.85,
     this.blendDurationSec = 6.0,
+    this.beatDetectionEnabled = true,
     this.eqSweepEnabled = true,
     this.autoDjEnabled = true,
     this.onlineLyricsEnabled = true,
@@ -53,6 +56,9 @@ class PlaybackSnapshot {
     this.hostPinUnlocked = true,
     this.currentLyrics,
     this.incomingLyrics,
+    this.currentAnalysis,
+    this.nextAnalysis,
+    this.blendoverPlan,
     this.queue = const [],
   });
 
@@ -67,6 +73,7 @@ class PlaybackSnapshot {
   final double blendProgress;
   final double volume;
   final double blendDurationSec;
+  final bool beatDetectionEnabled;
   final bool eqSweepEnabled;
   final bool autoDjEnabled;
   final bool onlineLyricsEnabled;
@@ -78,6 +85,9 @@ class PlaybackSnapshot {
   final bool hostPinUnlocked;
   final LyricsData? currentLyrics;
   final LyricsData? incomingLyrics;
+  final TrackAnalysis? currentAnalysis;
+  final TrackAnalysis? nextAnalysis;
+  final BlendoverPlan? blendoverPlan;
   final List<QueueEntry> queue;
 
   bool get canHostControl => !hostPinEnabled || hostPinUnlocked;
@@ -96,6 +106,7 @@ class PlaybackSnapshot {
     double? blendProgress,
     double? volume,
     double? blendDurationSec,
+    bool? beatDetectionEnabled,
     bool? eqSweepEnabled,
     bool? autoDjEnabled,
     bool? onlineLyricsEnabled,
@@ -109,6 +120,12 @@ class PlaybackSnapshot {
     bool clearCurrentLyrics = false,
     LyricsData? incomingLyrics,
     bool clearIncomingLyrics = false,
+    TrackAnalysis? currentAnalysis,
+    bool clearCurrentAnalysis = false,
+    TrackAnalysis? nextAnalysis,
+    bool clearNextAnalysis = false,
+    BlendoverPlan? blendoverPlan,
+    bool clearBlendoverPlan = false,
     List<QueueEntry>? queue,
   }) {
     return PlaybackSnapshot(
@@ -126,6 +143,7 @@ class PlaybackSnapshot {
       blendProgress: blendProgress ?? this.blendProgress,
       volume: volume ?? this.volume,
       blendDurationSec: blendDurationSec ?? this.blendDurationSec,
+      beatDetectionEnabled: beatDetectionEnabled ?? this.beatDetectionEnabled,
       eqSweepEnabled: eqSweepEnabled ?? this.eqSweepEnabled,
       autoDjEnabled: autoDjEnabled ?? this.autoDjEnabled,
       onlineLyricsEnabled: onlineLyricsEnabled ?? this.onlineLyricsEnabled,
@@ -139,6 +157,13 @@ class PlaybackSnapshot {
           clearCurrentLyrics ? null : (currentLyrics ?? this.currentLyrics),
       incomingLyrics:
           clearIncomingLyrics ? null : (incomingLyrics ?? this.incomingLyrics),
+      currentAnalysis: clearCurrentAnalysis
+          ? null
+          : (currentAnalysis ?? this.currentAnalysis),
+      nextAnalysis:
+          clearNextAnalysis ? null : (nextAnalysis ?? this.nextAnalysis),
+      blendoverPlan:
+          clearBlendoverPlan ? null : (blendoverPlan ?? this.blendoverPlan),
       queue: queue ?? this.queue,
     );
   }

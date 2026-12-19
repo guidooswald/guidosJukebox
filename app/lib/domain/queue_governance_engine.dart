@@ -94,8 +94,28 @@ class QueueGovernanceEngine {
     );
 
     _entries.add(entry);
+    renameGuest(guestId: guestId, newName: guestName);
     _sortEntries();
     return EnqueueResult.accepted(entry);
+  }
+
+  /// Renames all queued non-Auto-DJ entries belonging to [guestId].
+  /// Returns the number of entries whose display name changed.
+  int renameGuest({required String guestId, required String newName}) {
+    final cleaned = newName.trim();
+    if (cleaned.isEmpty || guestId.trim().isEmpty) return 0;
+    final capped = cleaned.length > 24 ? cleaned.substring(0, 24) : cleaned;
+    var updated = 0;
+    for (var i = 0; i < _entries.length; i++) {
+      final entry = _entries[i];
+      if (!entry.isAutoDj &&
+          entry.guestId == guestId &&
+          entry.guestName != capped) {
+        _entries[i] = entry.copyWith(guestName: capped);
+        updated++;
+      }
+    }
+    return updated;
   }
 
   /// Toggles an upvote for [entryId] from [guestId].

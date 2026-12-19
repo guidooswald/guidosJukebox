@@ -190,6 +190,25 @@ class LanServer {
       }
     }
 
+    if (req.method == 'POST' && path == 'api/guest/name') {
+      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final guestId = (body['guestId'] as String?)?.trim() ?? '';
+      final guestName = (body['guestName'] as String?)?.trim() ?? '';
+      if (guestId.isEmpty || guestName.isEmpty) {
+        return _jsonError(400, 'Missing guestId or guestName');
+      }
+      final capped = guestName.length > 24 ? guestName.substring(0, 24) : guestName;
+      final updatedCount = orchestrator.renameGuest(
+        guestId: guestId,
+        newName: capped,
+      );
+      return _jsonOk({
+        'ok': true,
+        'guestName': capped,
+        'updatedCount': updatedCount,
+      });
+    }
+
     if (req.method == 'POST' && path == 'api/upload') {
       return _handleUpload(req);
     }
