@@ -496,8 +496,11 @@ class _JukeboxShellState extends State<JukeboxShell> {
             onPressed: () {
               showDialog<void>(
                 context: context,
-                builder: (_) =>
-                    HostSettingsDialog(orchestrator: widget.orchestrator),
+                builder: (_) => HostSettingsDialog(
+                  orchestrator: widget.orchestrator,
+                  database: widget.database,
+                  scanner: widget.scanner,
+                ),
               );
             },
             icon: Icon(

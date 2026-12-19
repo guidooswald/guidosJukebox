@@ -271,7 +271,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
         ? widget.durationMs
         : (widget.currentAnalysis?.durationMs ?? 0);
     final plan = widget.blendoverPlan;
-    final blendMs = plan?.blendDurationMs ?? 6000;
+    final blendMs = plan?.blendDurationMs ?? 8000;
     final triggerMs = plan?.triggerPositionMs ??
         math.max(
           0,

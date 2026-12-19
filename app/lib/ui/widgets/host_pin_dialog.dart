@@ -1,16 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../audio/dual_deck_orchestrator.dart';
+import '../../data/jukebox_database.dart';
+import '../../data/library_scanner.dart';
 import '../core/jukebox_themes.dart';
+import 'database_maintenance_dialog.dart';
 
 /// Host Settings & PIN Administration Dialog.
 class HostSettingsDialog extends StatefulWidget {
   const HostSettingsDialog({
     super.key,
     required this.orchestrator,
+    required this.database,
+    required this.scanner,
   });
 
   final DualDeckOrchestrator orchestrator;
+  final JukeboxDatabase database;
+  final LibraryScanner scanner;
 
   @override
   State<HostSettingsDialog> createState() => _HostSettingsDialogState();
@@ -106,10 +113,10 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       ),
                     ),
                     Slider(
-                      value: snap.blendDurationSec,
+                      value: snap.blendDurationSec.clamp(2.0, 16.0),
                       min: 2.0,
-                      max: 12.0,
-                      divisions: 20,
+                      max: 16.0,
+                      divisions: 28,
                       label: '${snap.blendDurationSec.toStringAsFixed(1)}s',
                       onChanged: widget.orchestrator.setBlendDuration,
                     ),
@@ -157,6 +164,21 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       ),
                       value: snap.guestUploadsEnabled,
                       onChanged: widget.orchestrator.setGuestUploadsEnabled,
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        showDialog<void>(
+                          context: context,
+                          builder: (_) => DatabaseMaintenanceDialog(
+                            database: widget.database,
+                            scanner: widget.scanner,
+                            orchestrator: widget.orchestrator,
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.storage_outlined, size: 16),
+                      label: const Text('Database Maintenance...'),
                     ),
                     const Divider(height: 24),
                     Text(

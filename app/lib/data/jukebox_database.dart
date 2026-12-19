@@ -10,11 +10,43 @@ import '../core/models/track.dart';
 import '../core/models/track_analysis.dart';
 import 'audio_file_validator.dart';
 
+/// Snapshot of SQLite library, cache, format, and disk-usage statistics.
+class DatabaseStats {
+  const DatabaseStats({
+    required this.dbFilePath,
+    required this.dbSizeBytes,
+    required this.trackCount,
+    required this.ftsCount,
+    required this.lyricsCacheCount,
+    required this.playHistoryCount,
+    required this.trackAnalysisCount,
+    required this.tracksWithArtworkCount,
+    required this.artworkCacheFiles,
+    required this.artworkCacheBytes,
+    required this.formatBreakdown,
+    required this.indexedFolders,
+  });
+
+  final String? dbFilePath;
+  final int dbSizeBytes;
+  final int trackCount;
+  final int ftsCount;
+  final int lyricsCacheCount;
+  final int playHistoryCount;
+  final int trackAnalysisCount;
+  final int tracksWithArtworkCount;
+  final int artworkCacheFiles;
+  final int artworkCacheBytes;
+  final Map<String, int> formatBreakdown;
+  final List<String> indexedFolders;
+}
+
 /// Local SQLite + FTS5 persistence repository for tracks, lyrics, history, and settings.
 class JukeboxDatabase {
-  JukeboxDatabase._(this._db);
+  JukeboxDatabase._(this._db, {this.dbPath});
 
   final Database _db;
+  final String? dbPath;
 
   /// Opens (or creates) the database at [dbPath] and initializes schema.
   static Future<JukeboxDatabase> open(String dbPath) async {
@@ -23,7 +55,7 @@ class JukeboxDatabase {
       file.parent.createSync(recursive: true);
     }
     final db = sqlite3.open(dbPath);
-    final instance = JukeboxDatabase._(db);
+    final instance = JukeboxDatabase._(db, dbPath: p.normalize(dbPath));
     instance._migrate();
     return instance;
   }
@@ -499,6 +531,232 @@ class JukeboxDatabase {
       INSERT INTO app_settings (key, value) VALUES (?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value;
     ''', [key, value]);
+  }
+
+  /// Persists a scanned library folder path (deduplicated case-insensitively on Windows).
+  void recordScannedFolder(String folderPath) {
+    final normalized = p.normalize(folderPath.trim());
+    if (normalized.isEmpty) return;
+    final current = _readExplicitScannedFolders();
+    final exists = current.any(
+      (f) => Platform.isWindows
+          ? f.toLowerCase() == normalized.toLowerCase()
+          : f == normalized,
+    );
+    if (!exists) {
+      current.add(normalized);
+      setSetting('scanned_folders', jsonEncode(current));
+    }
+  }
+
+  /// Returns saved library folders, or infers top-level root folder(s) from
+  /// existing `tracks.file_path` rows when none have been recorded yet.
+  List<String> getScannedFolders() {
+    final explicit = _readExplicitScannedFolders();
+    if (explicit.isNotEmpty) return explicit;
+
+    final rows = _db.select('SELECT file_path FROM tracks;');
+    final inferred = <String, String>{};
+    for (final row in rows) {
+      final raw = row['file_path'] as String;
+      final root = p.rootPrefix(raw);
+      final rest = raw.substring(root.length);
+      final firstSep = rest.indexOf(RegExp(r'[\\/]'));
+      final candidate = firstSep > 0
+          ? p.normalize('$root${rest.substring(0, firstSep)}')
+          : p.dirname(raw);
+      final key = Platform.isWindows ? candidate.toLowerCase() : candidate;
+      inferred.putIfAbsent(key, () => candidate);
+    }
+    return inferred.values.toList()..sort();
+  }
+
+  void clearScannedFolders() {
+    _db.execute('DELETE FROM app_settings WHERE key = ?;', ['scanned_folders']);
+  }
+
+  List<String> _readExplicitScannedFolders() {
+    final raw = getSetting('scanned_folders');
+    if (raw == null || raw.isEmpty) return <String>[];
+    try {
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded.whereType<String>().toList();
+    } catch (_) {
+      return <String>[];
+    }
+  }
+
+  /// Computes live row counts, format breakdown, disk sizes, and tracked folders.
+  DatabaseStats getStats({Directory? artworkDirectory}) {
+    int countTable(String table) {
+      final res = _db.select('SELECT COUNT(*) AS cnt FROM $table;');
+      return (res.first['cnt'] as int?) ?? 0;
+    }
+
+    final trackCount = countTable('tracks');
+    final ftsCount = countTable('tracks_fts');
+    final lyricsCacheCount = countTable('lyrics_cache');
+    final playHistoryCount = countTable('play_history');
+    final trackAnalysisCount = countTable('track_analysis');
+
+    final artRow = _db.select(
+      "SELECT COUNT(*) AS cnt FROM tracks WHERE artwork_path IS NOT NULL AND artwork_path != '';",
+    );
+    final tracksWithArtworkCount = (artRow.first['cnt'] as int?) ?? 0;
+
+    final formatCounts = <String, int>{};
+    final pathRows = _db.select('SELECT file_path FROM tracks;');
+    for (final row in pathRows) {
+      final ext = p
+          .extension(row['file_path'] as String)
+          .replaceFirst('.', '')
+          .toUpperCase();
+      final key = ext.isEmpty ? 'OTHER' : ext;
+      formatCounts[key] = (formatCounts[key] ?? 0) + 1;
+    }
+    final sortedFormats = Map.fromEntries(
+      formatCounts.entries.toList()..sort((a, b) => b.value.compareTo(a.value)),
+    );
+
+    var dbSizeBytes = 0;
+    if (dbPath != null) {
+      for (final suffix in ['', '-wal', '-shm']) {
+        final f = File('$dbPath$suffix');
+        if (f.existsSync()) {
+          try {
+            dbSizeBytes += f.lengthSync();
+          } catch (_) {}
+        }
+      }
+    }
+
+    var artFiles = 0;
+    var artBytes = 0;
+    if (artworkDirectory != null && artworkDirectory.existsSync()) {
+      try {
+        for (final entity in artworkDirectory.listSync(followLinks: false)) {
+          if (entity is File) {
+            artFiles++;
+            try {
+              artBytes += entity.lengthSync();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    return DatabaseStats(
+      dbFilePath: dbPath,
+      dbSizeBytes: dbSizeBytes,
+      trackCount: trackCount,
+      ftsCount: ftsCount,
+      lyricsCacheCount: lyricsCacheCount,
+      playHistoryCount: playHistoryCount,
+      trackAnalysisCount: trackAnalysisCount,
+      tracksWithArtworkCount: tracksWithArtworkCount,
+      artworkCacheFiles: artFiles,
+      artworkCacheBytes: artBytes,
+      formatBreakdown: sortedFormats,
+      indexedFolders: getScannedFolders(),
+    );
+  }
+
+  int clearLyricsCache() {
+    final before = (_db.select('SELECT COUNT(*) AS cnt FROM lyrics_cache;')
+            .first['cnt'] as int?) ??
+        0;
+    _db.execute('DELETE FROM lyrics_cache;');
+    return before;
+  }
+
+  int clearAnalysisCache() {
+    final before = (_db.select('SELECT COUNT(*) AS cnt FROM track_analysis;')
+            .first['cnt'] as int?) ??
+        0;
+    _db.execute('DELETE FROM track_analysis;');
+    return before;
+  }
+
+  int clearPlayHistory() {
+    final before = (_db.select('SELECT COUNT(*) AS cnt FROM play_history;')
+            .first['cnt'] as int?) ??
+        0;
+    _db.execute('DELETE FROM play_history;');
+    return before;
+  }
+
+  /// Rebuilds the FTS5 full-text index from `tracks`, checkpoints WAL, and runs `VACUUM`.
+  int rebuildFtsAndVacuum() {
+    var rebuilt = 0;
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      _db.execute('DELETE FROM tracks_fts;');
+      final rows =
+          _db.select('SELECT id, title, artist, album, genre FROM tracks;');
+      final stmt = _db.prepare('''
+        INSERT INTO tracks_fts (track_id, title, artist, album, genre)
+        VALUES (?, ?, ?, ?, ?);
+      ''');
+      for (final row in rows) {
+        stmt.execute([
+          row['id'] as String,
+          row['title'] as String,
+          row['artist'] as String,
+          row['album'] as String,
+          row['genre'] as String,
+        ]);
+        rebuilt++;
+      }
+      stmt.close();
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+
+    if (dbPath != null) {
+      _db.execute('PRAGMA wal_checkpoint(TRUNCATE);');
+    }
+    _db.execute('VACUUM;');
+    return rebuilt;
+  }
+
+  /// Completely wipes library tracks, FTS index, caches, play history, scanned folders,
+  /// and cached artwork files while preserving host preferences (`app_settings`).
+  void purgeEntireLibrary({Directory? artworkDirectory}) {
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      _db.execute('DELETE FROM tracks;');
+      _db.execute('DELETE FROM tracks_fts;');
+      _db.execute('DELETE FROM lyrics_cache;');
+      _db.execute('DELETE FROM track_analysis;');
+      _db.execute('DELETE FROM play_history;');
+      _db.execute(
+        'DELETE FROM app_settings WHERE key = ?;',
+        ['scanned_folders'],
+      );
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+
+    if (artworkDirectory != null && artworkDirectory.existsSync()) {
+      try {
+        for (final entity in artworkDirectory.listSync(followLinks: false)) {
+          if (entity is File) {
+            try {
+              entity.deleteSync();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (dbPath != null) {
+      _db.execute('PRAGMA wal_checkpoint(TRUNCATE);');
+    }
+    _db.execute('VACUUM;');
   }
 
   Track _rowToTrack(Row row) {

@@ -54,7 +54,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
   bool _transitionActive = false;
   DateTime? _transitionStartedAt;
-  int _activeBlendDurationMs = 6000;
+  int _activeBlendDurationMs = 8000;
   double _peakAdaptiveInGain = 0.0;
   double? _outgoingRefEnergy;
   DeckSlot _outgoingSlot = DeckSlot.deckA;
@@ -95,7 +95,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
     _snapshot = _snapshot.copyWith(
       volume: vol ?? 0.85,
-      blendDurationSec: blendSec ?? 6.0,
+      blendDurationSec: blendSec ?? 8.0,
       beatDetectionEnabled: beatDet != 'false',
       eqSweepEnabled: eqSweep != 'false',
       autoDjEnabled: autoDj != 'false',
@@ -404,11 +404,54 @@ class DualDeckOrchestrator extends ChangeNotifier {
   }
 
   void setBlendDuration(double seconds) {
-    final s = seconds.clamp(2.0, 12.0);
+    final s = seconds.clamp(2.0, 16.0);
     database.setSetting('blend_sec', s.toStringAsFixed(1));
     _snapshot = _snapshot.copyWith(blendDurationSec: s);
     _recomputeBlendoverPlan();
     notifyListeners();
+  }
+
+  /// Refreshes library views, queue preview, and listeners after external DB changes.
+  void notifyLibraryMutated() {
+    _syncNextTrackPreview(notify: false);
+    libraryVersionNotifier.value++;
+    notifyListeners();
+    _events.add('queue_updated');
+  }
+
+  /// Stops active playback, clears both decks & queue, and resets UI state for a full DB purge.
+  Future<void> stopAndClearPlaybackForPurge() async {
+    _transitionActive = false;
+    _transitionStartedAt = null;
+    await audioEngine.stopAndClearDeck(DeckSlot.deckA);
+    await audioEngine.stopAndClearDeck(DeckSlot.deckB);
+    queueEngine.clear();
+    _autoDjPreviewTrack = null;
+    _currentRequestedByGuestId = null;
+    _incomingRequestedBy = null;
+    _incomingRequestedByGuestId = null;
+    _clearPreload();
+    _snapshot = _snapshot.copyWith(
+      clearCurrentTrack: true,
+      clearNextTrack: true,
+      clearCurrentLyrics: true,
+      clearIncomingLyrics: true,
+      clearCurrentAnalysis: true,
+      clearNextAnalysis: true,
+      clearBlendoverPlan: true,
+      isPlaying: false,
+      isBlending: false,
+      blendProgress: 0.0,
+      positionMs: 0,
+      durationMs: 0,
+      queue: const [],
+    );
+    positionNotifier.value = 0;
+    blendProgressNotifier.value = 0.0;
+    lyricsOffsetNotifier.value = 0;
+    libraryVersionNotifier.value++;
+    notifyListeners();
+    _events.add('state_sync');
   }
 
   void setBeatDetectionEnabled(bool enabled) {

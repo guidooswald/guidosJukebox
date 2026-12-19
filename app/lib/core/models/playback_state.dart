@@ -43,7 +43,7 @@ class PlaybackSnapshot {
     this.isBlending = false,
     this.blendProgress = 0.0,
     this.volume = 0.85,
-    this.blendDurationSec = 6.0,
+    this.blendDurationSec = 8.0,
     this.beatDetectionEnabled = true,
     this.eqSweepEnabled = true,
     this.autoDjEnabled = true,

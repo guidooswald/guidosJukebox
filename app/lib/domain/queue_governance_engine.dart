@@ -149,6 +149,13 @@ class QueueGovernanceEngine {
     return _entries.length != before;
   }
 
+  /// Clears all queued entries and cooldown history (used during DB purge).
+  void clear() {
+    _entries.clear();
+    _recentPlayedAtMs.clear();
+    _currentRound = 1;
+  }
+
   /// Records a track as started/played for cooldown tracking.
   void markTrackPlayed(String trackId, {int? nowMs}) {
     _recentPlayedAtMs[trackId] =

@@ -45,7 +45,11 @@ class LibraryScanner {
 
     final audioFiles = <File>[];
     for (final rawPath in folderPaths) {
-      await _collectAudioFiles(Directory(rawPath), audioFiles);
+      final dir = Directory(rawPath);
+      if (dir.existsSync()) {
+        database.recordScannedFolder(rawPath);
+      }
+      await _collectAudioFiles(dir, audioFiles);
     }
 
     var scanned = 0;

@@ -4,6 +4,9 @@
 )
 
 $ErrorActionPreference = 'Stop'
+$env:CMAKE_BUILD_PARALLEL_LEVEL = [Environment]::ProcessorCount
+$env:CL = '/MP'
+Write-Host "Using $($env:CMAKE_BUILD_PARALLEL_LEVEL) logical CPU threads (CL=/MP)..."
 $appDir = Join-Path $PSScriptRoot '..\app'
 Push-Location $appDir
 

@@ -2,6 +2,14 @@
 cmake_minimum_required(VERSION 3.14)
 project(guidos_jukebox LANGUAGES CXX)
 
+if(MSVC)
+  add_compile_options(/MP)
+  set(CMAKE_VS_GLOBALS
+    "UseMultiToolTask=true"
+    "EnforceProcessCountAcrossBuilds=true"
+  )
+endif()
+
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
 set(BINARY_NAME "guidos_jukebox")
