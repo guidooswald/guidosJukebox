@@ -945,9 +945,14 @@ class _JukeboxShellState extends State<JukeboxShell> {
             positionListenable: widget.orchestrator.positionNotifier,
             blendProgressListenable: widget.orchestrator.blendProgressNotifier,
             currentTrack: track,
+            previousTrack: snap.previousTrack,
             nextTrack: nextUpTrack,
             currentAnalysis: snap.currentAnalysis,
+            previousAnalysis: snap.previousAnalysis,
             nextAnalysis: snap.nextAnalysis,
+            previousEndedAtPosMs: snap.previousEndedAtPosMs,
+            previousEndOffsetInCurrentMs: snap.previousEndOffsetInCurrentMs,
+            previousBlendDurationMs: snap.previousBlendDurationMs,
             blendoverPlan: snap.blendoverPlan,
             durationMs: snap.durationMs > 0 ? snap.durationMs : dur,
             isPlaying: snap.isPlaying,
@@ -1298,35 +1303,40 @@ class _JukeboxShellState extends State<JukeboxShell> {
 
   Widget _buildStageMode(JukeboxPalette pal, PlaybackSnapshot snap) {
     final track = snap.currentTrack;
+    final dur = snap.durationMs > 0 ? snap.durationMs : 1;
     final hasResolvedLyrics = snap.currentLyrics?.hasLyrics ?? false;
     final autoHiddenNoLyrics = track != null &&
         snap.currentLyrics != null &&
         !hasResolvedLyrics;
     final showLyrics = !_userHidLyrics && !autoHiddenNoLyrics;
 
+    final upcomingItems = <(Track, String)>[
+      if (snap.queue.isNotEmpty)
+        ...snap.queue.take(3).map((e) => (e.track, e.guestName))
+      else if (snap.nextTrack != null)
+        (snap.nextTrack!, 'Auto-DJ'),
+    ];
+
     return Scaffold(
       backgroundColor: pal.canvas,
       body: Stack(
         children: [
           Positioned.fill(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Opacity(
-                opacity: showLyrics ? 0.48 : 0.92,
-                child: AudioVisualizer(
-                  frameListenable: widget.orchestrator.audioEngine.frameNotifier,
-                  preset: snap.activePreset,
-                  colorScheme: snap.activeColorScheme,
-                  isPlaying: snap.isPlaying,
-                  onTap: widget.orchestrator.cycleVisualizerColorScheme,
-                  expandHeight: true,
-                ),
+            child: Opacity(
+              opacity: showLyrics ? 0.45 : 0.90,
+              child: AudioVisualizer(
+                frameListenable: widget.orchestrator.audioEngine.frameNotifier,
+                preset: snap.activePreset,
+                colorScheme: snap.activeColorScheme,
+                isPlaying: snap.isPlaying,
+                onTap: widget.orchestrator.cycleVisualizerColorScheme,
+                expandHeight: true,
               ),
             ),
           ),
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.all(32),
+              padding: const EdgeInsets.all(20),
               child: Column(
                 children: [
                   GestureDetector(
@@ -1345,7 +1355,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                 track?.title ?? "Guido's Jukebox",
                                 style: TextStyle(
                                   color: pal.textPrimary,
-                                  fontSize: 26,
+                                  fontSize: 28,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
@@ -1367,9 +1377,15 @@ class _JukeboxShellState extends State<JukeboxShell> {
                           ),
                           const SizedBox(width: 8),
                         ],
-                        if (snap.nextTrack != null)
-                          _pill(pal, 'Up Next: ${snap.nextTrack!.title}'),
-                        const SizedBox(width: 12),
+                        if (snap.isBlending) ...[
+                          ValueListenableBuilder<double>(
+                            valueListenable:
+                                widget.orchestrator.blendProgressNotifier,
+                            builder: (context, prog, _) =>
+                                _blendProgressPill(pal, prog),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
                         OutlinedButton.icon(
                           onPressed: () =>
                               widget.orchestrator.setStageMode(false),
@@ -1383,7 +1399,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 16),
                   Expanded(
                     child: showLyrics
                         ? ValueListenableBuilder<int>(
@@ -1413,7 +1429,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       color: pal.textPrimary,
-                                      fontSize: 32,
+                                      fontSize: 34,
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
@@ -1430,6 +1446,149 @@ class _JukeboxShellState extends State<JukeboxShell> {
                               ),
                             ),
                           ),
+                  ),
+                  const SizedBox(height: 14),
+                  ValueListenableBuilder<int>(
+                    valueListenable: widget.orchestrator.positionNotifier,
+                    builder: (context, posMs, _) {
+                      final frac = snap.durationMs > 0
+                          ? (posMs / dur).clamp(0.0, 1.0)
+                          : 0.0;
+                      return Column(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: Container(
+                              height: 8,
+                              width: double.infinity,
+                              decoration: BoxDecoration(
+                                color: pal.raised.withValues(alpha: 0.9),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: pal.border),
+                              ),
+                              alignment: Alignment.centerLeft,
+                              child: FractionallySizedBox(
+                                widthFactor: frac,
+                                child: Container(color: pal.accent),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Row(
+                            children: [
+                              Text(
+                                _formatDuration(posMs),
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 12,
+                                  color: pal.textSecondary,
+                                ),
+                              ),
+                              const Spacer(),
+                              if (snap.currentRequestedBy != null)
+                                Text(
+                                  'By ${snap.currentRequestedBy}',
+                                  style: TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 11.5,
+                                    color: pal.textMuted,
+                                  ),
+                                ),
+                              const Spacer(),
+                              Text(
+                                _formatDuration(snap.durationMs),
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 12,
+                                  color: pal.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: List.generate(3, (i) {
+                      final item =
+                          i < upcomingItems.length ? upcomingItems[i] : null;
+                      return Expanded(
+                        child: Container(
+                          margin: EdgeInsets.only(right: i < 2 ? 10 : 0),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pal.surface.withValues(
+                              alpha: item != null ? 0.88 : 0.45,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: pal.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 24,
+                                height: 24,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: pal.raised,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: pal.border),
+                                ),
+                                child: Text(
+                                  '${i + 1}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontFamily: 'monospace',
+                                    fontWeight: FontWeight.w700,
+                                    color: pal.accent,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              if (item != null) ...[
+                                _buildArtworkBox(pal, item.$1, 34),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      item?.$1.title ?? '—',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: item != null
+                                            ? pal.textPrimary
+                                            : pal.textMuted,
+                                      ),
+                                    ),
+                                    Text(
+                                      item != null
+                                          ? '${item.$1.artist} • ${item.$2}'
+                                          : 'Open slot in queue',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: pal.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
                   ),
                 ],
               ),

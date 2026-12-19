@@ -40,6 +40,27 @@ void main() {
       beatTimesMs: const [],
     );
 
+    final prevTrack = Track(
+      id: 't0',
+      filePath: 'C:/music/t0.mp3',
+      title: 'Previous Track',
+      artist: 'Prev Artist',
+      album: 'Album',
+      genre: 'Electronic',
+      durationMs: 200000,
+      addedAtMs: 0,
+    );
+    final nextTrack = Track(
+      id: 't2',
+      filePath: 'C:/music/t2.mp3',
+      title: 'Next Track',
+      artist: 'Next Artist',
+      album: 'Album',
+      genre: 'Electronic',
+      durationMs: 210000,
+      addedAtMs: 2,
+    );
+
     await tester.pumpWidget(
       MaterialApp(
         theme: JukeboxThemes.buildThemeData(JukeboxThemes.byId('obsidian')),
@@ -51,9 +72,36 @@ void main() {
               positionListenable: posNotifier,
               blendProgressListenable: blendNotifier,
               currentTrack: track,
-              nextTrack: null,
+              previousTrack: prevTrack,
+              nextTrack: nextTrack,
               currentAnalysis: analysis,
-              nextAnalysis: null,
+              previousAnalysis: TrackAnalysis(
+                trackId: 't0',
+                fileMtimeMs: 1,
+                durationMs: 200000,
+                bpm: 120,
+                beatStartMs: 2000,
+                beatEndMs: 194000,
+                bassBins: Uint8List.fromList(List<int>.filled(80, 160)),
+                vocalBins: Uint8List.fromList(List<int>.filled(80, 110)),
+                instrumentBins: Uint8List.fromList(List<int>.filled(80, 80)),
+                beatTimesMs: const [],
+              ),
+              nextAnalysis: TrackAnalysis(
+                trackId: 't2',
+                fileMtimeMs: 1,
+                durationMs: 210000,
+                bpm: 124,
+                beatStartMs: 5000,
+                beatEndMs: 205000,
+                bassBins: Uint8List.fromList(List<int>.filled(80, 190)),
+                vocalBins: Uint8List.fromList(List<int>.filled(80, 130)),
+                instrumentBins: Uint8List.fromList(List<int>.filled(80, 100)),
+                beatTimesMs: const [],
+              ),
+              previousEndedAtPosMs: 200000,
+              previousEndOffsetInCurrentMs: 8000,
+              previousBlendDurationMs: 8000,
               blendoverPlan: const BlendoverPlan(
                 triggerPositionMs: 234000,
                 blendDurationMs: 6000,

@@ -18,20 +18,28 @@ class EmbeddedWebPages {
       --ok: #34B37E;
     }
     * { box-sizing: border-box; }
-    body {
+    html, body {
       margin: 0;
+      padding: 0;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
       background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      padding-bottom: 40px;
+      display: flex;
+      flex-direction: column;
+    }
+    .top-dock {
+      flex-shrink: 0;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      z-index: 20;
     }
     header {
-      position: sticky;
-      top: 0;
-      z-index: 20;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
-      padding: 12px 16px;
+      padding: 10px 16px;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -47,31 +55,62 @@ class EmbeddedWebPages {
       font-size: 12px;
       cursor: pointer;
     }
-    main { max-width: 680px; margin: 0 auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 16px; }
+    .dock-inner {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 10px 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .views-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .views-inner {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 12px 16px 32px;
+    }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 14px;
+      padding: 12px 14px;
     }
     .np-wrap { display: flex; gap: 12px; align-items: center; }
     .cover {
-      width: 56px; height: 56px; border-radius: 8px;
+      width: 50px; height: 50px; border-radius: 8px;
       background: var(--raised); border: 1px solid var(--border);
       object-fit: cover; flex-shrink: 0;
     }
-    .np-title { font-weight: 700; font-size: 15px; }
-    .np-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+    .np-title {
+      font-weight: 700; font-size: 14.5px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .np-sub {
+      font-size: 12px; color: var(--muted); margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
     .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .tab {
       background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-      padding: 9px; border-radius: 9px; font-weight: 600; font-size: 13px; cursor: pointer;
+      padding: 9px 6px; border-radius: 9px; font-weight: 600; font-size: 13px; cursor: pointer;
     }
     .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .search-wrap {
+      position: sticky;
+      top: 0;
+      background: var(--surface);
+      padding-bottom: 10px;
+      z-index: 5;
+    }
     .search-input {
       width: 100%; background: var(--raised); border: 1px solid var(--border);
       color: var(--text); padding: 10px 12px; border-radius: 9px; font-size: 14px;
-      margin-bottom: 10px;
+      margin-bottom: 0;
     }
     .list { display: flex; flex-direction: column; gap: 8px; }
     .row {
@@ -110,50 +149,58 @@ class EmbeddedWebPages {
   </style>
 </head>
 <body>
-  <header>
-    <h1>Guido's Jukebox</h1>
-    <button class="guest-chip" id="guestBtn">Guest</button>
-  </header>
-  <main>
-    <section class="card np-wrap">
-      <img id="npArt" class="cover" alt="" />
-      <div style="min-width:0;">
-        <div style="font-size:11px;color:var(--accent);font-weight:700;text-transform:uppercase;">Now Playing</div>
-        <div class="np-title" id="npTitle">Nothing playing yet</div>
-        <div class="np-sub" id="npSub">Pick a song below to start the party</div>
+  <div class="top-dock">
+    <header>
+      <h1>Guido's Jukebox</h1>
+      <button class="guest-chip" id="guestBtn">Guest</button>
+    </header>
+    <div class="dock-inner">
+      <section class="card np-wrap">
+        <img id="npArt" class="cover" alt="" />
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:10.5px;color:var(--accent);font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Now Playing</div>
+          <div class="np-title" id="npTitle">Nothing playing yet</div>
+          <div class="np-sub" id="npSub">Pick a song below to start the party</div>
+        </div>
+      </section>
+      <div class="tabs">
+        <button class="tab active" data-view="queue">Up Next</button>
+        <button class="tab" data-view="library">Add Song</button>
+        <button class="tab" data-view="upload">Upload</button>
       </div>
-    </section>
-
-    <div class="tabs">
-      <button class="tab active" data-view="queue">Up Next</button>
-      <button class="tab" data-view="library">Add Song</button>
-      <button class="tab" data-view="upload">Upload</button>
     </div>
+  </div>
 
-    <section id="view-queue" class="card">
-      <div class="list" id="queueList"></div>
-    </section>
+  <div class="views-scroll" id="viewsScroll">
+    <div class="views-inner">
+      <section id="view-queue" class="card">
+        <div class="list" id="queueList"></div>
+      </section>
 
-    <section id="view-library" class="card hidden">
-      <input id="searchBox" class="search-input" type="search" placeholder="Search title, artist, album..." />
-      <div class="list" id="searchList"></div>
-    </section>
+      <section id="view-library" class="card hidden">
+        <div class="search-wrap">
+          <input id="searchBox" class="search-input" type="search" placeholder="Search title, artist, album..." />
+        </div>
+        <div class="list" id="searchList"></div>
+      </section>
 
-    <section id="view-upload" class="card hidden">
-      <p style="margin-top:0;font-size:13px;color:var(--muted);">
-        Upload an audio file (MP3, FLAC, M4A, OGG, WAV &mdash; max 50 MB) straight into the jukebox queue.
-      </p>
-      <input id="fileInput" type="file" accept=".mp3,.flac,.m4a,.aac,.ogg,.opus,.wav,audio/*" style="width:100%;margin-bottom:12px;" />
-      <button class="btn primary" id="uploadBtn" style="width:100%;padding:10px;">Upload &amp; Queue</button>
-      <div id="uploadStatus" style="margin-top:10px;font-size:12px;color:var(--muted);"></div>
-    </section>
-  </main>
+      <section id="view-upload" class="card hidden">
+        <p style="margin-top:0;font-size:13px;color:var(--muted);">
+          Upload an audio file (MP3, FLAC, M4A, OGG, WAV &mdash; max 50 MB) straight into the jukebox queue.
+        </p>
+        <input id="fileInput" type="file" accept=".mp3,.flac,.m4a,.aac,.ogg,.opus,.wav,audio/*" style="width:100%;margin-bottom:12px;" />
+        <button class="btn primary" id="uploadBtn" style="width:100%;padding:10px;">Upload &amp; Queue</button>
+        <div id="uploadStatus" style="margin-top:10px;font-size:12px;color:var(--muted);"></div>
+      </section>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
   <div class="modal-backdrop hidden" id="nameModal" role="dialog" aria-modal="true" aria-labelledby="nameModalTitle">
     <form class="modal-card" id="nameForm">
       <h2 class="modal-title" id="nameModalTitle">What's your name?</h2>
       <p class="modal-sub" id="nameModalSub">Your name appears next to songs you add to the jukebox queue.</p>
-      <input id="nameInput" class="search-input" style="margin-bottom:0;" type="text" maxlength="24" autocomplete="nickname" placeholder="e.g. Alex" />
+      <input id="nameInput" class="search-input" type="text" maxlength="24" autocomplete="nickname" placeholder="e.g. Alex" />
       <div class="modal-actions">
         <button type="button" class="btn" id="nameCancelBtn">Skip</button>
         <button type="submit" class="btn primary" id="nameSaveBtn">Join the Party</button>
@@ -257,6 +304,7 @@ class EmbeddedWebPages {
         ['queue', 'library', 'upload'].forEach(v => {
           document.getElementById('view-' + v).classList.toggle('hidden', v !== btn.dataset.view);
         });
+        document.getElementById('viewsScroll').scrollTop = 0;
         if (btn.dataset.view === 'library') runSearch();
       };
     });
@@ -394,30 +442,148 @@ class EmbeddedWebPages {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Guido's Jukebox — Stage View</title>
   <style>
+    :root {
+      --bg: #111214;
+      --surface: #181A1D;
+      --raised: #212428;
+      --border: #2B2F36;
+      --text: #F2F3F5;
+      --muted: #9EA4AE;
+      --accent: #F05A28;
+    }
     * { box-sizing: border-box; }
     html, body {
-      margin: 0; padding: 0; width: 100%; height: 100%;
-      background: #111214; color: #F2F3F5; overflow: hidden;
+      margin: 0; padding: 0;
+      width: 100vw; height: 100vh; height: 100dvh;
+      background: var(--bg); color: var(--text); overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
-    canvas { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0.85; }
+    canvas {
+      position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh;
+      opacity: 0.72; pointer-events: none;
+    }
     .hud {
-      position: relative; z-index: 2; height: 100%;
+      position: relative; z-index: 2;
+      width: 100%; height: 100%;
       display: flex; flex-direction: column; justify-content: space-between;
-      padding: 36px 48px;
+      padding: clamp(16px, 2.6vh, 32px) clamp(18px, 3vw, 44px);
+      gap: clamp(12px, 2vh, 22px);
     }
-    .top { display: flex; justify-content: space-between; align-items: center; }
-    .np { display: flex; align-items: center; gap: 18px; }
-    .art { width: 84px; height: 84px; border-radius: 10px; border: 1px solid #2B2F36; object-fit: cover; background: #181A1D; }
-    .title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
-    .artist { font-size: 16px; color: #9EA4AE; margin-top: 4px; }
+    .top {
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      flex-shrink: 0;
+    }
+    .np { display: flex; align-items: center; gap: clamp(12px, 1.8vw, 20px); min-width: 0; flex: 1; }
+    .art {
+      width: clamp(60px, 8vh, 96px); height: clamp(60px, 8vh, 96px);
+      border-radius: 12px; border: 1px solid var(--border);
+      object-fit: cover; background: var(--surface); flex-shrink: 0;
+    }
+    .title {
+      font-size: clamp(22px, 3.2vw, 38px); font-weight: 700; letter-spacing: -0.025em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .meta-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; min-width: 0; }
+    .artist {
+      font-size: clamp(13px, 1.5vw, 19px); color: var(--muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .pill {
+      padding: 4px 10px; border-radius: 6px;
+      background: rgba(24,26,29,0.85); border: 1px solid var(--border);
+      font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 700; color: var(--muted); white-space: nowrap; flex-shrink: 0;
+    }
+    .pill.accent {
+      background: rgba(240,90,40,0.18); border-color: var(--accent); color: var(--accent);
+    }
+    .fs-btn {
+      background: rgba(24,26,29,0.85); border: 1px solid var(--border);
+      color: var(--text); border-radius: 8px; padding: 8px 14px;
+      font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+    }
+    .fs-btn:hover { border-color: var(--accent); color: var(--accent); }
     .lyrics {
-      text-align: center; max-width: 900px; margin: 0 auto;
-      display: flex; flex-direction: column; gap: 14px;
+      flex: 1; min-height: 0;
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      text-align: center; width: 100%; max-width: 1200px; margin: 0 auto;
+      gap: clamp(10px, 1.8vh, 18px);
+      overflow: hidden;
     }
-    .l-prev, .l-next { font-size: 22px; color: #666D77; }
-    .l-active { font-size: 40px; font-weight: 700; color: #F2F3F5; line-height: 1.25; }
-    .footer { display: flex; justify-content: space-between; font-size: 14px; color: #9EA4AE; }
+    .l-prev, .l-next {
+      font-size: clamp(17px, 2.2vw, 28px); color: #7C8490;
+      line-height: 1.3;
+    }
+    .l-active {
+      font-size: clamp(28px, 4.2vw, 56px); font-weight: 700; color: var(--text);
+      line-height: 1.22; letter-spacing: -0.02em;
+    }
+    .bottom-dock {
+      flex-shrink: 0; width: 100%;
+      display: flex; flex-direction: column; gap: clamp(10px, 1.5vh, 16px);
+    }
+    .progress-wrap {
+      display: flex; flex-direction: column; gap: 6px; width: 100%;
+    }
+    .progress-track {
+      width: 100%; height: 8px; border-radius: 999px;
+      background: rgba(33,36,40,0.9); border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%; width: 0%;
+      background: var(--accent);
+      transition: width 0.08s linear;
+    }
+    .progress-meta {
+      display: flex; justify-content: space-between; align-items: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(11px, 1.1vw, 14px); color: var(--muted);
+    }
+    .upnext-wrap { width: 100%; }
+    .upnext-label {
+      font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 700; letter-spacing: 0.08em; color: var(--muted);
+      margin-bottom: 8px; text-transform: uppercase;
+    }
+    .upnext-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(8px, 1.2vw, 14px);
+      width: 100%;
+    }
+    .next-card {
+      background: rgba(24,26,29,0.82);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex; align-items: center; gap: 10px; min-width: 0;
+      backdrop-filter: blur(8px);
+    }
+    .next-card.empty { opacity: 0.45; }
+    .next-num {
+      width: 26px; height: 26px; border-radius: 6px;
+      background: var(--raised); border: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; font-weight: 700; color: var(--accent); flex-shrink: 0;
+    }
+    .next-art {
+      width: 40px; height: 40px; border-radius: 6px; object-fit: cover;
+      border: 1px solid var(--border); background: var(--raised); flex-shrink: 0;
+    }
+    .next-info { min-width: 0; flex: 1; }
+    .next-title {
+      font-size: clamp(12.5px, 1.15vw, 15px); font-weight: 700; color: var(--text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .next-sub {
+      font-size: clamp(11px, 0.95vw, 12.5px); color: var(--muted); margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    @media (max-width: 720px) {
+      .upnext-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -425,44 +591,133 @@ class EmbeddedWebPages {
   <div class="hud">
     <div class="top">
       <div class="np">
-        <img id="art" class="art" alt="" />
-        <div>
+        <img id="art" class="art" alt="" style="visibility:hidden;" />
+        <div style="min-width:0;flex:1;">
           <div class="title" id="title">Guido's Jukebox</div>
-          <div class="artist" id="artist">Stage Display Ready</div>
+          <div class="meta-row">
+            <div class="artist" id="artist">Stage Display Ready</div>
+            <span class="pill" id="reqBadge" style="display:none;"></span>
+          </div>
         </div>
       </div>
-      <div id="nextUp" style="font-size:14px;color:#9EA4AE;"></div>
+      <span class="pill accent" id="mixBadge" style="display:none;">MIXING</span>
+      <button class="fs-btn" id="fsBtn" title="Toggle Fullscreen">Fullscreen</button>
     </div>
+
     <div class="lyrics">
       <div class="l-prev" id="lPrev"></div>
       <div class="l-active" id="lActive">Waiting for music...</div>
       <div class="l-next" id="lNext"></div>
     </div>
-    <div class="footer">
-      <span>Guido's Jukebox &bull; Stage View</span>
-      <span id="clock">00:00</span>
+
+    <div class="bottom-dock">
+      <div class="progress-wrap">
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+        <div class="progress-meta">
+          <span id="elapsedClock">00:00</span>
+          <span id="stageStatus">Guido's Jukebox &bull; Stage View</span>
+          <span id="totalClock">00:00</span>
+        </div>
+      </div>
+
+      <div class="upnext-wrap">
+        <div class="upnext-label">Up Next</div>
+        <div class="upnext-grid" id="upNextGrid"></div>
+      </div>
     </div>
   </div>
+
   <script>
     const canvas = document.getElementById('c');
     const ctx = canvas.getContext('2d');
+    const fsBtn = document.getElementById('fsBtn');
     let bands = new Array(24).fill(0);
     let lyrics = [];
     let currentPosMs = 0;
+    let currentDurMs = 0;
 
-    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+    function fmtTime(ms) {
+      const s = Math.max(0, Math.floor((ms || 0) / 1000));
+      return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    }
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function updateProgress() {
+      const pct = currentDurMs > 0 ? Math.min(100, Math.max(0, (currentPosMs / currentDurMs) * 100)) : 0;
+      document.getElementById('progressFill').style.width = pct.toFixed(2) + '%';
+      document.getElementById('elapsedClock').textContent = fmtTime(currentPosMs);
+      document.getElementById('totalClock').textContent = fmtTime(currentDurMs);
+    }
+
+    function renderUpNext(items) {
+      const grid = document.getElementById('upNextGrid');
+      const cards = [];
+      for (let i = 0; i < 3; i++) {
+        const item = items && items[i];
+        if (!item) {
+          cards.push(`
+            <div class="next-card empty">
+              <div class="next-num">${i + 1}</div>
+              <div class="next-info">
+                <div class="next-title">&mdash;</div>
+                <div class="next-sub">Open slot in queue</div>
+              </div>
+            </div>
+          `);
+        } else {
+          const artHtml = item.hasArtwork
+            ? `<img class="next-art" src="/api/artwork/${encodeURIComponent(item.id)}" alt="" />`
+            : '';
+          cards.push(`
+            <div class="next-card">
+              <div class="next-num">${i + 1}</div>
+              ${artHtml}
+              <div class="next-info">
+                <div class="next-title">${esc(item.title)}</div>
+                <div class="next-sub">${esc(item.artist)} &bull; ${esc(item.guestName || 'Auto-DJ')}</div>
+              </div>
+            </div>
+          `);
+        }
+      }
+      grid.innerHTML = cards.join('');
+    }
+
+    fsBtn.onclick = () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.();
+      } else {
+        document.exitFullscreen?.();
+      }
+    };
+    document.addEventListener('fullscreenchange', () => {
+      fsBtn.textContent = document.fullscreenElement ? 'Exit Fullscreen' : 'Fullscreen';
+    });
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
     window.onresize = resize;
     resize();
 
     function draw() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const w = canvas.width, h = canvas.height;
-      const bw = (w - 96) / 24;
-      for (let i = 0; i < 24; i++) {
+      const count = 24;
+      const gap = Math.max(4, Math.floor(w * 0.004));
+      const bw = (w - gap * (count + 1)) / count;
+      for (let i = 0; i < count; i++) {
         const amp = (bands[i] || 0) / 255;
-        const bh = Math.max(4, amp * h * 0.42);
-        ctx.fillStyle = i % 6 === 0 ? 'rgba(224,164,75,0.28)' : 'rgba(240,90,40,0.34)';
-        ctx.fillRect(48 + i * bw + 3, h - bh, bw - 6, bh);
+        const bh = Math.max(6, amp * h * 0.52);
+        const x = gap + i * (bw + gap);
+        ctx.fillStyle = i % 6 === 0 ? 'rgba(224,164,75,0.26)' : 'rgba(240,90,40,0.30)';
+        ctx.fillRect(x, h - bh, bw, bh);
       }
       requestAnimationFrame(draw);
     }
@@ -486,15 +741,31 @@ class EmbeddedWebPages {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'fft') {
           bands = msg.bands || bands;
-          currentPosMs = msg.positionMs || 0;
-          const s = Math.floor(currentPosMs / 1000);
-          document.getElementById('clock').textContent =
-            String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+          currentPosMs = msg.positionMs ?? currentPosMs;
+          if (typeof msg.durationMs === 'number' && msg.durationMs > 0) {
+            currentDurMs = msg.durationMs;
+          }
+          const mixBadge = document.getElementById('mixBadge');
+          if (msg.isBlending) {
+            const pct = Math.round((msg.blendProgress || 0) * 100);
+            mixBadge.textContent = 'MIXING ' + pct + '%';
+            mixBadge.style.display = 'inline-block';
+          } else {
+            mixBadge.style.display = 'none';
+          }
+          updateProgress();
           updateLyricsView();
         } else if (msg.type === 'state') {
           const np = msg.currentTrack;
           document.getElementById('title').textContent = np ? np.title : "Guido's Jukebox";
           document.getElementById('artist').textContent = np ? np.artist : 'Waiting for tracks';
+          const reqBadge = document.getElementById('reqBadge');
+          if (msg.requestedBy) {
+            reqBadge.textContent = 'By ' + msg.requestedBy;
+            reqBadge.style.display = 'inline-block';
+          } else {
+            reqBadge.style.display = 'none';
+          }
           const art = document.getElementById('art');
           if (np && np.hasArtwork) {
             art.src = '/api/artwork/' + encodeURIComponent(np.id);
@@ -502,7 +773,10 @@ class EmbeddedWebPages {
           } else {
             art.style.visibility = 'hidden';
           }
-          document.getElementById('nextUp').textContent = msg.nextTrack ? ('Next: ' + msg.nextTrack.title) : '';
+          currentPosMs = msg.positionMs || 0;
+          currentDurMs = msg.durationMs || (np ? np.durationMs || 0 : 0);
+          updateProgress();
+          renderUpNext(msg.upNext || []);
           lyrics = msg.lyrics || [];
           if (!lyrics.length) {
             document.getElementById('lPrev').textContent = '';
@@ -515,6 +789,7 @@ class EmbeddedWebPages {
       };
       ws.onclose = () => setTimeout(connect, 2500);
     }
+    renderUpNext([]);
     connect();
   </script>
 </body>

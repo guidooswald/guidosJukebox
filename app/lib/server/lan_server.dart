@@ -10,6 +10,7 @@ import 'package:shelf_web_socket/shelf_web_socket.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../audio/dual_deck_orchestrator.dart';
+import '../core/models/playback_state.dart';
 import '../core/models/track.dart';
 import '../data/audio_file_validator.dart';
 import '../data/jukebox_database.dart';
@@ -75,12 +76,17 @@ class LanServer {
 
     _fftTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
       if (_stageSockets.isEmpty) return;
+      final snap = orchestrator.snapshot;
       final frame = orchestrator.audioEngine.frameNotifier.value;
       final payload = jsonEncode({
         'type': 'fft',
         'bands': frame.bands24,
         'beat': frame.beatPulse,
-        'positionMs': orchestrator.snapshot.positionMs,
+        'positionMs': orchestrator.positionNotifier.value,
+        'durationMs': snap.durationMs,
+        'isPlaying': snap.isPlaying,
+        'isBlending': snap.isBlending,
+        'blendProgress': orchestrator.blendProgressNotifier.value,
       });
       _sendToSockets(_stageSockets, payload);
     });
@@ -310,12 +316,52 @@ class LanServer {
     _sendToSockets(_stageSockets, _buildStageStateJson());
   }
 
+  List<Map<String, Object?>> _buildUpNextList(PlaybackSnapshot snap) {
+    if (snap.queue.isNotEmpty) {
+      return snap.queue
+          .take(3)
+          .map(
+            (e) => {
+              'id': e.track.id,
+              'title': e.track.title,
+              'artist': e.track.artist,
+              'guestName': e.guestName,
+              'isAutoDj': e.isAutoDj,
+              'hasArtwork':
+                  e.track.artworkPath != null && e.track.artworkPath!.isNotEmpty,
+            },
+          )
+          .toList();
+    }
+    if (snap.nextTrack != null) {
+      final nt = snap.nextTrack!;
+      return [
+        {
+          'id': nt.id,
+          'title': nt.title,
+          'artist': nt.artist,
+          'guestName': 'Auto-DJ',
+          'isAutoDj': true,
+          'hasArtwork': nt.artworkPath != null && nt.artworkPath!.isNotEmpty,
+        },
+      ];
+    }
+    return const [];
+  }
+
   String _buildStageStateJson() {
     final snap = orchestrator.snapshot;
     return jsonEncode({
       'type': 'state',
       'currentTrack': snap.currentTrack?.toJson(),
+      'requestedBy': snap.currentRequestedBy,
       'nextTrack': snap.nextTrack?.toJson(),
+      'upNext': _buildUpNextList(snap),
+      'positionMs': orchestrator.positionNotifier.value,
+      'durationMs': snap.durationMs,
+      'isPlaying': snap.isPlaying,
+      'isBlending': snap.isBlending,
+      'blendProgress': orchestrator.blendProgressNotifier.value,
       'lyrics': snap.currentLyrics?.lines.map((l) => l.toJson()).toList() ?? [],
     });
   }

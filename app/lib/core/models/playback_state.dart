@@ -36,6 +36,11 @@ class PlaybackSnapshot {
     this.activeDeck = DeckSlot.deckA,
     this.currentTrack,
     this.currentRequestedBy,
+    this.previousTrack,
+    this.previousAnalysis,
+    this.previousEndedAtPosMs = 0,
+    this.previousEndOffsetInCurrentMs = 0,
+    this.previousBlendDurationMs = 0,
     this.nextTrack,
     this.positionMs = 0,
     this.durationMs = 0,
@@ -65,6 +70,11 @@ class PlaybackSnapshot {
   final DeckSlot activeDeck;
   final Track? currentTrack;
   final String? currentRequestedBy;
+  final Track? previousTrack;
+  final TrackAnalysis? previousAnalysis;
+  final int previousEndedAtPosMs;
+  final int previousEndOffsetInCurrentMs;
+  final int previousBlendDurationMs;
   final Track? nextTrack;
   final int positionMs;
   final int durationMs;
@@ -97,6 +107,12 @@ class PlaybackSnapshot {
     Track? currentTrack,
     bool clearCurrentTrack = false,
     String? currentRequestedBy,
+    Track? previousTrack,
+    TrackAnalysis? previousAnalysis,
+    int? previousEndedAtPosMs,
+    int? previousEndOffsetInCurrentMs,
+    int? previousBlendDurationMs,
+    bool clearPreviousTrack = false,
     Track? nextTrack,
     bool clearNextTrack = false,
     int? positionMs,
@@ -135,6 +151,21 @@ class PlaybackSnapshot {
       currentRequestedBy: clearCurrentTrack
           ? null
           : (currentRequestedBy ?? this.currentRequestedBy),
+      previousTrack: clearPreviousTrack
+          ? null
+          : (previousTrack ?? this.previousTrack),
+      previousAnalysis: clearPreviousTrack
+          ? null
+          : (previousAnalysis ?? this.previousAnalysis),
+      previousEndedAtPosMs: clearPreviousTrack
+          ? 0
+          : (previousEndedAtPosMs ?? this.previousEndedAtPosMs),
+      previousEndOffsetInCurrentMs: clearPreviousTrack
+          ? 0
+          : (previousEndOffsetInCurrentMs ?? this.previousEndOffsetInCurrentMs),
+      previousBlendDurationMs: clearPreviousTrack
+          ? 0
+          : (previousBlendDurationMs ?? this.previousBlendDurationMs),
       nextTrack: clearNextTrack ? null : (nextTrack ?? this.nextTrack),
       positionMs: positionMs ?? this.positionMs,
       durationMs: durationMs ?? this.durationMs,

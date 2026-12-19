@@ -55,6 +55,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
   bool _transitionActive = false;
   DateTime? _transitionStartedAt;
   int _activeBlendDurationMs = 8000;
+  int _outgoingEndedAtPosMs = 0;
   double _peakAdaptiveInGain = 0.0;
   double? _outgoingRefEnergy;
   DeckSlot _outgoingSlot = DeckSlot.deckA;
@@ -216,6 +217,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       isPlaying: true,
       isBlending: false,
       blendProgress: 0.0,
+      clearPreviousTrack: true,
       clearNextTrack: true,
       clearCurrentLyrics: true,
       clearIncomingLyrics: true,
@@ -433,6 +435,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _clearPreload();
     _snapshot = _snapshot.copyWith(
       clearCurrentTrack: true,
+      clearPreviousTrack: true,
       clearNextTrack: true,
       clearCurrentLyrics: true,
       clearIncomingLyrics: true,
@@ -698,6 +701,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _activeBlendDurationMs = isManualSkip
         ? math.max(500, math.min(plan.blendDurationMs, baseBlendMs))
         : math.max(500, plan.blendDurationMs);
+    _outgoingEndedAtPosMs = audioEngine.getDeckPositionMs(outgoingSlot);
     _peakAdaptiveInGain = 0.0;
     _outgoingRefEnergy = _snapshot.currentAnalysis != null
         ? BlendoverCurve.referenceEnergy(_snapshot.currentAnalysis!)
@@ -750,6 +754,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final durMs = _snapshot.durationMs;
 
     if (_transitionActive && _transitionStartedAt != null) {
+      if (posMs > _outgoingEndedAtPosMs) {
+        _outgoingEndedAtPosMs = posMs;
+      }
       final elapsedMs =
           DateTime.now().difference(_transitionStartedAt!).inMilliseconds;
       final t = (elapsedMs / math.max(500, _activeBlendDurationMs))
@@ -864,8 +871,21 @@ class DualDeckOrchestrator extends ChangeNotifier {
         (promotedTrack != null && _snapshot.nextAnalysis?.trackId == promotedTrack.id)
             ? _snapshot.nextAnalysis
             : null;
+    final prevTrack = _snapshot.currentTrack;
+    final prevAnalysis = _snapshot.currentAnalysis;
+    final prevDur = _snapshot.durationMs;
+    final prevEndPos = prevTrack != null
+        ? (prevDur > 0
+            ? _outgoingEndedAtPosMs.clamp(math.min(1000, prevDur), prevDur).toInt()
+            : _outgoingEndedAtPosMs)
+        : 0;
+    final prevBlendMs = _activeBlendDurationMs;
 
     await audioEngine.stopAndClearDeck(finishedOutgoing);
+
+    final promotedPosMs = audioEngine.getDeckPositionMs(_incomingSlot);
+    final prevEndOffsetInCurrentMs =
+        promotedPosMs > 0 ? promotedPosMs : prevBlendMs;
 
     _currentRequestedByGuestId = promotedGuestId;
     _incomingRequestedByGuestId = null;
@@ -877,7 +897,13 @@ class DualDeckOrchestrator extends ChangeNotifier {
       activeDeck: _incomingSlot,
       currentTrack: promotedTrack,
       currentRequestedBy: promotedGuest,
-      positionMs: audioEngine.getDeckPositionMs(_incomingSlot),
+      previousTrack: prevTrack,
+      previousAnalysis: prevAnalysis,
+      previousEndedAtPosMs: prevEndPos,
+      previousEndOffsetInCurrentMs: prevEndOffsetInCurrentMs,
+      previousBlendDurationMs: prevBlendMs,
+      clearPreviousTrack: prevTrack == null,
+      positionMs: promotedPosMs,
       durationMs: promotedDuration,
       isBlending: false,
       blendProgress: 0.0,
