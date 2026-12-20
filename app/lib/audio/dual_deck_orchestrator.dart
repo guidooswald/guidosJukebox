@@ -91,6 +91,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
             : null;
     final onlineLyrics = database.getSetting('online_lyrics');
     final alwaysOnlineArt = database.getSetting('always_online_artwork');
+    final strictCoverArt = database.getSetting('strict_cover_art');
+    final showQrStage = database.getSetting('show_qr_stage');
     final guestUploads = database.getSetting('guest_uploads');
     final visSchemeId = database.getSetting('visualizer_color_scheme');
     final visScheme = VisualizerColorScheme.values.firstWhere(
@@ -115,6 +117,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
       clearAutoDjPreferredGenre: autoDjGenre == null,
       onlineLyricsEnabled: onlineLyrics != 'false',
       alwaysFetchOnlineArtwork: alwaysOnlineArt == 'true',
+      strictCoverArtMatching: strictCoverArt != 'false',
+      showQrInStageView: showQrStage != 'false',
       guestUploadsEnabled: guestUploads != 'false',
       activeColorScheme: visScheme,
       waveformColorScheme: waveScheme,
@@ -186,6 +190,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _evictUnplayableTrack(track);
       return;
     }
+    track = database.getTrackById(track.id) ?? track;
 
     if (_snapshot.currentTrack != null &&
         (_snapshot.isPlaying || _transitionActive)) {
@@ -326,9 +331,13 @@ class DualDeckOrchestrator extends ChangeNotifier {
       allowOnlineLookup:
           _snapshot.onlineLyricsEnabled || _snapshot.alwaysFetchOnlineArtwork,
       forceOnline: _snapshot.alwaysFetchOnlineArtwork,
+      strictMatch: _snapshot.strictCoverArtMatching,
     );
-    if (path == null || path == track.artworkPath) return;
-    final updated = track.copyWith(artworkPath: path);
+    if (path == track.artworkPath) return;
+    final updated = track.copyWith(
+      artworkPath: path,
+      clearArtworkPath: path == null,
+    );
     var changed = false;
     if (_snapshot.currentTrack?.id == track.id &&
         _snapshot.currentTrack?.artworkPath != path) {
@@ -374,6 +383,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
         '"${track.title}" is already playing right now.',
       );
     }
+    track = database.getTrackById(track.id) ?? track;
 
     // If completely idle, start playing right away for instant jukebox gratification.
     if (_snapshot.currentTrack == null && queueEngine.entries.isEmpty) {
@@ -597,6 +607,20 @@ class DualDeckOrchestrator extends ChangeNotifier {
     }
   }
 
+  void setStrictCoverArtMatching(bool enabled) {
+    database.setSetting('strict_cover_art', enabled.toString());
+    _snapshot = _snapshot.copyWith(strictCoverArtMatching: enabled);
+    notifyListeners();
+    _prefetchUpcomingArtwork();
+  }
+
+  void setShowQrInStageView(bool enabled) {
+    database.setSetting('show_qr_stage', enabled.toString());
+    _snapshot = _snapshot.copyWith(showQrInStageView: enabled);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
   void setGuestUploadsEnabled(bool enabled) {
     database.setSetting('guest_uploads', enabled.toString());
     _snapshot = _snapshot.copyWith(guestUploadsEnabled: enabled);
@@ -777,6 +801,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _evictUnplayableTrack(incoming);
       return false;
     }
+    incoming = database.getTrackById(incoming.id) ?? incoming;
 
     if (_transitionActive) {
       await _finishTransition();

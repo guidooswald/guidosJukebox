@@ -584,6 +584,33 @@ class EmbeddedWebPages {
       font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; flex-shrink: 0;
     }
     .fs-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .stage-qr-card {
+      display: flex; align-items: center; gap: 10px;
+      padding: 6px 10px 6px 6px;
+      border-radius: 10px;
+      background: rgba(24,26,29,0.90);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      flex-shrink: 0;
+    }
+    .stage-qr-img {
+      width: clamp(46px, 6.2vh, 64px);
+      height: clamp(46px, 6.2vh, 64px);
+      background: #FFFFFF;
+      border-radius: 6px;
+      padding: 3px;
+      display: block;
+    }
+    .stage-qr-label {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--accent);
+    }
+    .stage-qr-url {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(11px, 1vw, 13px); font-weight: 600;
+      color: var(--text); margin-top: 2px; white-space: nowrap;
+    }
     .lyrics {
       flex: 1; min-height: 0;
       display: flex; flex-direction: column; justify-content: center; align-items: center;
@@ -682,6 +709,13 @@ class EmbeddedWebPages {
         </div>
       </div>
       <span class="pill accent" id="mixBadge" style="display:none;">MIXING</span>
+      <div class="stage-qr-card" id="stageQrCard" style="display:none;">
+        <img class="stage-qr-img" id="stageQrImg" src="/api/qr.svg" alt="QR Code" />
+        <div>
+          <div class="stage-qr-label">Scan to Add Songs</div>
+          <div class="stage-qr-url" id="stageQrUrl"></div>
+        </div>
+      </div>
       <button class="fs-btn" id="fsBtn" title="Toggle Fullscreen">Fullscreen</button>
     </div>
 
@@ -721,6 +755,25 @@ class EmbeddedWebPages {
     let currentPosMs = 0;
     let lyricsOffsetMs = 0;
     let currentDurMs = 0;
+    let lastArtUrl = '';
+
+    function syncStageArt(trackId, hasArtwork, artworkKey) {
+      const art = document.getElementById('art');
+      if (trackId && hasArtwork) {
+        const nextUrl = '/api/artwork/' + encodeURIComponent(trackId) + '?v=' + encodeURIComponent(artworkKey || '');
+        if (nextUrl !== lastArtUrl) {
+          lastArtUrl = nextUrl;
+          art.src = nextUrl;
+        }
+        art.style.visibility = 'visible';
+      } else {
+        if (lastArtUrl !== '') {
+          lastArtUrl = '';
+          art.removeAttribute('src');
+        }
+        art.style.visibility = 'hidden';
+      }
+    }
 
     function fmtTime(ms) {
       const s = Math.max(0, Math.floor((ms || 0) / 1000));
@@ -853,6 +906,9 @@ class EmbeddedWebPages {
           } else {
             mixBadge.style.display = 'none';
           }
+          if (msg.currentTrackId !== undefined) {
+            syncStageArt(msg.currentTrackId, msg.currentHasArtwork, msg.currentArtworkKey);
+          }
           updateProgress();
           updateLyricsView();
         } else if (msg.type === 'state') {
@@ -867,13 +923,14 @@ class EmbeddedWebPages {
           } else {
             reqBadge.style.display = 'none';
           }
-          const art = document.getElementById('art');
-          if (np && np.hasArtwork) {
-            art.src = '/api/artwork/' + encodeURIComponent(np.id) + '?v=' + encodeURIComponent(np.artworkKey || '');
-            art.style.visibility = 'visible';
+          const qrCard = document.getElementById('stageQrCard');
+          if (msg.showQrInStageView && msg.guestUrl) {
+            document.getElementById('stageQrUrl').textContent = msg.guestUrl;
+            qrCard.style.display = 'flex';
           } else {
-            art.style.visibility = 'hidden';
+            qrCard.style.display = 'none';
           }
+          syncStageArt(np ? np.id : null, !!(np && np.hasArtwork), np ? np.artworkKey : '');
           currentPosMs = msg.positionMs || 0;
           lyricsOffsetMs = msg.lyricsOffsetMs || 0;
           currentDurMs = msg.durationMs || (np ? np.durationMs || 0 : 0);

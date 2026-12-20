@@ -57,6 +57,24 @@ class WindowControls {
     }
   }
 
+  static Future<bool> copyImageToClipboard({
+    required Uint8List rgba,
+    required int width,
+    required int height,
+  }) async {
+    if (!isSupported) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('copyImageToClipboard', {
+        'width': width,
+        'height': height,
+        'rgba': rgba,
+      });
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Opens the platform file manager with [filePath] selected when supported.
   static Future<bool> revealInExplorer(String filePath) async {
     try {

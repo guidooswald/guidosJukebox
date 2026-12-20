@@ -195,14 +195,20 @@ class QueueGovernanceEngine {
   }
 
   /// Updates the cached artwork path on any queued entries matching [trackId].
+  /// Passing `null` or empty string clears the artwork path.
   /// Returns the number of entries updated.
-  int updateTrackArtwork(String trackId, String artworkPath) {
+  int updateTrackArtwork(String trackId, String? artworkPath) {
+    final normalized =
+        (artworkPath == null || artworkPath.isEmpty) ? null : artworkPath;
     var updated = 0;
     for (var i = 0; i < _entries.length; i++) {
       final entry = _entries[i];
-      if (entry.track.id == trackId && entry.track.artworkPath != artworkPath) {
+      if (entry.track.id == trackId && entry.track.artworkPath != normalized) {
         _entries[i] = entry.copyWith(
-          track: entry.track.copyWith(artworkPath: artworkPath),
+          track: entry.track.copyWith(
+            artworkPath: normalized,
+            clearArtworkPath: normalized == null,
+          ),
         );
         updated++;
       }

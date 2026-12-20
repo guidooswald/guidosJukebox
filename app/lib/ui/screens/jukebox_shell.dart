@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../audio/dual_deck_orchestrator.dart';
 import '../../core/app_info.dart';
@@ -1527,6 +1528,115 @@ class _JukeboxShellState extends State<JukeboxShell> {
                             ),
                           ),
                           const SizedBox(width: 8),
+                        ],
+                        if (snap.showQrInStageView) ...[
+                          Tooltip(
+                            message:
+                                'Click for full QR dialog • Right-click to copy QR image',
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: () => showDialog<void>(
+                                  context: context,
+                                  builder: (_) => QrJoinDialog(
+                                    lanUrl: widget.lanServer.lanUrl,
+                                    stageUrl: widget.lanServer.stageUrl,
+                                    connectedGuests:
+                                        widget.lanServer.connectedGuestCount,
+                                    uploadsEnabled: snap.guestUploadsEnabled,
+                                  ),
+                                ),
+                                onSecondaryTap: () async {
+                                  final messenger =
+                                      ScaffoldMessenger.of(context);
+                                  final copiedImage =
+                                      await copyQrCodeImageToClipboard(
+                                    widget.lanServer.lanUrl,
+                                  );
+                                  if (!mounted) return;
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        copiedImage
+                                            ? 'QR code image copied to clipboard!'
+                                            : 'Copied QR URL to clipboard: ${widget.lanServer.lanUrl}',
+                                      ),
+                                      duration: const Duration(seconds: 2),
+                                    ),
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: pal.surface.withValues(alpha: 0.90),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: pal.border),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(3),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: QrImageView(
+                                          data: widget.lanServer.lanUrl,
+                                          size: 52,
+                                          padding: EdgeInsets.zero,
+                                          backgroundColor: Colors.white,
+                                          eyeStyle: const QrEyeStyle(
+                                            eyeShape: QrEyeShape.square,
+                                            color: Color(0xFF111214),
+                                          ),
+                                          dataModuleStyle:
+                                              const QrDataModuleStyle(
+                                            dataModuleShape:
+                                                QrDataModuleShape.square,
+                                            color: Color(0xFF111214),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            'SCAN TO JOIN',
+                                            style: TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: 0.7,
+                                              color: pal.accent,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            widget.lanServer.lanUrl,
+                                            style: TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: pal.textPrimary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
                         ],
                         OutlinedButton.icon(
                           onPressed: () =>

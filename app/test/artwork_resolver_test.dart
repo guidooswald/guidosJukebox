@@ -33,19 +33,27 @@ void main() {
       }
     });
 
-    Track makeTrack(String id, {String? artworkPath}) => Track(
+    Track makeTrack(
+      String id, {
+      String title = 'Test Song',
+      String artist = 'Test Artist',
+      String album = 'Test Album',
+      String? artworkPath,
+    }) =>
+        Track(
           id: id,
           filePath: p.join(tempDir.path, '$id.mp3'),
-          title: 'Test Song',
-          artist: 'Test Artist',
-          album: 'Test Album',
+          title: title,
+          artist: artist,
+          album: album,
           genre: 'Pop',
           durationMs: 200000,
           artworkPath: artworkPath,
           addedAtMs: 1,
         );
 
-    test('forceOnline false keeps embedded artwork without HTTP calls', () async {
+    test('forceOnline false keeps embedded artwork without HTTP calls',
+        () async {
       final track = makeTrack('t1', artworkPath: embeddedFile.path);
       db.upsertTracks([track]);
 
@@ -71,7 +79,7 @@ void main() {
     });
 
     test(
-        'forceOnline true fetches online art over embedded art, caches _online file, and preserves embedded file',
+        'strict mode accepts matching artist+title, caches _online_strict file, and preserves embedded file',
         () async {
       final track = makeTrack('t1', artworkPath: embeddedFile.path);
       db.upsertTracks([track]);
@@ -84,7 +92,12 @@ void main() {
           return http.Response(
             jsonEncode({
               'results': [
-                {'artworkUrl100': 'https://cdn.example.com/100x100bb.jpg'},
+                {
+                  'artistName': 'Test Artist',
+                  'trackName': 'Test Song (Remastered)',
+                  'collectionName': 'Test Album',
+                  'artworkUrl100': 'https://cdn.example.com/100x100bb.jpg',
+                },
               ],
             }),
             200,
@@ -109,30 +122,172 @@ void main() {
         track,
         allowOnlineLookup: true,
         forceOnline: true,
+        strictMatch: true,
       );
 
       expect(resolved, isNotNull);
       expect(ArtworkResolver.isOnlineArtworkPath(resolved), isTrue);
-      expect(p.basename(resolved!), 't1_online.jpg');
+      expect(ArtworkResolver.isStrictOnlineArtworkPath(resolved), isTrue);
+      expect(p.basename(resolved!), 't1_online_strict.jpg');
       expect(File(resolved).existsSync(), isTrue);
       expect(embeddedFile.existsSync(), isTrue);
       expect(db.getTrackById('t1')?.artworkPath, resolved);
       expect(httpCalls, 2);
 
-      // Reuses cached _online file without making any additional HTTP calls.
+      // Reuses cached _online_strict file without extra HTTP calls.
       final callsBefore = httpCalls;
       final second = await resolver.resolveArtwork(
         track,
         allowOnlineLookup: true,
         forceOnline: true,
+        strictMatch: true,
       );
       expect(second, resolved);
       expect(httpCalls, callsBefore);
     });
 
-    test('forceOnline true falls back to embedded art when online returns 404',
+    test(
+        'strict mode rejects mismatched artist/title and karaoke results and falls back to embedded art',
         () async {
-      final track = makeTrack('t1', artworkPath: embeddedFile.path);
+      final track = makeTrack(
+        't1',
+        title: 'Midnight Runner',
+        artist: 'Echoes',
+        album: 'Top 100 Hits',
+        artworkPath: embeddedFile.path,
+      );
+      db.upsertTracks([track]);
+
+      var imageDownloads = 0;
+      final client = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          return http.Response(
+            jsonEncode({
+              'results': [
+                {
+                  'artistName': 'Karaoke Kings',
+                  'trackName': 'Midnight Runner (In the Style of Echoes)',
+                  'collectionName': 'Karaoke Party',
+                  'artworkUrl100': 'https://cdn.example.com/karaoke.jpg',
+                },
+                {
+                  'artistName': 'Wrong Band',
+                  'trackName': 'Completely Different Song',
+                  'collectionName': 'Other Album',
+                  'artworkUrl100': 'https://cdn.example.com/wrong.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.host == 'musicbrainz.org') {
+          return http.Response(
+            jsonEncode({
+              'recordings': [
+                {
+                  'score': 60,
+                  'title': 'Wrong Song',
+                  'artist-credit': [
+                    {'name': 'Other Artist'},
+                  ],
+                  'releases': [
+                    {'id': 'rel-1'},
+                  ],
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        imageDownloads++;
+        return http.Response('', 404);
+      });
+
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      );
+      final resolved = await resolver.resolveArtwork(
+        track,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: true,
+      );
+
+      expect(resolved, embeddedFile.path);
+      expect(imageDownloads, 0);
+    });
+
+    test('non-strict mode skips karaoke junk while allowing looser matches',
+        () async {
+      final track = makeTrack(
+        't1',
+        title: 'Midnight Runner',
+        artist: 'Echoes',
+        artworkPath: embeddedFile.path,
+      );
+      db.upsertTracks([track]);
+
+      final fakeImage = Uint8List.fromList(List<int>.filled(800, 9));
+      String? downloadedUrl;
+      final client = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          return http.Response(
+            jsonEncode({
+              'results': [
+                {
+                  'artistName': 'Tribute Stars',
+                  'trackName': 'Midnight Runner Karaoke Version',
+                  'collectionName': 'Tribute Hits',
+                  'artworkUrl100': 'https://cdn.example.com/karaoke.jpg',
+                },
+                {
+                  'artistName': 'Echoes Remix Team',
+                  'trackName': 'Runner Night',
+                  'collectionName': 'Singles',
+                  'artworkUrl100': 'https://cdn.example.com/loose.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.host == 'cdn.example.com') {
+          downloadedUrl = req.url.toString();
+          return http.Response.bytes(
+            fakeImage,
+            200,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
+        return http.Response('', 404);
+      });
+
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      );
+      final resolved = await resolver.resolveArtwork(
+        track,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: false,
+      );
+
+      expect(downloadedUrl, 'https://cdn.example.com/loose.jpg');
+      expect(p.basename(resolved!), 't1_online.jpg');
+      expect(ArtworkResolver.isStrictOnlineArtworkPath(resolved), isFalse);
+    });
+
+    test(
+        'strict mode restores embedded artwork when replacing an older fuzzy _online cover with no strict match',
+        () async {
+      final fuzzyFile = File(p.join(artDir.path, 't1_online.jpg'))
+        ..writeAsBytesSync(Uint8List.fromList(List<int>.filled(800, 5)));
+      final track = makeTrack('t1', artworkPath: fuzzyFile.path);
       db.upsertTracks([track]);
 
       final client = MockClient((_) async => http.Response('', 404));
@@ -145,12 +300,14 @@ void main() {
         track,
         allowOnlineLookup: true,
         forceOnline: true,
+        strictMatch: true,
       );
 
       expect(resolved, embeddedFile.path);
+      expect(db.getTrackById('t1')?.artworkPath, embeddedFile.path);
     });
 
-    test('QueueGovernanceEngine.updateTrackArtwork updates matching entries in place',
+    test('QueueGovernanceEngine.updateTrackArtwork updates and clears entries',
         () {
       final engine = QueueGovernanceEngine();
       final t1 = makeTrack('t1', artworkPath: embeddedFile.path);
@@ -162,6 +319,10 @@ void main() {
       expect(updated, 1);
       expect(engine.entries[0].track.artworkPath, 'C:/art/t1_online.jpg');
       expect(engine.entries[1].track.artworkPath, isNull);
+
+      final cleared = engine.updateTrackArtwork('t1', null);
+      expect(cleared, 1);
+      expect(engine.entries[0].track.artworkPath, isNull);
     });
   });
 }

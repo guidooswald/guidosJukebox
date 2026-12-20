@@ -254,6 +254,26 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       value: snap.alwaysFetchOnlineArtwork,
                       onChanged: widget.orchestrator.setAlwaysFetchOnlineArtwork,
                     ),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text('Strict Cover Art Matching'),
+                      subtitle: const Text(
+                        'Require close artist & track/album match when fetching online cover art (fewer wrong covers)',
+                      ),
+                      value: snap.strictCoverArtMatching,
+                      onChanged: (v) => widget.orchestrator
+                          .setStrictCoverArtMatching(v ?? true),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Show QR Code & URL in Stage View'),
+                      subtitle: const Text(
+                        'Display the guest Wi-Fi QR code and join URL on Stage View / TV screens',
+                      ),
+                      value: snap.showQrInStageView,
+                      onChanged: widget.orchestrator.setShowQrInStageView,
+                    ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Allow Guest Phone Uploads'),

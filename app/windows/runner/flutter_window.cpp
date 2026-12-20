@@ -6,8 +6,11 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -89,6 +92,83 @@ bool FlutterWindow::OnCreate() {
             }
           }
           result->Success();
+        } else if (method == "copyImageToClipboard") {
+          bool copied = false;
+          const auto* args = call.arguments();
+          if (args != nullptr &&
+              std::holds_alternative<flutter::EncodableMap>(*args)) {
+            const auto& map = std::get<flutter::EncodableMap>(*args);
+            const auto w_it = map.find(flutter::EncodableValue("width"));
+            const auto h_it = map.find(flutter::EncodableValue("height"));
+            const auto rgba_it = map.find(flutter::EncodableValue("rgba"));
+            if (w_it != map.end() && h_it != map.end() &&
+                rgba_it != map.end() &&
+                std::holds_alternative<int32_t>(w_it->second) &&
+                std::holds_alternative<int32_t>(h_it->second) &&
+                std::holds_alternative<std::vector<uint8_t>>(rgba_it->second)) {
+              const int32_t width = std::get<int32_t>(w_it->second);
+              const int32_t height = std::get<int32_t>(h_it->second);
+              const auto& rgba = std::get<std::vector<uint8_t>>(rgba_it->second);
+              const size_t expected =
+                  static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+              if (width > 0 && height > 0 && rgba.size() == expected) {
+                const size_t total_size = sizeof(BITMAPINFOHEADER) + expected;
+                HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, total_size);
+                if (hMem != nullptr) {
+                  auto* dst = static_cast<uint8_t*>(GlobalLock(hMem));
+                  if (dst != nullptr) {
+                    BITMAPINFOHEADER bih{};
+                    bih.biSize = sizeof(BITMAPINFOHEADER);
+                    bih.biWidth = width;
+                    bih.biHeight = height;  // positive = bottom-up DIB
+                    bih.biPlanes = 1;
+                    bih.biBitCount = 32;
+                    bih.biCompression = BI_RGB;
+                    bih.biSizeImage = static_cast<DWORD>(expected);
+                    std::memcpy(dst, &bih, sizeof(BITMAPINFOHEADER));
+
+                    auto* pixels = dst + sizeof(BITMAPINFOHEADER);
+                    const size_t row_bytes = static_cast<size_t>(width) * 4;
+                    for (int32_t y = 0; y < height; ++y) {
+                      const size_t src_row = static_cast<size_t>(y) * row_bytes;
+                      const size_t dst_row =
+                          static_cast<size_t>(height - 1 - y) * row_bytes;
+                      for (int32_t x = 0; x < width; ++x) {
+                        const size_t si = src_row + static_cast<size_t>(x) * 4;
+                        const size_t di = dst_row + static_cast<size_t>(x) * 4;
+                        const uint32_t r = rgba[si];
+                        const uint32_t g = rgba[si + 1];
+                        const uint32_t b = rgba[si + 2];
+                        const uint32_t a = rgba[si + 3];
+                        const uint32_t inv_a = 255 - a;
+                        pixels[di] =
+                            static_cast<uint8_t>((b * a + 255 * inv_a) / 255);
+                        pixels[di + 1] =
+                            static_cast<uint8_t>((g * a + 255 * inv_a) / 255);
+                        pixels[di + 2] =
+                            static_cast<uint8_t>((r * a + 255 * inv_a) / 255);
+                        pixels[di + 3] = 255;
+                      }
+                    }
+                    GlobalUnlock(hMem);
+
+                    if (OpenClipboard(hwnd)) {
+                      EmptyClipboard();
+                      if (SetClipboardData(CF_DIB, hMem) != nullptr) {
+                        copied = true;
+                        hMem = nullptr;  // Owned by the system now.
+                      }
+                      CloseClipboard();
+                    }
+                  }
+                  if (hMem != nullptr) {
+                    GlobalFree(hMem);
+                  }
+                }
+              }
+            }
+          }
+          result->Success(flutter::EncodableValue(copied));
         } else if (method == "revealInExplorer") {
           bool revealed = false;
           const auto* args = call.arguments();

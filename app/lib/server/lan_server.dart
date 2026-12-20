@@ -12,6 +12,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../audio/dual_deck_orchestrator.dart';
 import '../core/models/playback_state.dart';
 import '../core/models/track.dart';
+import '../core/qr_svg_builder.dart';
 import '../data/audio_file_validator.dart';
 import '../data/jukebox_database.dart';
 import '../data/library_scanner.dart';
@@ -88,6 +89,12 @@ class LanServer {
         'isPlaying': snap.isPlaying,
         'isBlending': snap.isBlending,
         'blendProgress': orchestrator.blendProgressNotifier.value,
+        'currentTrackId': snap.currentTrack?.id,
+        'currentHasArtwork': snap.currentTrack?.artworkPath != null &&
+            snap.currentTrack!.artworkPath!.isNotEmpty &&
+            File(snap.currentTrack!.artworkPath!).existsSync(),
+        'currentArtworkKey':
+            _artworkVersionForPath(snap.currentTrack?.artworkPath),
       });
       _sendToSockets(_stageSockets, payload);
     });
@@ -133,6 +140,27 @@ class LanServer {
       );
     }
 
+    if (req.method == 'GET' && path == 'api/qr.svg') {
+      return Response.ok(
+        buildQrSvg(lanUrl),
+        headers: {
+          'Content-Type': 'image/svg+xml; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        },
+      );
+    }
+
+    if (req.method == 'GET' && path == 'print-qr') {
+      return Response.ok(
+        buildPrintableQrHtml(
+          lanUrl: lanUrl,
+          stageUrl: stageUrl,
+          uploadsEnabled: orchestrator.snapshot.guestUploadsEnabled,
+        ),
+        headers: {'Content-Type': 'text/html; charset=utf-8'},
+      );
+    }
+
     if (req.method == 'GET' && path == 'api/info') {
       return _jsonOk({
         'name': "Guido's Jukebox",
@@ -150,8 +178,15 @@ class LanServer {
     if (req.method == 'GET' && path == 'api/queue') {
       final viewerId = req.url.queryParameters['guestId'];
       final snap = orchestrator.snapshot;
+      final currentJson = snap.currentTrack?.toJson();
+      if (currentJson != null) {
+        final artPath = snap.currentTrack?.artworkPath;
+        currentJson['hasArtwork'] =
+            artPath != null && artPath.isNotEmpty && File(artPath).existsSync();
+        currentJson['artworkKey'] = _artworkVersionForPath(artPath);
+      }
       return _jsonOk({
-        'currentTrack': snap.currentTrack?.toJson(),
+        'currentTrack': currentJson,
         'requestedBy': snap.currentRequestedBy,
         'isPlaying': snap.isPlaying,
         'queue': [
@@ -236,11 +271,11 @@ class LanServer {
 
     if (req.method == 'GET' && path.startsWith('api/artwork/')) {
       final trackId = path.substring('api/artwork/'.length);
-      final track = database.getTrackById(trackId);
-      if (track?.artworkPath == null) {
+      final livePath = _liveArtworkPathForTrackId(trackId);
+      if (livePath == null || livePath.isEmpty) {
         return Response.notFound('No artwork');
       }
-      final file = File(track!.artworkPath!);
+      final file = File(livePath);
       if (!file.existsSync()) {
         return Response.notFound('No artwork');
       }
@@ -249,7 +284,7 @@ class LanServer {
         file.readAsBytesSync(),
         headers: {
           'Content-Type': ext == '.png' ? 'image/png' : 'image/jpeg',
-          'Cache-Control': 'no-cache',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
         },
       );
     }
@@ -331,6 +366,34 @@ class LanServer {
     _sendToSockets(_stageSockets, _buildStageStateJson());
   }
 
+  String? _liveArtworkPathForTrackId(String trackId) {
+    final snap = orchestrator.snapshot;
+    if (snap.currentTrack?.id == trackId) {
+      return snap.currentTrack?.artworkPath;
+    }
+    if (snap.nextTrack?.id == trackId) {
+      return snap.nextTrack?.artworkPath;
+    }
+    for (final entry in snap.queue) {
+      if (entry.track.id == trackId) {
+        return entry.track.artworkPath;
+      }
+    }
+    return database.getTrackById(trackId)?.artworkPath;
+  }
+
+  String _artworkVersionForPath(String? path) {
+    if (path == null || path.isEmpty) return '';
+    try {
+      final file = File(path);
+      if (!file.existsSync()) return '';
+      final stat = file.statSync();
+      return '${stat.modified.millisecondsSinceEpoch}_${stat.size}_${path.hashCode.toRadixString(36)}';
+    } catch (_) {
+      return '';
+    }
+  }
+
   List<Map<String, Object?>> _buildUpNextList(PlaybackSnapshot snap) {
     if (snap.queue.isNotEmpty) {
       return snap.queue
@@ -342,12 +405,10 @@ class LanServer {
               'artist': e.track.artist,
               'guestName': e.guestName,
               'isAutoDj': e.isAutoDj,
-              'hasArtwork':
-                  e.track.artworkPath != null && e.track.artworkPath!.isNotEmpty,
-              'artworkKey':
-                  (e.track.artworkPath == null || e.track.artworkPath!.isEmpty)
-                      ? ''
-                      : e.track.artworkPath!.hashCode.toRadixString(36),
+              'hasArtwork': e.track.artworkPath != null &&
+                  e.track.artworkPath!.isNotEmpty &&
+                  File(e.track.artworkPath!).existsSync(),
+              'artworkKey': _artworkVersionForPath(e.track.artworkPath),
             },
           )
           .toList();
@@ -361,10 +422,10 @@ class LanServer {
           'artist': nt.artist,
           'guestName': 'Auto-DJ',
           'isAutoDj': true,
-          'hasArtwork': nt.artworkPath != null && nt.artworkPath!.isNotEmpty,
-          'artworkKey': (nt.artworkPath == null || nt.artworkPath!.isEmpty)
-              ? ''
-              : nt.artworkPath!.hashCode.toRadixString(36),
+          'hasArtwork': nt.artworkPath != null &&
+              nt.artworkPath!.isNotEmpty &&
+              File(nt.artworkPath!).existsSync(),
+          'artworkKey': _artworkVersionForPath(nt.artworkPath),
         },
       ];
     }
@@ -373,16 +434,33 @@ class LanServer {
 
   String _buildStageStateJson() {
     final snap = orchestrator.snapshot;
+    final currentJson = snap.currentTrack?.toJson();
+    if (currentJson != null) {
+      final artPath = snap.currentTrack?.artworkPath;
+      currentJson['hasArtwork'] =
+          artPath != null && artPath.isNotEmpty && File(artPath).existsSync();
+      currentJson['artworkKey'] = _artworkVersionForPath(artPath);
+    }
+    final nextJson = snap.nextTrack?.toJson();
+    if (nextJson != null) {
+      final nextPath = snap.nextTrack?.artworkPath;
+      nextJson['hasArtwork'] = nextPath != null &&
+          nextPath.isNotEmpty &&
+          File(nextPath).existsSync();
+      nextJson['artworkKey'] = _artworkVersionForPath(nextPath);
+    }
     return jsonEncode({
       'type': 'state',
-      'currentTrack': snap.currentTrack?.toJson(),
+      'currentTrack': currentJson,
       'requestedBy': snap.currentRequestedBy,
-      'nextTrack': snap.nextTrack?.toJson(),
+      'nextTrack': nextJson,
       'upNext': _buildUpNextList(snap),
       'positionMs': orchestrator.positionNotifier.value,
       'lyricsOffsetMs': orchestrator.lyricsOffsetNotifier.value,
       'durationMs': snap.durationMs,
       'isPlaying': snap.isPlaying,
+      'showQrInStageView': snap.showQrInStageView,
+      'guestUrl': lanUrl,
       'isBlending': snap.isBlending,
       'blendProgress': orchestrator.blendProgressNotifier.value,
       'lyrics': snap.currentLyrics?.lines.map((l) => l.toJson()).toList() ?? [],

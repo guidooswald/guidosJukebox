@@ -53,6 +53,7 @@ class Track {
 
   Track copyWith({
     String? artworkPath,
+    bool clearArtworkPath = false,
     String? embeddedLyrics,
   }) {
     return Track(
@@ -63,7 +64,7 @@ class Track {
       album: album,
       genre: genre,
       durationMs: durationMs,
-      artworkPath: artworkPath ?? this.artworkPath,
+      artworkPath: clearArtworkPath ? null : (artworkPath ?? this.artworkPath),
       embeddedLyrics: embeddedLyrics ?? this.embeddedLyrics,
       replayGainDb: replayGainDb,
       fadeInCueMs: fadeInCueMs,
