@@ -117,6 +117,26 @@ class EmbeddedWebPages {
       background: var(--raised); border: 1px solid var(--border);
       border-radius: 9px; padding: 10px 12px;
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      transition: border-color 350ms ease, background-color 350ms ease;
+      will-change: transform;
+    }
+    .row.row-promoted {
+      border-color: var(--accent);
+      background: rgba(240, 90, 40, 0.16);
+      position: relative;
+      z-index: 2;
+    }
+    .lock-badge {
+      background: var(--surface);
+      border: 1px solid rgba(240, 90, 40, 0.55);
+      color: var(--accent);
+      padding: 6px 9px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .row-info { min-width: 0; }
     .row-title { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -310,6 +330,76 @@ class EmbeddedWebPages {
       };
     });
 
+    let lastQueueSig = '';
+    function renderQueueAnimated(qList, queue) {
+      const sig = queue.map(e => `${e.id}:${e.voteScore}:${e.hasVoted ? 1 : 0}:${e.isOwn ? 1 : 0}:${e.isLockedNext ? 1 : 0}:${e.guestName}`).join('|');
+      if (sig === lastQueueSig) return;
+      lastQueueSig = sig;
+
+      if (queue.length === 0) {
+        qList.innerHTML = '<div style="font-size:13px;color:var(--muted);">Queue is empty — add a song!</div>';
+        return;
+      }
+
+      // 1. Capture old positions (FLIP First)
+      const prevMeta = new Map();
+      qList.querySelectorAll('.row[data-id]').forEach(el => {
+        prevMeta.set(el.dataset.id, {
+          top: el.getBoundingClientRect().top,
+          idx: Number(el.dataset.idx),
+        });
+      });
+
+      // 2. Render updated order
+      qList.innerHTML = queue.map((e, i) => `
+        <div class="row" data-id="${esc(e.id)}" data-idx="${i}">
+          <div class="row-info">
+            <div class="row-title">${i + 1}. ${esc(e.track.title)}</div>
+            <div class="row-sub">${esc(e.track.artist)} • ${esc(e.guestName)} (R${e.roundIndex})</div>
+          </div>
+          ${e.isLockedNext
+            ? '<span class="lock-badge" title="Locked as next song — upvotes move songs up to #2 max">&#128274; Next</span>'
+            : `<button class="btn ${e.hasVoted ? 'voted' : ''}" ${e.isOwn ? 'disabled title="Your song (cannot self-upvote)"' : `onclick="vote('${e.id}')"`}>&#9650; ${e.voteScore}</button>`}
+        </div>
+      `).join('');
+
+      // 3. Invert & Play smoothly for rows whose position changed
+      const moving = [];
+      qList.querySelectorAll('.row[data-id]').forEach(el => {
+        const old = prevMeta.get(el.dataset.id);
+        if (!old) return;
+        const newTop = el.getBoundingClientRect().top;
+        const dy = old.top - newTop;
+        const newIdx = Number(el.dataset.idx);
+        if (Math.abs(dy) > 1) {
+          el.style.transition = 'none';
+          el.style.transform = `translateY(${dy}px)`;
+          if (newIdx < old.idx) {
+            el.classList.add('row-promoted');
+          }
+          moving.push(el);
+        }
+      });
+
+      if (moving.length > 0) {
+        // Force reflow so starting transform commits before transitioning to 0.
+        void qList.offsetHeight;
+        requestAnimationFrame(() => {
+          moving.forEach(el => {
+            el.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1), border-color 350ms ease, background-color 350ms ease';
+            el.style.transform = 'translateY(0)';
+          });
+          setTimeout(() => {
+            moving.forEach(el => {
+              el.classList.remove('row-promoted');
+              el.style.transition = '';
+              el.style.transform = '';
+            });
+          }, 650);
+        });
+      }
+    }
+
     async function refreshState() {
       const res = await fetch('/api/queue?guestId=' + encodeURIComponent(guestId));
       const data = await res.json();
@@ -324,21 +414,7 @@ class EmbeddedWebPages {
         art.style.visibility = 'hidden';
       }
 
-      const qList = document.getElementById('queueList');
-      const queue = data.queue || [];
-      if (queue.length === 0) {
-        qList.innerHTML = '<div style="font-size:13px;color:var(--muted);">Queue is empty — add a song!</div>';
-      } else {
-        qList.innerHTML = queue.map((e, i) => `
-          <div class="row">
-            <div class="row-info">
-              <div class="row-title">${i + 1}. ${esc(e.track.title)}</div>
-              <div class="row-sub">${esc(e.track.artist)} • ${esc(e.guestName)} (R${e.roundIndex})</div>
-            </div>
-            <button class="btn ${e.hasVoted ? 'voted' : ''}" ${e.isOwn ? 'disabled title="Your song (cannot self-upvote)"' : `onclick="vote('${e.id}')"`}>&#9650; ${e.voteScore}</button>
-          </div>
-        `).join('');
-      }
+      renderQueueAnimated(document.getElementById('queueList'), data.queue || []);
     }
 
     async function runSearch() {

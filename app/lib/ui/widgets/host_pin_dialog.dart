@@ -27,6 +27,94 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
   final TextEditingController _pinController = TextEditingController();
   String? _pinError;
 
+  Widget _buildAutoDjGenreSelector(JukeboxPalette p, String? preferredGenre) {
+    final genreCounts = widget.database.getGenreCounts();
+    String? matchedValue;
+    if (preferredGenre != null && preferredGenre.trim().isNotEmpty) {
+      final target = preferredGenre.trim().toLowerCase();
+      for (final g in genreCounts) {
+        if (g.genre.toLowerCase() == target) {
+          matchedValue = g.genre;
+          break;
+        }
+      }
+      matchedValue ??= preferredGenre.trim();
+    }
+
+    final hasMissingCustom = matchedValue != null &&
+        !genreCounts.any((g) => g.genre == matchedValue);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Auto-DJ Preferred Genre',
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: p.raised,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String?>(
+                      value: matchedValue,
+                      isExpanded: true,
+                      menuMaxHeight: 320,
+                      dropdownColor: p.surface,
+                      style: TextStyle(color: p.textPrimary, fontSize: 13),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Any Genre (All Tracks)'),
+                        ),
+                        if (hasMissingCustom)
+                          DropdownMenuItem<String?>(
+                            value: matchedValue,
+                            child: Text('$matchedValue (0)'),
+                          ),
+                        for (final g in genreCounts)
+                          DropdownMenuItem<String?>(
+                            value: g.genre,
+                            child: Text(
+                              '${g.genre} (${g.count})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: widget.orchestrator.setAutoDjPreferredGenre,
+                    ),
+                  ),
+                ),
+              ),
+              if (matchedValue != null) ...[
+                const SizedBox(width: 6),
+                IconButton(
+                  tooltip: 'Clear preferred genre',
+                  icon: Icon(Icons.close, size: 18, color: p.textMuted),
+                  onPressed: () =>
+                      widget.orchestrator.setAutoDjPreferredGenre(null),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _pinController.dispose();
@@ -147,6 +235,7 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       value: snap.autoDjEnabled,
                       onChanged: widget.orchestrator.setAutoDjEnabled,
                     ),
+                    _buildAutoDjGenreSelector(p, snap.autoDjPreferredGenre),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Online Lyrics & Cover Art'),

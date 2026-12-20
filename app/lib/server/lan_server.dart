@@ -154,9 +154,13 @@ class LanServer {
         'currentTrack': snap.currentTrack?.toJson(),
         'requestedBy': snap.currentRequestedBy,
         'isPlaying': snap.isPlaying,
-        'queue': snap.queue
-            .map((e) => e.toJson(viewerGuestId: viewerId))
-            .toList(),
+        'queue': [
+          for (var i = 0; i < snap.queue.length; i++)
+            {
+              ...snap.queue[i].toJson(viewerGuestId: viewerId),
+              'isLockedNext': i == 0 && !snap.queue[i].isAutoDj,
+            },
+        ],
       });
     }
 
@@ -195,9 +199,14 @@ class LanServer {
             jsonDecode(await req.readAsString()) as Map<String, dynamic>;
         final guestId = (body['guestId'] as String?) ?? 'lan_guest';
         final ok = orchestrator.toggleVote(entryId: entryId, guestId: guestId);
+        final locked = !ok && orchestrator.queueEngine.isLockedNext(entryId);
         return _jsonOk({
           'ok': ok,
-          'error': ok ? null : 'You cannot upvote your own song.',
+          'error': ok
+              ? null
+              : (locked
+                  ? 'Next song is locked and will play next.'
+                  : 'You cannot upvote your own song.'),
         });
       }
     }

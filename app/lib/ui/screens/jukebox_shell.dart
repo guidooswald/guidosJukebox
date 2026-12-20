@@ -16,6 +16,7 @@ import '../../server/lan_server.dart';
 import '../core/jukebox_themes.dart';
 import '../core/turntable_icon_painter.dart';
 import '../core/window_controls.dart';
+import '../widgets/animated_queue_list.dart';
 import '../widgets/audio_visualizer.dart';
 import '../widgets/host_pin_dialog.dart';
 import '../widgets/lyrics_panel.dart';
@@ -881,38 +882,6 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   ),
                 ),
                 const Spacer(),
-                if (snap.currentLyrics?.isSynced ?? false)
-                  ValueListenableBuilder<int>(
-                    valueListenable: widget.orchestrator.lyricsOffsetNotifier,
-                    builder: (context, offsetMs, _) {
-                      final sec = offsetMs / 1000.0;
-                      final label = offsetMs == 0
-                          ? 'Sync 0.0s'
-                          : 'Sync ${sec > 0 ? '+' : ''}${sec.toStringAsFixed(1)}s';
-                      return Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _nudgeBtn(
-                            pal,
-                            '-0.5s',
-                            () => widget.orchestrator.nudgeLyricsOffset(-500),
-                          ),
-                          const SizedBox(width: 4),
-                          GestureDetector(
-                            onTap: widget.orchestrator.resetLyricsOffset,
-                            child: _pill(pal, label),
-                          ),
-                          const SizedBox(width: 4),
-                          _nudgeBtn(
-                            pal,
-                            '+0.5s',
-                            () => widget.orchestrator.nudgeLyricsOffset(500),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                      );
-                    },
-                  ),
                 if (snap.currentLyrics != null)
                   _pill(
                     pal,
@@ -929,17 +898,30 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: pal.border),
                 ),
-                child: ValueListenableBuilder<int>(
-                  valueListenable: widget.orchestrator.positionNotifier,
-                  builder: (context, posMs, _) => ValueListenableBuilder<int>(
-                    valueListenable: widget.orchestrator.lyricsOffsetNotifier,
-                    builder: (context, offsetMs, _) => LyricsPanel(
-                      lyrics: snap.currentLyrics,
-                      positionMs: posMs,
-                      durationMs: snap.durationMs,
-                      offsetMs: offsetMs,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ValueListenableBuilder<int>(
+                      valueListenable: widget.orchestrator.positionNotifier,
+                      builder: (context, posMs, _) =>
+                          ValueListenableBuilder<int>(
+                        valueListenable:
+                            widget.orchestrator.lyricsOffsetNotifier,
+                        builder: (context, offsetMs, _) => LyricsPanel(
+                          lyrics: snap.currentLyrics,
+                          positionMs: posMs,
+                          durationMs: snap.durationMs,
+                          offsetMs: offsetMs,
+                        ),
+                      ),
                     ),
-                  ),
+                    if (snap.currentLyrics?.isSynced ?? false)
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: _buildLyricsSyncOverlay(pal),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -1118,108 +1100,15 @@ class _JukeboxShellState extends State<JukeboxShell> {
       );
     }
 
-    return ListView.separated(
-      itemCount: snap.queue.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final entry = snap.queue[index];
-        final voted = entry.voterIds.contains('kiosk');
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onSecondaryTap: () => _showTrackMetadata(entry.track),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: pal.raised,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: pal.border),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: pal.surface,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: pal.border),
-                  ),
-                  child: Text(
-                    '${index + 1}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: pal.textSecondary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        entry.track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: pal.textPrimary,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${entry.track.artist} • ${entry.guestName} (R${entry.roundIndex})',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: pal.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-                Tooltip(
-                  message: (!entry.isAutoDj && entry.guestId == 'kiosk')
-                      ? 'You cannot upvote your own song'
-                      : 'Upvote song',
-                  child: OutlinedButton(
-                    onPressed: (!entry.isAutoDj && entry.guestId == 'kiosk')
-                        ? null
-                        : () => widget.orchestrator.toggleVote(
-                              entryId: entry.id,
-                              guestId: 'kiosk',
-                            ),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      side: BorderSide(color: voted ? pal.accent : pal.border),
-                    ),
-                    child: Text(
-                      '▲ ${entry.voteScore}',
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        color: (!entry.isAutoDj && entry.guestId == 'kiosk')
-                            ? pal.textMuted
-                            : (voted ? pal.accent : pal.textPrimary),
-                      ),
-                    ),
-                  ),
-                ),
-                if (snap.canHostControl) ...[
-                  const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: 'Remove from queue',
-                    icon: Icon(Icons.close, size: 16, color: pal.textMuted),
-                    onPressed: () =>
-                        widget.orchestrator.removeQueueEntry(entry.id),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
+    return AnimatedQueueList(
+      entries: snap.queue,
+      canHostControl: snap.canHostControl,
+      onToggleVote: (entryId) => widget.orchestrator.toggleVote(
+        entryId: entryId,
+        guestId: 'kiosk',
+      ),
+      onRemove: widget.orchestrator.removeQueueEntry,
+      onSecondaryTap: _showTrackMetadata,
     );
   }
 
@@ -1655,21 +1544,33 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   const SizedBox(height: 16),
                   Expanded(
                     child: showLyrics
-                        ? ValueListenableBuilder<int>(
-                            valueListenable:
-                                widget.orchestrator.positionNotifier,
-                            builder: (context, posMs, _) =>
-                                ValueListenableBuilder<int>(
-                              valueListenable:
-                                  widget.orchestrator.lyricsOffsetNotifier,
-                              builder: (context, offsetMs, _) => LyricsPanel(
-                                lyrics: snap.currentLyrics,
-                                positionMs: posMs,
-                                durationMs: snap.durationMs,
-                                offsetMs: offsetMs,
-                                stageMode: true,
+                        ? Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ValueListenableBuilder<int>(
+                                valueListenable:
+                                    widget.orchestrator.positionNotifier,
+                                builder: (context, posMs, _) =>
+                                    ValueListenableBuilder<int>(
+                                  valueListenable:
+                                      widget.orchestrator.lyricsOffsetNotifier,
+                                  builder: (context, offsetMs, _) =>
+                                      LyricsPanel(
+                                    lyrics: snap.currentLyrics,
+                                    positionMs: posMs,
+                                    durationMs: snap.durationMs,
+                                    offsetMs: offsetMs,
+                                    stageMode: true,
+                                  ),
+                                ),
                               ),
-                            ),
+                              if (snap.currentLyrics?.isSynced ?? false)
+                                Positioned(
+                                  top: 8,
+                                  right: 8,
+                                  child: _buildLyricsSyncOverlay(pal),
+                                ),
+                            ],
                           )
                         : Center(
                             child: IgnorePointer(
@@ -2141,27 +2042,125 @@ class _JukeboxShellState extends State<JukeboxShell> {
     );
   }
 
-  Widget _nudgeBtn(JukeboxPalette pal, String label, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        decoration: BoxDecoration(
-          color: pal.raised,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: pal.border),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 10.5,
-            fontFamily: 'monospace',
-            fontWeight: FontWeight.w700,
-            color: pal.textSecondary,
+  Widget _buildLyricsSyncOverlay(JukeboxPalette pal) {
+    return ValueListenableBuilder<int>(
+      valueListenable: widget.orchestrator.lyricsOffsetNotifier,
+      builder: (context, offsetMs, _) {
+        final sec = offsetMs / 1000.0;
+        final label = offsetMs == 0
+            ? '0.0s'
+            : '${sec > 0 ? '+' : ''}${sec.toStringAsFixed(1)}s';
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          decoration: BoxDecoration(
+            color: pal.surface.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: pal.border),
           ),
-        ),
-      ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Tooltip(
+                message: 'Move lyrics back 0.5s (later)',
+                child: InkWell(
+                  onTap: () => widget.orchestrator.nudgeLyricsOffset(-500),
+                  borderRadius: BorderRadius.circular(5),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.chevron_left,
+                          size: 13,
+                          color: pal.textSecondary,
+                        ),
+                        Text(
+                          '-0.5s',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w700,
+                            color: pal.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Tooltip(
+                message: 'Click to reset lyrics sync offset',
+                child: InkWell(
+                  onTap: widget.orchestrator.resetLyricsOffset,
+                  borderRadius: BorderRadius.circular(5),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: offsetMs != 0
+                          ? pal.accent.withValues(alpha: 0.16)
+                          : pal.raised,
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(
+                        color: offsetMs != 0
+                            ? pal.accent.withValues(alpha: 0.6)
+                            : pal.border,
+                      ),
+                    ),
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w700,
+                        color: offsetMs != 0 ? pal.accent : pal.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Tooltip(
+                message: 'Move lyrics ahead 0.5s (earlier)',
+                child: InkWell(
+                  onTap: () => widget.orchestrator.nudgeLyricsOffset(500),
+                  borderRadius: BorderRadius.circular(5),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '+0.5s',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w700,
+                            color: pal.textSecondary,
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right,
+                          size: 13,
+                          color: pal.textSecondary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

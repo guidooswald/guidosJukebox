@@ -54,6 +54,12 @@ class QueueGovernanceEngine {
   List<QueueEntry> get entries => List.unmodifiable(_entries);
   int get currentRound => _currentRound;
 
+  /// Whether [entryId] is locked in slot #1 (next song to play).
+  bool isLockedNext(String entryId) =>
+      _entries.isNotEmpty &&
+      !_entries.first.isAutoDj &&
+      _entries.first.id == entryId;
+
   /// Enqueues a track for [guestId]/[guestName] using fair round-robin scheduling.
   EnqueueResult enqueue({
     required Track track,
@@ -69,6 +75,11 @@ class QueueGovernanceEngine {
         _entries.indexWhere((e) => !e.isAutoDj && e.track.id == track.id);
     if (existingIdx >= 0) {
       final existing = _entries[existingIdx];
+      if (existingIdx == 0 && !existing.isAutoDj) {
+        return EnqueueResult.rejected(
+          '"${track.title}" is already locked to play next!',
+        );
+      }
       if (existing.guestId == guestId) {
         return EnqueueResult.rejected(
           '"${track.title}" is already queued by you.',
@@ -153,12 +164,15 @@ class QueueGovernanceEngine {
   }
 
   /// Toggles an upvote for [entryId] from [guestId].
-  /// Disallows upvoting a guest's own song.
+  /// Disallows upvoting a guest's own song or the locked next song (slot #1).
   bool toggleVote({required String entryId, required String guestId}) {
     final index = _entries.indexWhere((e) => e.id == entryId);
     if (index < 0) return false;
 
     final existing = _entries[index];
+    if (index == 0 && !existing.isAutoDj) {
+      return false;
+    }
     if (!existing.isAutoDj && existing.guestId == guestId) {
       return false;
     }
@@ -200,11 +214,43 @@ class QueueGovernanceEngine {
         nowMs ?? DateTime.now().millisecondsSinceEpoch;
   }
 
+  /// Selects an Auto-DJ track, preferring [preferredGenre] when non-empty and available.
+  Track? pickAutoDjTrack({
+    required List<Track> library,
+    String? excludeTrackId,
+    String? preferredGenre,
+    int? nowMs,
+  }) {
+    if (library.isEmpty) return null;
+    final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final targetGenre = preferredGenre?.trim().toLowerCase() ?? '';
+    final genrePool = targetGenre.isEmpty
+        ? const <Track>[]
+        : library
+            .where((t) => t.genre.trim().toLowerCase() == targetGenre)
+            .toList();
+    final sourcePool = genrePool.isNotEmpty ? genrePool : library;
+
+    final candidates = sourcePool.where((t) {
+      if (t.id == excludeTrackId) return false;
+      final last = _recentPlayedAtMs[t.id];
+      if (last == null) return true;
+      return timestamp - last >= cooldownDuration.inMilliseconds;
+    }).toList();
+
+    final pool = candidates.isNotEmpty
+        ? candidates
+        : sourcePool.where((t) => t.id != excludeTrackId).toList();
+    final finalPool = pool.isNotEmpty ? pool : sourcePool;
+    return finalPool[_random.nextInt(finalPool.length)];
+  }
+
   /// Pops the next entry to play, or picks an Auto-DJ track from [library] if empty.
   QueueEntry? popNext({
     required List<Track> library,
     required bool autoDjEnabled,
     String? excludeTrackId,
+    String? preferredGenre,
     int? nowMs,
   }) {
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
@@ -220,18 +266,13 @@ class QueueGovernanceEngine {
 
     if (!autoDjEnabled || library.isEmpty) return null;
 
-    final candidates = library.where((t) {
-      if (t.id == excludeTrackId) return false;
-      final last = _recentPlayedAtMs[t.id];
-      if (last == null) return true;
-      return timestamp - last >= cooldownDuration.inMilliseconds;
-    }).toList();
-
-    final pool = candidates.isNotEmpty
-        ? candidates
-        : library.where((t) => t.id != excludeTrackId).toList();
-    final finalPool = pool.isNotEmpty ? pool : library;
-    final chosen = finalPool[_random.nextInt(finalPool.length)];
+    final chosen = pickAutoDjTrack(
+      library: library,
+      excludeTrackId: excludeTrackId,
+      preferredGenre: preferredGenre,
+      nowMs: timestamp,
+    );
+    if (chosen == null) return null;
     markTrackPlayed(chosen.id, nowMs: timestamp);
 
     return QueueEntry(
@@ -247,21 +288,29 @@ class QueueGovernanceEngine {
     );
   }
 
+  int _compareEntries(QueueEntry a, QueueEntry b) {
+    if (a.isAutoDj != b.isAutoDj) return a.isAutoDj ? 1 : -1;
+    final effA = a.roundIndex - a.voteScore;
+    final effB = b.roundIndex - b.voteScore;
+    if (effA != effB) {
+      return effA.compareTo(effB);
+    }
+    if (a.voteScore != b.voteScore) {
+      return b.voteScore.compareTo(a.voteScore);
+    }
+    if (a.roundIndex != b.roundIndex) {
+      return a.roundIndex.compareTo(b.roundIndex);
+    }
+    return a.createdAtMs.compareTo(b.createdAtMs);
+  }
+
   void _sortEntries() {
-    _entries.sort((a, b) {
-      if (a.isAutoDj != b.isAutoDj) return a.isAutoDj ? 1 : -1;
-      final effA = a.roundIndex - a.voteScore;
-      final effB = b.roundIndex - b.voteScore;
-      if (effA != effB) {
-        return effA.compareTo(effB);
-      }
-      if (a.voteScore != b.voteScore) {
-        return b.voteScore.compareTo(a.voteScore);
-      }
-      if (a.roundIndex != b.roundIndex) {
-        return a.roundIndex.compareTo(b.roundIndex);
-      }
-      return a.createdAtMs.compareTo(b.createdAtMs);
-    });
+    if (_entries.length <= 1) return;
+    if (!_entries.first.isAutoDj) {
+      final tail = _entries.sublist(1)..sort(_compareEntries);
+      _entries.setRange(1, _entries.length, tail);
+    } else {
+      _entries.sort(_compareEntries);
+    }
   }
 }

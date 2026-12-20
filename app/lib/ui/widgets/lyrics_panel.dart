@@ -151,9 +151,11 @@ class _LyricsPanelState extends State<LyricsPanel> {
       final activeIdx = LrcParser.activeLineIndex(data.lines, effectivePos);
       return SingleChildScrollView(
         controller: _scrollController,
-        padding: EdgeInsets.symmetric(
-          vertical: widget.stageMode ? 28 : 14,
-          horizontal: 14,
+        padding: EdgeInsets.fromLTRB(
+          14,
+          36,
+          14,
+          widget.stageMode ? 28 : 14,
         ),
         child: Column(
           crossAxisAlignment: widget.stageMode

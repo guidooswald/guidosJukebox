@@ -2,13 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:guidos_jukebox/core/models/track.dart';
 import 'package:guidos_jukebox/domain/queue_governance_engine.dart';
 
-Track _track(String id, String title) => Track(
+Track _track(String id, String title, {String genre = 'Electronic'}) => Track(
       id: id,
       filePath: 'C:/music/$id.mp3',
       title: title,
       artist: 'Artist',
       album: 'Album',
-      genre: 'Electronic',
+      genre: genre,
       durationMs: 200000,
       addedAtMs: 1000,
     );
@@ -31,25 +31,47 @@ void main() {
       expect(orderedTitles, ['Alice 1', 'Bob 1', 'Alice 2', 'Alice 3']);
     });
 
-    test('orders higher-voted tracks first within the same round', () {
+    test('locks slot #1 so higher-voted tracks move to slot #2 max', () {
       final engine = QueueGovernanceEngine();
       final t1 = _track('t1', 'Song A');
       final t2 = _track('t2', 'Song B');
+      final t3 = _track('t3', 'Song C');
 
-      engine.enqueue(track: t1, guestId: 'alice', guestName: 'Alice', nowMs: 100);
-      final resB = engine.enqueue(
-        track: t2,
-        guestId: 'bob',
-        guestName: 'Bob',
-        nowMs: 200,
+      final resA = engine.enqueue(
+        track: t1,
+        guestId: 'alice',
+        guestName: 'Alice',
+        nowMs: 100,
+      );
+      engine.enqueue(track: t2, guestId: 'bob', guestName: 'Bob', nowMs: 200);
+      final resC = engine.enqueue(
+        track: t3,
+        guestId: 'charlie',
+        guestName: 'Charlie',
+        nowMs: 300,
       );
 
-      engine.toggleVote(entryId: resB.entry!.id, guestId: 'charlie');
-      expect(engine.entries.first.track.title, 'Song B');
-      expect(engine.entries.first.voteScore, 1);
+      expect(engine.isLockedNext(resA.entry!.id), isTrue);
+      expect(engine.isLockedNext(resC.entry!.id), isFalse);
+      expect(
+        engine.toggleVote(entryId: resA.entry!.id, guestId: 'dave'),
+        isFalse,
+      );
+
+      engine.toggleVote(entryId: resC.entry!.id, guestId: 'dave');
+      expect(
+        engine.entries.map((e) => e.track.title).toList(),
+        ['Song A', 'Song C', 'Song B'],
+      );
+      expect(engine.entries[1].voteScore, 1);
+
+      // Even with multiple upvotes, Song C cannot overtake locked slot #1.
+      engine.toggleVote(entryId: resC.entry!.id, guestId: 'eve');
+      expect(engine.entries.first.track.title, 'Song A');
+      expect(engine.entries[1].track.title, 'Song C');
     });
 
-    test('upvoting an R2/R3 song promotes it ahead of earlier-round 0-vote songs', () {
+    test('upvoting an R2/R3 song promotes it to slot #2 max behind locked R1', () {
       final engine = QueueGovernanceEngine();
       final r1 = engine.enqueue(
         track: _track('t1', 'Alice R1'),
@@ -76,18 +98,18 @@ void main() {
         ['Alice R1', 'Alice R2', 'Alice R3'],
       );
 
-      // Upvoting R3 (round 3 -> effectiveRound 2) moves it ahead of 0-vote R2 (effectiveRound 2).
+      // Upvoting R3 (round 3 -> effectiveRound 2) moves it ahead of 0-vote R2.
       expect(engine.toggleVote(entryId: r3.entry!.id, guestId: 'bob'), isTrue);
       expect(
         engine.entries.map((e) => e.track.title).toList(),
         ['Alice R1', 'Alice R3', 'Alice R2'],
       );
 
-      // A second upvote on R3 (effectiveRound 1) promotes it all the way to the front ahead of R1.
+      // A second upvote on R3 (effectiveRound 1) still keeps locked R1 at slot #1.
       expect(engine.toggleVote(entryId: r3.entry!.id, guestId: 'charlie'), isTrue);
       expect(
         engine.entries.map((e) => e.track.title).toList(),
-        ['Alice R3', 'Alice R1', 'Alice R2'],
+        ['Alice R1', 'Alice R3', 'Alice R2'],
       );
     });
 
@@ -95,7 +117,25 @@ void main() {
       final engine = QueueGovernanceEngine(
         cooldownDuration: const Duration(minutes: 45),
       );
+      final t0 = _track('t0', 'Locked Next');
       final t1 = _track('t1', 'Hit Song');
+
+      final locked = engine.enqueue(
+        track: t0,
+        guestId: 'host',
+        guestName: 'Host',
+        nowMs: 500,
+      );
+      expect(locked.accepted, isTrue);
+
+      // Duplicate enqueue on locked slot #1 is rejected.
+      final dupLocked = engine.enqueue(
+        track: t0,
+        guestId: 'bob',
+        guestName: 'Bob',
+        nowMs: 600,
+      );
+      expect(dupLocked.accepted, isFalse);
 
       final first = engine.enqueue(
         track: t1,
@@ -111,11 +151,11 @@ void main() {
         guestName: 'Bob',
         nowMs: 2000,
       );
-      // Duplicate from another user converts into an upvote instead of adding a duplicate.
+      // Duplicate from another user on slot #2+ converts into an upvote.
       expect(dupInQueue.accepted, isTrue);
       expect(dupInQueue.wasUpvotedInstead, isTrue);
-      expect(engine.entries.length, 1);
-      expect(engine.entries.first.voteScore, 1);
+      expect(engine.entries.length, 2);
+      expect(engine.entries[1].voteScore, 1);
 
       // Same user cannot duplicate their own song or upvote it.
       final selfDup = engine.enqueue(
@@ -129,7 +169,7 @@ void main() {
         engine.toggleVote(entryId: first.entry!.id, guestId: 'alice'),
         isFalse,
       );
-      expect(engine.entries.first.voteScore, 1);
+      expect(engine.entries[1].voteScore, 1);
 
       // Duplicate from someone who already upvoted is rejected.
       final secondDup = engine.enqueue(
@@ -140,7 +180,9 @@ void main() {
       );
       expect(secondDup.accepted, isFalse);
 
-      engine.popNext(library: [t1], autoDjEnabled: false, nowMs: 3000);
+      // Pop locked t0 first, then pop t1 to record recent play cooldown.
+      engine.popNext(library: [t0, t1], autoDjEnabled: false, nowMs: 2500);
+      engine.popNext(library: [t0, t1], autoDjEnabled: false, nowMs: 3000);
       final recentPlay = engine.enqueue(
         track: t1,
         guestId: 'bob',
@@ -157,6 +199,30 @@ void main() {
         nowMs: 5000,
       );
       expect(bypassed.accepted, isTrue);
+    });
+
+    test('Auto-DJ prefers configured genre and falls back when empty', () {
+      final engine = QueueGovernanceEngine();
+      final lib = [
+        _track('t1', 'Rock Song', genre: 'Rock'),
+        _track('t2', 'Jazz Song', genre: 'Jazz'),
+        _track('t3', 'More Jazz', genre: 'jazz'),
+      ];
+
+      final picked = engine.popNext(
+        library: lib,
+        autoDjEnabled: true,
+        preferredGenre: 'Jazz',
+      );
+      expect(picked, isNotNull);
+      expect(picked!.track.genre.toLowerCase(), 'jazz');
+
+      final fallback = engine.pickAutoDjTrack(
+        library: lib,
+        preferredGenre: 'Classical',
+      );
+      expect(fallback, isNotNull);
+      expect(lib.map((t) => t.id), contains(fallback!.id));
     });
 
     test('falls back to Auto-DJ when queue empties', () {

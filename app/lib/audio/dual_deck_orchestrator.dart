@@ -84,6 +84,11 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final beatDet = database.getSetting('beat_detection');
     final eqSweep = database.getSetting('eq_sweep');
     final autoDj = database.getSetting('auto_dj');
+    final rawAutoDjGenre = database.getSetting('auto_dj_genre')?.trim();
+    final autoDjGenre =
+        (rawAutoDjGenre != null && rawAutoDjGenre.isNotEmpty)
+            ? rawAutoDjGenre
+            : null;
     final onlineLyrics = database.getSetting('online_lyrics');
     final guestUploads = database.getSetting('guest_uploads');
     final visSchemeId = database.getSetting('visualizer_color_scheme');
@@ -105,6 +110,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
       beatDetectionEnabled: beatDet != 'false',
       eqSweepEnabled: eqSweep != 'false',
       autoDjEnabled: autoDj != 'false',
+      autoDjPreferredGenre: autoDjGenre,
+      clearAutoDjPreferredGenre: autoDjGenre == null,
       onlineLyricsEnabled: onlineLyrics != 'false',
       guestUploadsEnabled: guestUploads != 'false',
       activeColorScheme: visScheme,
@@ -500,6 +507,35 @@ class DualDeckOrchestrator extends ChangeNotifier {
     }
   }
 
+  void setAutoDjPreferredGenre(String? genre) {
+    final cleaned = genre?.trim();
+    final normalized = (cleaned == null || cleaned.isEmpty) ? null : cleaned;
+    database.setSetting('auto_dj_genre', normalized ?? '');
+    _snapshot = _snapshot.copyWith(
+      autoDjPreferredGenre: normalized,
+      clearAutoDjPreferredGenre: normalized == null,
+    );
+    _autoDjPreviewTrack = null;
+    if (queueEngine.entries.isEmpty && _preloadedTrack != null) {
+      _clearPreload();
+    }
+    _syncNextTrackPreview(notify: false);
+    notifyListeners();
+    _events.add('state_sync');
+    unawaited(_ensureAnalysisForCurrentAndNext());
+  }
+
+  List<Track> _getAutoDjLibraryPool() {
+    final pref = _snapshot.autoDjPreferredGenre;
+    if (pref != null && pref.trim().isNotEmpty) {
+      final genreTracks = database.getAllTracks(genre: pref, limit: 10000);
+      if (genreTracks.isNotEmpty) {
+        return genreTracks;
+      }
+    }
+    return database.getAllTracks(limit: 10000);
+  }
+
   void setOnlineLyricsEnabled(bool enabled) {
     database.setSetting('online_lyrics', enabled.toString());
     _snapshot = _snapshot.copyWith(onlineLyricsEnabled: enabled);
@@ -604,9 +640,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
         );
       } else {
         nextEntry = queueEngine.popNext(
-          library: database.getAllTracks(limit: 1000),
+          library: _getAutoDjLibraryPool(),
           autoDjEnabled: _snapshot.autoDjEnabled,
           excludeTrackId: _snapshot.currentTrack?.id,
+          preferredGenre: _snapshot.autoDjPreferredGenre,
         );
       }
 
@@ -970,12 +1007,12 @@ class DualDeckOrchestrator extends ChangeNotifier {
           )) {
         next = _autoDjPreviewTrack;
       } else {
-        final library = database.getAllTracks(limit: 1000);
-        final candidates = library
-            .where((t) => t.id != _snapshot.currentTrack!.id)
-            .toList();
-        if (candidates.isNotEmpty) {
-          final pick = candidates[math.Random().nextInt(candidates.length)];
+        final pick = queueEngine.pickAutoDjTrack(
+          library: _getAutoDjLibraryPool(),
+          excludeTrackId: _snapshot.currentTrack!.id,
+          preferredGenre: _snapshot.autoDjPreferredGenre,
+        );
+        if (pick != null) {
           _autoDjPreviewTrack = pick;
           next = pick;
         }

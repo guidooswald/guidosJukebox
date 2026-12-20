@@ -66,6 +66,7 @@ class PlaybackSnapshot {
     this.beatDetectionEnabled = true,
     this.eqSweepEnabled = true,
     this.autoDjEnabled = true,
+    this.autoDjPreferredGenre,
     this.onlineLyricsEnabled = true,
     this.guestUploadsEnabled = true,
     this.activePreset = VisualizerPreset.studioSpectrum,
@@ -102,6 +103,7 @@ class PlaybackSnapshot {
   final bool beatDetectionEnabled;
   final bool eqSweepEnabled;
   final bool autoDjEnabled;
+  final String? autoDjPreferredGenre;
   final bool onlineLyricsEnabled;
   final bool guestUploadsEnabled;
   final VisualizerPreset activePreset;
@@ -143,6 +145,8 @@ class PlaybackSnapshot {
     bool? beatDetectionEnabled,
     bool? eqSweepEnabled,
     bool? autoDjEnabled,
+    String? autoDjPreferredGenre,
+    bool clearAutoDjPreferredGenre = false,
     bool? onlineLyricsEnabled,
     bool? guestUploadsEnabled,
     VisualizerPreset? activePreset,
@@ -199,6 +203,9 @@ class PlaybackSnapshot {
       beatDetectionEnabled: beatDetectionEnabled ?? this.beatDetectionEnabled,
       eqSweepEnabled: eqSweepEnabled ?? this.eqSweepEnabled,
       autoDjEnabled: autoDjEnabled ?? this.autoDjEnabled,
+      autoDjPreferredGenre: clearAutoDjPreferredGenre
+          ? null
+          : (autoDjPreferredGenre ?? this.autoDjPreferredGenre),
       onlineLyricsEnabled: onlineLyricsEnabled ?? this.onlineLyricsEnabled,
       guestUploadsEnabled: guestUploadsEnabled ?? this.guestUploadsEnabled,
       activePreset: activePreset ?? this.activePreset,
