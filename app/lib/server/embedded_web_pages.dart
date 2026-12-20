@@ -408,7 +408,7 @@ class EmbeddedWebPages {
       document.getElementById('npSub').textContent = np ? (np.artist + (data.requestedBy ? ' • ' + data.requestedBy : '')) : 'Pick a song to start';
       const art = document.getElementById('npArt');
       if (np && np.hasArtwork) {
-        art.src = '/api/artwork/' + encodeURIComponent(np.id);
+        art.src = '/api/artwork/' + encodeURIComponent(np.id) + '?v=' + encodeURIComponent(np.artworkKey || '');
         art.style.visibility = 'visible';
       } else {
         art.style.visibility = 'hidden';
@@ -755,7 +755,7 @@ class EmbeddedWebPages {
           `);
         } else {
           const artHtml = item.hasArtwork
-            ? `<img class="next-art" src="/api/artwork/${encodeURIComponent(item.id)}" alt="" />`
+            ? `<img class="next-art" src="/api/artwork/${encodeURIComponent(item.id)}?v=${encodeURIComponent(item.artworkKey || '')}" alt="" />`
             : '';
           cards.push(`
             <div class="next-card">
@@ -869,7 +869,7 @@ class EmbeddedWebPages {
           }
           const art = document.getElementById('art');
           if (np && np.hasArtwork) {
-            art.src = '/api/artwork/' + encodeURIComponent(np.id);
+            art.src = '/api/artwork/' + encodeURIComponent(np.id) + '?v=' + encodeURIComponent(np.artworkKey || '');
             art.style.visibility = 'visible';
           } else {
             art.style.visibility = 'hidden';

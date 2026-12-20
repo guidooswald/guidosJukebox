@@ -90,6 +90,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
             ? rawAutoDjGenre
             : null;
     final onlineLyrics = database.getSetting('online_lyrics');
+    final alwaysOnlineArt = database.getSetting('always_online_artwork');
     final guestUploads = database.getSetting('guest_uploads');
     final visSchemeId = database.getSetting('visualizer_color_scheme');
     final visScheme = VisualizerColorScheme.values.firstWhere(
@@ -113,6 +114,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       autoDjPreferredGenre: autoDjGenre,
       clearAutoDjPreferredGenre: autoDjGenre == null,
       onlineLyricsEnabled: onlineLyrics != 'false',
+      alwaysFetchOnlineArtwork: alwaysOnlineArt == 'true',
       guestUploadsEnabled: guestUploads != 'false',
       activeColorScheme: visScheme,
       waveformColorScheme: waveScheme,
@@ -254,7 +256,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
         actualDurationMs: effectiveDuration,
       ),
     );
-    unawaited(_resolveAndAttachArtwork(track));
+    _prefetchUpcomingArtwork();
     unawaited(_ensureAnalysisForCurrentAndNext());
   }
 
@@ -296,26 +298,65 @@ class DualDeckOrchestrator extends ChangeNotifier {
     }
   }
 
+  void _prefetchUpcomingArtwork() {
+    final seen = <String>{};
+    final targets = <Track>[];
+    void addTarget(Track? t) {
+      if (t == null || !seen.add(t.id)) return;
+      targets.add(t);
+    }
+
+    addTarget(_snapshot.currentTrack);
+    final upcoming = queueEngine.entries.take(4).toList();
+    for (final entry in upcoming) {
+      addTarget(entry.track);
+    }
+    if (upcoming.length < 4 && _autoDjPreviewTrack != null) {
+      addTarget(_autoDjPreviewTrack);
+    }
+
+    for (final target in targets) {
+      unawaited(_resolveAndAttachArtwork(target));
+    }
+  }
+
   Future<void> _resolveAndAttachArtwork(Track track) async {
     final path = await artworkResolver.resolveArtwork(
       track,
-      allowOnlineLookup: _snapshot.onlineLyricsEnabled,
+      allowOnlineLookup:
+          _snapshot.onlineLyricsEnabled || _snapshot.alwaysFetchOnlineArtwork,
+      forceOnline: _snapshot.alwaysFetchOnlineArtwork,
     );
-    if (path == null) return;
+    if (path == null || path == track.artworkPath) return;
     final updated = track.copyWith(artworkPath: path);
     var changed = false;
-    if (_snapshot.currentTrack?.id == track.id) {
+    if (_snapshot.currentTrack?.id == track.id &&
+        _snapshot.currentTrack?.artworkPath != path) {
       _snapshot = _snapshot.copyWith(currentTrack: updated);
       changed = true;
     }
-    if (_preloadedTrack?.id == track.id) {
+    if (_snapshot.nextTrack?.id == track.id &&
+        _snapshot.nextTrack?.artworkPath != path) {
+      _snapshot = _snapshot.copyWith(nextTrack: updated);
+      changed = true;
+    }
+    if (_preloadedTrack?.id == track.id &&
+        _preloadedTrack?.artworkPath != path) {
       _preloadedTrack = updated;
-      if (_snapshot.nextTrack?.id == track.id) {
-        _snapshot = _snapshot.copyWith(nextTrack: updated);
-      }
+      changed = true;
+    }
+    if (_autoDjPreviewTrack?.id == track.id &&
+        _autoDjPreviewTrack?.artworkPath != path) {
+      _autoDjPreviewTrack = updated;
+      changed = true;
+    }
+    final queueUpdated = queueEngine.updateTrackArtwork(track.id, path);
+    if (queueUpdated > 0) {
+      _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
       changed = true;
     }
     if (changed) {
+      libraryVersionNotifier.value++;
       notifyListeners();
       _events.add('track_changed');
     }
@@ -367,6 +408,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _syncNextTrackPreview(notify: false);
       notifyListeners();
       _events.add('queue_updated');
+      _prefetchUpcomingArtwork();
       unawaited(_ensureAnalysisForCurrentAndNext());
     }
     return result;
@@ -379,6 +421,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _syncNextTrackPreview(notify: false);
       notifyListeners();
       _events.add('queue_updated');
+      _prefetchUpcomingArtwork();
       unawaited(_ensureAnalysisForCurrentAndNext());
     }
     return ok;
@@ -391,6 +434,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _syncNextTrackPreview(notify: false);
       notifyListeners();
       _events.add('queue_updated');
+      _prefetchUpcomingArtwork();
       unawaited(_ensureAnalysisForCurrentAndNext());
     }
     return ok;
@@ -503,6 +547,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _syncNextTrackPreview(notify: false);
     notifyListeners();
     if (enabled) {
+      _prefetchUpcomingArtwork();
       unawaited(_ensureAnalysisForCurrentAndNext());
     }
   }
@@ -522,6 +567,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _syncNextTrackPreview(notify: false);
     notifyListeners();
     _events.add('state_sync');
+    _prefetchUpcomingArtwork();
     unawaited(_ensureAnalysisForCurrentAndNext());
   }
 
@@ -540,6 +586,15 @@ class DualDeckOrchestrator extends ChangeNotifier {
     database.setSetting('online_lyrics', enabled.toString());
     _snapshot = _snapshot.copyWith(onlineLyricsEnabled: enabled);
     notifyListeners();
+  }
+
+  void setAlwaysFetchOnlineArtwork(bool enabled) {
+    database.setSetting('always_online_artwork', enabled.toString());
+    _snapshot = _snapshot.copyWith(alwaysFetchOnlineArtwork: enabled);
+    notifyListeners();
+    if (enabled) {
+      _prefetchUpcomingArtwork();
+    }
   }
 
   void setGuestUploadsEnabled(bool enabled) {
@@ -811,7 +866,6 @@ class DualDeckOrchestrator extends ChangeNotifier {
       allowOnlineLookup: _snapshot.onlineLyricsEnabled,
       actualDurationMs: loadedDurationMs,
     );
-    unawaited(_resolveAndAttachArtwork(incoming));
 
     // Switch Now Playing, lyrics, and timeline immediately to the new song at crossfade start.
     _currentRequestedByGuestId = requestedByGuestId;
@@ -857,6 +911,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     notifyListeners();
     _events.add('track_changed');
     _events.add('transition_started');
+    _prefetchUpcomingArtwork();
     unawaited(_ensureAnalysisForCurrentAndNext());
     return true;
   }

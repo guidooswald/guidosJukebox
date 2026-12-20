@@ -25,6 +25,7 @@ class QueueEntry {
   final int createdAtMs;
 
   QueueEntry copyWith({
+    Track? track,
     String? guestName,
     int? roundIndex,
     int? voteScore,
@@ -32,7 +33,7 @@ class QueueEntry {
   }) {
     return QueueEntry(
       id: id,
-      track: track,
+      track: track ?? this.track,
       guestId: guestId,
       guestName: guestName ?? this.guestName,
       roundIndex: roundIndex ?? this.roundIndex,

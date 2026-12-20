@@ -194,6 +194,22 @@ class QueueGovernanceEngine {
     return true;
   }
 
+  /// Updates the cached artwork path on any queued entries matching [trackId].
+  /// Returns the number of entries updated.
+  int updateTrackArtwork(String trackId, String artworkPath) {
+    var updated = 0;
+    for (var i = 0; i < _entries.length; i++) {
+      final entry = _entries[i];
+      if (entry.track.id == trackId && entry.track.artworkPath != artworkPath) {
+        _entries[i] = entry.copyWith(
+          track: entry.track.copyWith(artworkPath: artworkPath),
+        );
+        updated++;
+      }
+    }
+    return updated;
+  }
+
   /// Removes a queued entry (typically gated behind Host PIN).
   bool removeEntry(String entryId) {
     final before = _entries.length;

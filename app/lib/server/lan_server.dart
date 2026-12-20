@@ -249,7 +249,7 @@ class LanServer {
         file.readAsBytesSync(),
         headers: {
           'Content-Type': ext == '.png' ? 'image/png' : 'image/jpeg',
-          'Cache-Control': 'public, max-age=3600',
+          'Cache-Control': 'no-cache',
         },
       );
     }
@@ -344,6 +344,10 @@ class LanServer {
               'isAutoDj': e.isAutoDj,
               'hasArtwork':
                   e.track.artworkPath != null && e.track.artworkPath!.isNotEmpty,
+              'artworkKey':
+                  (e.track.artworkPath == null || e.track.artworkPath!.isEmpty)
+                      ? ''
+                      : e.track.artworkPath!.hashCode.toRadixString(36),
             },
           )
           .toList();
@@ -358,6 +362,9 @@ class LanServer {
           'guestName': 'Auto-DJ',
           'isAutoDj': true,
           'hasArtwork': nt.artworkPath != null && nt.artworkPath!.isNotEmpty,
+          'artworkKey': (nt.artworkPath == null || nt.artworkPath!.isEmpty)
+              ? ''
+              : nt.artworkPath!.hashCode.toRadixString(36),
         },
       ];
     }

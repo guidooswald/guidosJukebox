@@ -82,6 +82,9 @@ class Track {
         'genre': genre,
         'durationMs': durationMs,
         'hasArtwork': artworkPath != null && artworkPath!.isNotEmpty,
+        'artworkKey': (artworkPath == null || artworkPath!.isEmpty)
+            ? ''
+            : artworkPath!.hashCode.toRadixString(36),
         'sourceType': sourceType.name,
       };
 }

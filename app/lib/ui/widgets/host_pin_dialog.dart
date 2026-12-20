@@ -247,6 +247,15 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
+                      title: const Text('Always Fetch Online Cover Art'),
+                      subtitle: const Text(
+                        'Fetch online album art for current & next 4 songs even when files have embedded art',
+                      ),
+                      value: snap.alwaysFetchOnlineArtwork,
+                      onChanged: widget.orchestrator.setAlwaysFetchOnlineArtwork,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
                       title: const Text('Allow Guest Phone Uploads'),
                       subtitle: const Text(
                         'Accept MP3/FLAC/M4A/OGG/WAV over QR Web UI',

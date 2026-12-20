@@ -68,6 +68,7 @@ class PlaybackSnapshot {
     this.autoDjEnabled = true,
     this.autoDjPreferredGenre,
     this.onlineLyricsEnabled = true,
+    this.alwaysFetchOnlineArtwork = false,
     this.guestUploadsEnabled = true,
     this.activePreset = VisualizerPreset.studioSpectrum,
     this.activeColorScheme = VisualizerColorScheme.themeMatch,
@@ -105,6 +106,7 @@ class PlaybackSnapshot {
   final bool autoDjEnabled;
   final String? autoDjPreferredGenre;
   final bool onlineLyricsEnabled;
+  final bool alwaysFetchOnlineArtwork;
   final bool guestUploadsEnabled;
   final VisualizerPreset activePreset;
   final VisualizerColorScheme activeColorScheme;
@@ -148,6 +150,7 @@ class PlaybackSnapshot {
     String? autoDjPreferredGenre,
     bool clearAutoDjPreferredGenre = false,
     bool? onlineLyricsEnabled,
+    bool? alwaysFetchOnlineArtwork,
     bool? guestUploadsEnabled,
     VisualizerPreset? activePreset,
     VisualizerColorScheme? activeColorScheme,
@@ -207,6 +210,8 @@ class PlaybackSnapshot {
           ? null
           : (autoDjPreferredGenre ?? this.autoDjPreferredGenre),
       onlineLyricsEnabled: onlineLyricsEnabled ?? this.onlineLyricsEnabled,
+      alwaysFetchOnlineArtwork:
+          alwaysFetchOnlineArtwork ?? this.alwaysFetchOnlineArtwork,
       guestUploadsEnabled: guestUploadsEnabled ?? this.guestUploadsEnabled,
       activePreset: activePreset ?? this.activePreset,
       activeColorScheme: activeColorScheme ?? this.activeColorScheme,
