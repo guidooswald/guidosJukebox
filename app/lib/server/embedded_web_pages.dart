@@ -640,6 +640,8 @@ class EmbeddedWebPages {
     const fsBtn = document.getElementById('fsBtn');
     let bands = new Array(24).fill(0);
     let lyrics = [];
+    let plainLines = [];
+    let currentTrack = null;
     let currentPosMs = 0;
     let lyricsOffsetMs = 0;
     let currentDurMs = 0;
@@ -730,15 +732,27 @@ class EmbeddedWebPages {
     draw();
 
     function updateLyricsView() {
-      if (!lyrics.length) return;
-      const effectivePos = Math.max(0, currentPosMs + lyricsOffsetMs);
-      let idx = -1;
-      for (let i = 0; i < lyrics.length; i++) {
-        if (lyrics[i].timeMs <= effectivePos) idx = i; else break;
+      if (lyrics.length > 0) {
+        const effectivePos = Math.max(0, currentPosMs + lyricsOffsetMs);
+        let idx = -1;
+        for (let i = 0; i < lyrics.length; i++) {
+          if (lyrics[i].timeMs <= effectivePos) idx = i; else break;
+        }
+        document.getElementById('lPrev').textContent = idx > 0 ? lyrics[idx - 1].text : '';
+        document.getElementById('lActive').textContent = idx >= 0 ? lyrics[idx].text : (lyrics[0]?.text || '');
+        document.getElementById('lNext').textContent = idx + 1 < lyrics.length ? lyrics[idx + 1].text : '';
+      } else if (plainLines.length > 0) {
+        const idx = currentDurMs > 0
+          ? Math.min(plainLines.length - 1, Math.max(0, Math.floor((currentPosMs / currentDurMs) * plainLines.length)))
+          : 0;
+        document.getElementById('lPrev').textContent = idx > 0 ? plainLines[idx - 1] : '';
+        document.getElementById('lActive').textContent = plainLines[idx] || '';
+        document.getElementById('lNext').textContent = idx + 1 < plainLines.length ? plainLines[idx + 1] : '';
+      } else {
+        document.getElementById('lPrev').textContent = '';
+        document.getElementById('lActive').textContent = currentTrack ? currentTrack.title : 'Waiting for music...';
+        document.getElementById('lNext').textContent = currentTrack ? currentTrack.artist : '';
       }
-      document.getElementById('lPrev').textContent = idx > 0 ? lyrics[idx - 1].text : '';
-      document.getElementById('lActive').textContent = idx >= 0 ? lyrics[idx].text : (lyrics[0]?.text || '');
-      document.getElementById('lNext').textContent = idx + 1 < lyrics.length ? lyrics[idx + 1].text : '';
     }
 
     function connect() {
@@ -767,6 +781,7 @@ class EmbeddedWebPages {
           updateLyricsView();
         } else if (msg.type === 'state') {
           const np = msg.currentTrack;
+          currentTrack = np || null;
           document.getElementById('title').textContent = np ? np.title : "Guido's Jukebox";
           document.getElementById('artist').textContent = np ? np.artist : 'Waiting for tracks';
           const reqBadge = document.getElementById('reqBadge');
@@ -789,13 +804,11 @@ class EmbeddedWebPages {
           updateProgress();
           renderUpNext(msg.upNext || []);
           lyrics = msg.lyrics || [];
-          if (!lyrics.length) {
-            document.getElementById('lPrev').textContent = '';
-            document.getElementById('lActive').textContent = np ? np.title : 'Waiting for music...';
-            document.getElementById('lNext').textContent = np ? np.artist : '';
-          } else {
-            updateLyricsView();
-          }
+          plainLines = (msg.plainLyrics || '')
+            .split(/\r?\n/)
+            .map(s => s.trim())
+            .filter(Boolean);
+          updateLyricsView();
         }
       };
       ws.onclose = () => setTimeout(connect, 2500);

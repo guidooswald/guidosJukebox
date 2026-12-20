@@ -19,6 +19,7 @@ class LyricsResolver {
 
   final JukeboxDatabase database;
   final http.Client _http;
+  final Set<String> _attemptedOnlineSyncUpgrade = {};
 
   static const Map<String, String> _headers = {
     'User-Agent':
@@ -29,7 +30,6 @@ class LyricsResolver {
     'remix',
     'extended',
     'club mix',
-    'radio edit',
     'live',
     'acoustic',
     'dub',
@@ -88,6 +88,23 @@ class LyricsResolver {
     // 1. SQLite cache
     final cached = database.getCachedLyrics(track.id);
     if (cached != null) {
+      if (cached.hasLyrics &&
+          !cached.isSynced &&
+          cached.source == LyricsSource.embedded &&
+          allowOnlineLookup &&
+          !_attemptedOnlineSyncUpgrade.contains(track.id)) {
+        _attemptedOnlineSyncUpgrade.add(track.id);
+        final upgraded = await _tryFindSyncedFromSidecarOrOnline(
+          track,
+          allowOnlineLookup: true,
+          effectiveDurationMs: effectiveDurationMs,
+        );
+        if (upgraded != null) {
+          database.saveCachedLyrics(upgraded);
+          return upgraded;
+        }
+        return cached;
+      }
       if (cached.hasLyrics || !allowOnlineLookup) {
         return _sanitizeLrclibResult(
           cached,
@@ -105,6 +122,22 @@ class LyricsResolver {
         rawContent: track.embeddedLyrics!,
       );
       if (parsed.hasLyrics) {
+        if (parsed.isSynced) {
+          database.saveCachedLyrics(parsed);
+          return parsed;
+        }
+        if (allowOnlineLookup) {
+          _attemptedOnlineSyncUpgrade.add(track.id);
+        }
+        final upgraded = await _tryFindSyncedFromSidecarOrOnline(
+          track,
+          allowOnlineLookup: allowOnlineLookup,
+          effectiveDurationMs: effectiveDurationMs,
+        );
+        if (upgraded != null) {
+          database.saveCachedLyrics(upgraded);
+          return upgraded;
+        }
         database.saveCachedLyrics(parsed);
         return parsed;
       }
@@ -176,7 +209,85 @@ class LyricsResolver {
     return empty;
   }
 
-  Future<String?> _tryLrclibGet(Track track, double? targetSec) async {
+  Future<LyricsData?> _tryFindSyncedFromSidecarOrOnline(
+    Track track, {
+    required bool allowOnlineLookup,
+    required int effectiveDurationMs,
+  }) async {
+    final dir = p.dirname(track.filePath);
+    final base = p.basenameWithoutExtension(track.filePath);
+    final sidecar = File(p.join(dir, '$base.lrc'));
+    if (sidecar.existsSync()) {
+      try {
+        final content = await sidecar.readAsString();
+        final parsed = LrcParser.parse(
+          trackId: track.id,
+          source: LyricsSource.localLrc,
+          rawContent: content,
+        );
+        if (parsed.isSynced &&
+            LrcParser.isTimingSane(
+              parsed.lines,
+              trackDurationMs:
+                  effectiveDurationMs > 0 ? effectiveDurationMs : null,
+            )) {
+          return parsed;
+        }
+      } catch (_) {
+        // Ignore unreadable sidecar files.
+      }
+    }
+
+    if (!allowOnlineLookup || track.title.isEmpty) {
+      return null;
+    }
+
+    final targetSec =
+        effectiveDurationMs > 0 ? (effectiveDurationMs / 1000.0) : null;
+
+    final exactRaw = await _tryLrclibGet(track, targetSec, syncedOnly: true);
+    if (exactRaw != null) {
+      final parsed = LrcParser.parse(
+        trackId: track.id,
+        source: LyricsSource.lrclib,
+        rawContent: exactRaw,
+      );
+      if (parsed.isSynced &&
+          LrcParser.isTimingSane(
+            parsed.lines,
+            trackDurationMs:
+                effectiveDurationMs > 0 ? effectiveDurationMs : null,
+          )) {
+        return parsed;
+      }
+    }
+
+    final searchRaw =
+        await _tryLrclibSearch(track, targetSec, syncedOnly: true);
+    if (searchRaw != null) {
+      final parsed = LrcParser.parse(
+        trackId: track.id,
+        source: LyricsSource.lrclib,
+        rawContent: searchRaw,
+      );
+      if (parsed.isSynced &&
+          LrcParser.isTimingSane(
+            parsed.lines,
+            trackDurationMs:
+                effectiveDurationMs > 0 ? effectiveDurationMs : null,
+          )) {
+        return parsed;
+      }
+    }
+
+    return null;
+  }
+
+  Future<String?> _tryLrclibGet(
+    Track track,
+    double? targetSec, {
+    bool syncedOnly = false,
+  }) async {
     try {
       final queryParams = <String, String>{
         'track_name': track.title,
@@ -197,16 +308,19 @@ class LyricsResolver {
       final synced = (map['syncedLyrics'] as String?)?.trim() ?? '';
       final plain = (map['plainLyrics'] as String?)?.trim() ?? '';
 
-      final durOk =
-          targetSec == null || (hitDur != null && (hitDur - targetSec).abs() <= 3.0);
+      final durOk = targetSec == null ||
+          (hitDur != null && (hitDur - targetSec).abs() <= 4.0);
       final variantOk =
           hitTitle.isEmpty || _isVariantCompatible(track.title, hitTitle);
 
       if (synced.isNotEmpty && durOk && variantOk) {
         return synced;
       }
-      if (plain.isNotEmpty &&
-          (targetSec == null || hitDur == null || (hitDur - targetSec).abs() <= 12.0)) {
+      if (!syncedOnly &&
+          plain.isNotEmpty &&
+          (targetSec == null ||
+              hitDur == null ||
+              (hitDur - targetSec).abs() <= 12.0)) {
         return plain;
       }
       return null;
@@ -215,7 +329,11 @@ class LyricsResolver {
     }
   }
 
-  Future<String?> _tryLrclibSearch(Track track, double? targetSec) async {
+  Future<String?> _tryLrclibSearch(
+    Track track,
+    double? targetSec, {
+    bool syncedOnly = false,
+  }) async {
     try {
       final queryParams = <String, String>{
         'track_name': track.title,
@@ -245,17 +363,17 @@ class LyricsResolver {
             hitTitle.isEmpty || _isVariantCompatible(track.title, hitTitle);
 
         if (synced.isNotEmpty && variantOk) {
-          if (targetSec == null || diff <= 3.0) {
+          if (targetSec == null || diff <= 4.0) {
             if (diff < bestSyncedDiff) {
               bestSyncedDiff = diff;
               bestSynced = synced;
             }
           }
-        } else if (plain.isNotEmpty && bestPlain == null) {
+        } else if (!syncedOnly && plain.isNotEmpty && bestPlain == null) {
           bestPlain = plain;
         }
       }
-      return bestSynced ?? bestPlain;
+      return bestSynced ?? (syncedOnly ? null : bestPlain);
     } catch (_) {
       return null;
     }

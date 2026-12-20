@@ -485,7 +485,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
     };
   }
 
-  void _handleLeftClickScheme() {
+  void _handleColorSchemeCycle() {
     if (widget.onTapColorScheme == null) return;
     widget.onTapColorScheme!();
     _schemePillTimer?.cancel();
@@ -807,11 +807,10 @@ class _SongMixTimelineState extends State<SongMixTimeline>
               : SystemMouseCursors.basic,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: canCycleColor
-                ? (_) => _handleLeftClickScheme()
-                : (canSeek
-                    ? (d) => _seekFromLocalX(d.localPosition.dx, width)
-                    : null),
+            onTapUp: canSeek
+                ? (d) => _seekFromLocalX(d.localPosition.dx, width)
+                : null,
+            onSecondaryTap: canCycleColor ? _handleColorSchemeCycle : null,
             onScaleStart: (details) {
               _scaleBaseWindowMs = _visibleWindowMs;
               _isPinching = details.pointerCount >= 2;

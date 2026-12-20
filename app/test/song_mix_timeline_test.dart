@@ -62,6 +62,7 @@ void main() {
     );
 
     var schemeTaps = 0;
+    int? lastSeekMs;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -115,7 +116,7 @@ void main() {
               durationMs: 240000,
               isPlaying: false,
               isBlending: false,
-              onSeek: (_) {},
+              onSeek: (ms) => lastSeekMs = ms,
             ),
           ),
         ),
@@ -126,8 +127,17 @@ void main() {
     expect(find.text('5.0m'), findsOneWidget);
 
     final center = tester.getCenter(find.byType(SongMixTimeline));
-    // Left-clicking the waveform invokes color-scheme cycling callback.
+    // Left-clicking the waveform seeks to that timeline position.
     await tester.tapAt(Offset(center.dx, center.dy + 20));
+    await tester.pump();
+    expect(lastSeekMs, isNotNull);
+    expect(schemeTaps, 0);
+
+    // Right-clicking the waveform invokes color-scheme cycling callback.
+    await tester.tapAt(
+      Offset(center.dx, center.dy + 20),
+      buttons: kSecondaryMouseButton,
+    );
     await tester.pump();
     expect(schemeTaps, 1);
     final pointer = TestPointer(1, PointerDeviceKind.mouse);

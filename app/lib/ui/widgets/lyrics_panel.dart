@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/lyrics_data.dart';
@@ -12,12 +13,14 @@ class LyricsPanel extends StatefulWidget {
     super.key,
     required this.lyrics,
     required this.positionMs,
+    this.durationMs = 0,
     this.offsetMs = 0,
     this.stageMode = false,
   });
 
   final LyricsData? lyrics;
   final int positionMs;
+  final int durationMs;
   final int offsetMs;
   final bool stageMode;
 
@@ -30,6 +33,8 @@ class _LyricsPanelState extends State<LyricsPanel> {
   List<GlobalKey> _lineKeys = const [];
   int _lastActiveIdx = -1;
   String? _lastTrackId;
+  bool _userScrolledPlain = false;
+  bool _isAutoScrolling = false;
 
   @override
   void initState() {
@@ -42,17 +47,55 @@ class _LyricsPanelState extends State<LyricsPanel> {
     _lineKeys = List<GlobalKey>.generate(lines.length, (_) => GlobalKey());
     _lastTrackId = widget.lyrics?.trackId;
     _lastActiveIdx = -1;
+    _userScrolledPlain = false;
   }
 
   @override
   void didUpdateWidget(covariant LyricsPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.lyrics?.trackId != _lastTrackId ||
-        (widget.lyrics?.lines.length ?? 0) != _lineKeys.length) {
+    final trackChanged = widget.lyrics?.trackId != _lastTrackId;
+    if (trackChanged || (widget.lyrics?.lines.length ?? 0) != _lineKeys.length) {
       _rebuildKeys();
+      if (trackChanged && _scrollController.hasClients) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scrollController.hasClients) return;
+          _isAutoScrolling = true;
+          try {
+            _scrollController.jumpTo(0);
+          } finally {
+            _isAutoScrolling = false;
+          }
+        });
+      }
     }
 
-    final lines = widget.lyrics?.lines ?? const [];
+    final data = widget.lyrics;
+    if (data == null || !data.hasLyrics) return;
+
+    if (!data.isSynced) {
+      if (!_userScrolledPlain && widget.durationMs > 0) {
+        final frac = (widget.positionMs / widget.durationMs).clamp(0.0, 1.0);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _userScrolledPlain || !_scrollController.hasClients) {
+            return;
+          }
+          final maxExtent = _scrollController.position.maxScrollExtent;
+          if (maxExtent <= 0) return;
+          final target = frac * maxExtent;
+          if ((_scrollController.offset - target).abs() >= 1.0) {
+            _isAutoScrolling = true;
+            try {
+              _scrollController.jumpTo(target);
+            } finally {
+              _isAutoScrolling = false;
+            }
+          }
+        });
+      }
+      return;
+    }
+
+    final lines = data.lines;
     if (lines.isEmpty) return;
 
     final effectivePos = math.max(0, widget.positionMs + widget.offsetMs);
@@ -148,15 +191,26 @@ class _LyricsPanelState extends State<LyricsPanel> {
       );
     }
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
-      child: Text(
-        data.plainText,
-        textAlign: widget.stageMode ? TextAlign.center : TextAlign.left,
-        style: TextStyle(
-          color: p.textSecondary,
-          fontSize: widget.stageMode ? 18 : 13.5,
-          height: 1.55,
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (!_isAutoScrolling &&
+            notification is UserScrollNotification &&
+            notification.direction != ScrollDirection.idle) {
+          _userScrolledPlain = true;
+        }
+        return false;
+      },
+      child: SingleChildScrollView(
+        controller: _scrollController,
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          data.plainText,
+          textAlign: widget.stageMode ? TextAlign.center : TextAlign.left,
+          style: TextStyle(
+            color: p.textSecondary,
+            fontSize: widget.stageMode ? 18 : 13.5,
+            height: 1.55,
+          ),
         ),
       ),
     );

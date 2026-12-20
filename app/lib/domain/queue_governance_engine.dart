@@ -250,11 +250,16 @@ class QueueGovernanceEngine {
   void _sortEntries() {
     _entries.sort((a, b) {
       if (a.isAutoDj != b.isAutoDj) return a.isAutoDj ? 1 : -1;
-      if (a.roundIndex != b.roundIndex) {
-        return a.roundIndex.compareTo(b.roundIndex);
+      final effA = a.roundIndex - a.voteScore;
+      final effB = b.roundIndex - b.voteScore;
+      if (effA != effB) {
+        return effA.compareTo(effB);
       }
       if (a.voteScore != b.voteScore) {
         return b.voteScore.compareTo(a.voteScore);
+      }
+      if (a.roundIndex != b.roundIndex) {
+        return a.roundIndex.compareTo(b.roundIndex);
       }
       return a.createdAtMs.compareTo(b.createdAtMs);
     });

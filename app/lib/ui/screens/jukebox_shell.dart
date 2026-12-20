@@ -936,6 +936,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                     builder: (context, offsetMs, _) => LyricsPanel(
                       lyrics: snap.currentLyrics,
                       positionMs: posMs,
+                      durationMs: snap.durationMs,
                       offsetMs: offsetMs,
                     ),
                   ),
@@ -1664,6 +1665,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                               builder: (context, offsetMs, _) => LyricsPanel(
                                 lyrics: snap.currentLyrics,
                                 positionMs: posMs,
+                                durationMs: snap.durationMs,
                                 offsetMs: offsetMs,
                                 stageMode: true,
                               ),

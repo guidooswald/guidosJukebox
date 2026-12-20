@@ -49,6 +49,48 @@ void main() {
       expect(engine.entries.first.voteScore, 1);
     });
 
+    test('upvoting an R2/R3 song promotes it ahead of earlier-round 0-vote songs', () {
+      final engine = QueueGovernanceEngine();
+      final r1 = engine.enqueue(
+        track: _track('t1', 'Alice R1'),
+        guestId: 'alice',
+        guestName: 'Alice',
+        nowMs: 100,
+      );
+      final r2 = engine.enqueue(
+        track: _track('t2', 'Alice R2'),
+        guestId: 'alice',
+        guestName: 'Alice',
+        nowMs: 200,
+      );
+      final r3 = engine.enqueue(
+        track: _track('t3', 'Alice R3'),
+        guestId: 'alice',
+        guestName: 'Alice',
+        nowMs: 300,
+      );
+
+      expect(r1.accepted && r2.accepted && r3.accepted, isTrue);
+      expect(
+        engine.entries.map((e) => e.track.title).toList(),
+        ['Alice R1', 'Alice R2', 'Alice R3'],
+      );
+
+      // Upvoting R3 (round 3 -> effectiveRound 2) moves it ahead of 0-vote R2 (effectiveRound 2).
+      expect(engine.toggleVote(entryId: r3.entry!.id, guestId: 'bob'), isTrue);
+      expect(
+        engine.entries.map((e) => e.track.title).toList(),
+        ['Alice R1', 'Alice R3', 'Alice R2'],
+      );
+
+      // A second upvote on R3 (effectiveRound 1) promotes it all the way to the front ahead of R1.
+      expect(engine.toggleVote(entryId: r3.entry!.id, guestId: 'charlie'), isTrue);
+      expect(
+        engine.entries.map((e) => e.track.title).toList(),
+        ['Alice R3', 'Alice R1', 'Alice R2'],
+      );
+    });
+
     test('enforces duplicate & recent-play cooldown unless bypassed', () {
       final engine = QueueGovernanceEngine(
         cooldownDuration: const Duration(minutes: 45),
