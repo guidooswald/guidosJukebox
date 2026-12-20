@@ -51,6 +51,7 @@ class QueueEntry {
         'roundIndex': roundIndex,
         'voteScore': voteScore,
         'hasVoted': viewerGuestId != null && voterIds.contains(viewerGuestId),
+        'isOwn': viewerGuestId != null && !isAutoDj && guestId == viewerGuestId,
         'isAutoDj': isAutoDj,
         'createdAtMs': createdAtMs,
       };

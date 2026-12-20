@@ -9,10 +9,22 @@ class EnqueueResult {
     required this.accepted,
     this.entry,
     this.rejectionReason,
+    this.wasUpvotedInstead = false,
+    this.infoMessage,
   });
 
   const EnqueueResult.accepted(QueueEntry entry)
       : this._(accepted: true, entry: entry);
+
+  const EnqueueResult.upvotedExisting(
+    QueueEntry entry, {
+    required String message,
+  }) : this._(
+          accepted: true,
+          entry: entry,
+          wasUpvotedInstead: true,
+          infoMessage: message,
+        );
 
   const EnqueueResult.rejected(String reason)
       : this._(accepted: false, rejectionReason: reason);
@@ -20,6 +32,8 @@ class EnqueueResult {
   final bool accepted;
   final QueueEntry? entry;
   final String? rejectionReason;
+  final bool wasUpvotedInstead;
+  final String? infoMessage;
 }
 
 /// Implements ADR-006: Fair Round-Robin per guest, upvote priority, duplicate cooldown, and Auto-DJ fallback.
@@ -50,11 +64,31 @@ class QueueGovernanceEngine {
   }) {
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
 
-    final alreadyQueued =
-        _entries.any((e) => !e.isAutoDj && e.track.id == track.id);
-    if (alreadyQueued && !bypassCooldown) {
-      return EnqueueResult.rejected(
-        '"${track.title}" is already in the queue.',
+    // Never add duplicates to the queue: convert another guest's duplicate into an upvote.
+    final existingIdx =
+        _entries.indexWhere((e) => !e.isAutoDj && e.track.id == track.id);
+    if (existingIdx >= 0) {
+      final existing = _entries[existingIdx];
+      if (existing.guestId == guestId) {
+        return EnqueueResult.rejected(
+          '"${track.title}" is already queued by you.',
+        );
+      }
+      if (existing.voterIds.contains(guestId)) {
+        return EnqueueResult.rejected(
+          'You already upvoted "${track.title}" in the queue.',
+        );
+      }
+      final nextVoters = Set<String>.from(existing.voterIds)..add(guestId);
+      final updated = existing.copyWith(
+        voteScore: existing.voteScore + 1,
+        voterIds: nextVoters,
+      );
+      _entries[existingIdx] = updated;
+      _sortEntries();
+      return EnqueueResult.upvotedExisting(
+        updated,
+        message: '"${track.title}" is already in the queue — upvoted it instead!',
       );
     }
 
@@ -119,11 +153,15 @@ class QueueGovernanceEngine {
   }
 
   /// Toggles an upvote for [entryId] from [guestId].
+  /// Disallows upvoting a guest's own song.
   bool toggleVote({required String entryId, required String guestId}) {
     final index = _entries.indexWhere((e) => e.id == entryId);
     if (index < 0) return false;
 
     final existing = _entries[index];
+    if (!existing.isAutoDj && existing.guestId == guestId) {
+      return false;
+    }
     final nextVoters = Set<String>.from(existing.voterIds);
     final int nextScore;
     if (nextVoters.contains(guestId)) {

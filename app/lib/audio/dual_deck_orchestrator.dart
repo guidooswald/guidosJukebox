@@ -91,6 +91,11 @@ class DualDeckOrchestrator extends ChangeNotifier {
       (s) => s.name == visSchemeId,
       orElse: () => VisualizerColorScheme.themeMatch,
     );
+    final waveSchemeId = database.getSetting('waveform_color_scheme');
+    final waveScheme = WaveformColorScheme.values.firstWhere(
+      (s) => s.name == waveSchemeId,
+      orElse: () => WaveformColorScheme.studioBand,
+    );
     final pin = database.getSetting('host_pin');
     _hostPinCode = (pin != null && pin.isNotEmpty) ? pin : null;
 
@@ -103,6 +108,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       onlineLyricsEnabled: onlineLyrics != 'false',
       guestUploadsEnabled: guestUploads != 'false',
       activeColorScheme: visScheme,
+      waveformColorScheme: waveScheme,
       hostPinEnabled: _hostPinCode != null,
       hostPinUnlocked: _hostPinCode == null,
     );
@@ -256,6 +262,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final next = (lyricsOffsetNotifier.value + deltaMs).clamp(-15000, 15000);
     lyricsOffsetNotifier.value = next;
     database.setSetting('lyrics_offset_${track.id}', next.toString());
+    _events.add('lyrics_sync');
   }
 
   void resetLyricsOffset() {
@@ -263,6 +270,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     if (track == null) return;
     lyricsOffsetNotifier.value = 0;
     database.setSetting('lyrics_offset_${track.id}', '0');
+    _events.add('lyrics_sync');
   }
 
   Future<void> _resolveAndAttachCurrentLyrics(
@@ -313,6 +321,12 @@ class DualDeckOrchestrator extends ChangeNotifier {
     required String guestName,
     bool bypassCooldown = false,
   }) async {
+    if (_snapshot.currentTrack?.id == track.id) {
+      return EnqueueResult.rejected(
+        '"${track.title}" is already playing right now.',
+      );
+    }
+
     // If completely idle, start playing right away for instant jukebox gratification.
     if (_snapshot.currentTrack == null && queueEngine.entries.isEmpty) {
       await playTrackNow(
@@ -510,6 +524,16 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final next = values[nextIdx];
     database.setSetting('visualizer_color_scheme', next.name);
     _snapshot = _snapshot.copyWith(activeColorScheme: next);
+    notifyListeners();
+  }
+
+  void cycleWaveformColorScheme() {
+    const values = WaveformColorScheme.values;
+    final nextIdx =
+        (values.indexOf(_snapshot.waveformColorScheme) + 1) % values.length;
+    final next = values[nextIdx];
+    database.setSetting('waveform_color_scheme', next.name);
+    _snapshot = _snapshot.copyWith(waveformColorScheme: next);
     notifyListeners();
   }
 

@@ -25,16 +25,74 @@ class LyricsResolver {
         'GuidosJukebox/1.0 (https://github.com/guidooswald/guidosJukebox)',
   };
 
+  static const List<String> _variantMarkers = [
+    'remix',
+    'extended',
+    'club mix',
+    'radio edit',
+    'live',
+    'acoustic',
+    'dub',
+    'instrumental',
+    'vip',
+    'bootleg',
+    'rework',
+  ];
+
+  static bool _isVariantCompatible(String localTitle, String candidateTitle) {
+    final l = localTitle.toLowerCase();
+    final c = candidateTitle.toLowerCase();
+    for (final marker in _variantMarkers) {
+      final inLocal = l.contains(marker);
+      final inCand = c.contains(marker);
+      if (inLocal != inCand) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  LyricsData _sanitizeLrclibResult(
+    LyricsData data, {
+    required int effectiveDurationMs,
+  }) {
+    if (data.isSynced &&
+        data.source == LyricsSource.lrclib &&
+        !LrcParser.isTimingSane(
+          data.lines,
+          trackDurationMs: effectiveDurationMs > 0 ? effectiveDurationMs : null,
+        )) {
+      final downgraded = LyricsData(
+        trackId: data.trackId,
+        source: data.source,
+        isSynced: false,
+        lines: const [],
+        plainText: data.plainText,
+      );
+      database.saveCachedLyrics(downgraded);
+      return downgraded;
+    }
+    return data;
+  }
+
   Future<LyricsData> resolve(
     Track track, {
     bool allowOnlineLookup = true,
     int? actualDurationMs,
   }) async {
+    final effectiveDurationMs =
+        (actualDurationMs != null && actualDurationMs > 0)
+            ? actualDurationMs
+            : track.durationMs;
+
     // 1. SQLite cache
     final cached = database.getCachedLyrics(track.id);
     if (cached != null) {
       if (cached.hasLyrics || !allowOnlineLookup) {
-        return cached;
+        return _sanitizeLrclibResult(
+          cached,
+          effectiveDurationMs: effectiveDurationMs,
+        );
       }
     }
 
@@ -77,10 +135,6 @@ class LyricsResolver {
 
     // 4. LRCLIB REST API fallback (using true decoded audio duration for tight sync)
     if (allowOnlineLookup && track.title.isNotEmpty) {
-      final effectiveDurationMs =
-          (actualDurationMs != null && actualDurationMs > 0)
-              ? actualDurationMs
-              : track.durationMs;
       final targetSec =
           effectiveDurationMs > 0 ? (effectiveDurationMs / 1000.0) : null;
 
@@ -93,7 +147,10 @@ class LyricsResolver {
         );
         if (parsed.hasLyrics) {
           database.saveCachedLyrics(parsed);
-          return parsed;
+          return _sanitizeLrclibResult(
+            parsed,
+            effectiveDurationMs: effectiveDurationMs,
+          );
         }
       }
 
@@ -106,7 +163,10 @@ class LyricsResolver {
         );
         if (parsed.hasLyrics) {
           database.saveCachedLyrics(parsed);
-          return parsed;
+          return _sanitizeLrclibResult(
+            parsed,
+            effectiveDurationMs: effectiveDurationMs,
+          );
         }
       }
     }
@@ -133,15 +193,23 @@ class LyricsResolver {
 
       final map = jsonDecode(resp.body) as Map<String, dynamic>;
       final hitDur = (map['duration'] as num?)?.toDouble();
-      if (targetSec != null &&
-          hitDur != null &&
-          (hitDur - targetSec).abs() > 6.0) {
-        return null;
-      }
+      final hitTitle = (map['trackName'] as String?) ?? '';
       final synced = (map['syncedLyrics'] as String?)?.trim() ?? '';
       final plain = (map['plainLyrics'] as String?)?.trim() ?? '';
-      final raw = synced.isNotEmpty ? synced : plain;
-      return raw.isNotEmpty ? raw : null;
+
+      final durOk =
+          targetSec == null || (hitDur != null && (hitDur - targetSec).abs() <= 3.0);
+      final variantOk =
+          hitTitle.isEmpty || _isVariantCompatible(track.title, hitTitle);
+
+      if (synced.isNotEmpty && durOk && variantOk) {
+        return synced;
+      }
+      if (plain.isNotEmpty &&
+          (targetSec == null || hitDur == null || (hitDur - targetSec).abs() <= 12.0)) {
+        return plain;
+      }
+      return null;
     } catch (_) {
       return null;
     }
@@ -169,12 +237,15 @@ class LyricsResolver {
         final map = item as Map<String, dynamic>;
         final synced = (map['syncedLyrics'] as String?)?.trim() ?? '';
         final plain = (map['plainLyrics'] as String?)?.trim() ?? '';
+        final hitTitle = (map['trackName'] as String?) ?? '';
         final dur = (map['duration'] as num?)?.toDouble();
         final diff =
             (targetSec != null && dur != null) ? (dur - targetSec).abs() : 0.0;
+        final variantOk =
+            hitTitle.isEmpty || _isVariantCompatible(track.title, hitTitle);
 
-        if (synced.isNotEmpty) {
-          if (targetSec == null || diff <= 8.0) {
+        if (synced.isNotEmpty && variantOk) {
+          if (targetSec == null || diff <= 3.0) {
             if (diff < bestSyncedDiff) {
               bestSyncedDiff = diff;
               bestSynced = synced;

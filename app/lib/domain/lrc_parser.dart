@@ -62,7 +62,7 @@ class LrcParser {
     }
 
     // Standard LRC offset spec: positive [offset:+ms] shifts lyrics earlier.
-    final parsedLines = rawEntries
+    final sortedLines = rawEntries
         .map(
           (e) => LyricLine(
             timeMs: math.max(0, e.$1 - offsetMs),
@@ -71,6 +71,18 @@ class LrcParser {
         )
         .toList()
       ..sort((a, b) => a.timeMs.compareTo(b.timeMs));
+
+    // Drop filler '♪' tags appearing immediately (< 500ms) after the previous line
+    // so blank LRC timestamps never trigger rapid double-jumps.
+    final parsedLines = <LyricLine>[];
+    for (final line in sortedLines) {
+      if (line.text == '♪' &&
+          parsedLines.isNotEmpty &&
+          line.timeMs - parsedLines.last.timeMs < 500) {
+        continue;
+      }
+      parsedLines.add(line);
+    }
 
     if (parsedLines.isNotEmpty) {
       return LyricsData(
@@ -89,6 +101,34 @@ class LrcParser {
       lines: const [],
       plainText: plainLines.join('\n'),
     );
+  }
+
+  /// Returns `false` when synced LRC timestamps overshoot track duration or
+  /// cluster unnaturally tightly (causing rapid out-of-sync jumps).
+  static bool isTimingSane(
+    List<LyricLine> lines, {
+    int? trackDurationMs,
+  }) {
+    if (lines.isEmpty) return false;
+    if (trackDurationMs != null &&
+        trackDurationMs > 0 &&
+        lines.last.timeMs > trackDurationMs + 5000) {
+      return false;
+    }
+
+    final textLines = lines.where((l) => l.text.trim() != '♪').toList();
+    if (textLines.length >= 4) {
+      var tightGaps = 0;
+      for (var i = 1; i < textLines.length; i++) {
+        if (textLines[i].timeMs - textLines[i - 1].timeMs < 350) {
+          tightGaps++;
+        }
+      }
+      if (tightGaps >= 3 && (tightGaps / (textLines.length - 1)) > 0.15) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Finds the active synced lyric index for [positionMs], or `-1` before the first line.

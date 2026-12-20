@@ -244,7 +244,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
     if (!res.accepted && res.rejectionReason != null) {
       _showToast(res.rejectionReason!);
     } else {
-      _showToast('Queued "${track.title}"');
+      _showToast(res.infoMessage ?? 'Queued "${track.title}"');
     }
   }
 
@@ -269,7 +269,10 @@ class _JukeboxShellState extends State<JukeboxShell> {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
-          _searchFocus.requestFocus();
+          setState(() => _rightTab = 1);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _searchFocus.requestFocus();
+          });
         },
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (widget.orchestrator.snapshot.isStageMode) {
@@ -402,60 +405,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                 ),
               ),
             ),
-            const SizedBox(width: 14),
-          Expanded(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: SizedBox(
-                height: 36,
-                child: TextField(
-                  controller: _searchController,
-                  focusNode: _searchFocus,
-                  onChanged: (_) {
-                    _refreshSearch();
-                    if (_rightTab != 1 && _searchController.text.isNotEmpty) {
-                      setState(() => _rightTab = 1);
-                    }
-                  },
-                  style: TextStyle(fontSize: 13, color: pal.textPrimary),
-                  decoration: InputDecoration(
-                    hintText: 'Search tracks, artists, albums... (Ctrl+K)',
-                    hintStyle: TextStyle(fontSize: 12.5, color: pal.textMuted),
-                    prefixIcon: Icon(
-                      Icons.search,
-                      size: 18,
-                      color: pal.textMuted,
-                    ),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(
-                              Icons.close,
-                              size: 16,
-                              color: pal.textMuted,
-                            ),
-                            onPressed: () {
-                              _searchController.clear();
-                              _refreshSearch();
-                            },
-                          )
-                        : null,
-                    contentPadding: EdgeInsets.zero,
-                    filled: true,
-                    fillColor: pal.raised,
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: BorderSide(color: pal.border),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: BorderSide(color: pal.accent),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
+            const Spacer(),
           OutlinedButton.icon(
             onPressed: _isScanning ? null : _pickAndScanFolder,
             icon: const Icon(Icons.folder_open, size: 16),
@@ -1007,6 +957,8 @@ class _JukeboxShellState extends State<JukeboxShell> {
             previousEndOffsetInCurrentMs: snap.previousEndOffsetInCurrentMs,
             previousBlendDurationMs: snap.previousBlendDurationMs,
             introAdaptiveCurve: snap.introAdaptiveCurve,
+            colorScheme: snap.waveformColorScheme,
+            onTapColorScheme: widget.orchestrator.cycleWaveformColorScheme,
             blendoverPlan: snap.blendoverPlan,
             durationMs: snap.durationMs > 0 ? snap.durationMs : dur,
             isPlaying: snap.isPlaying,
@@ -1226,21 +1178,30 @@ class _JukeboxShellState extends State<JukeboxShell> {
                     ],
                   ),
                 ),
-                OutlinedButton(
-                  onPressed: () => widget.orchestrator.toggleVote(
-                    entryId: entry.id,
-                    guestId: 'kiosk',
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    side: BorderSide(color: voted ? pal.accent : pal.border),
-                  ),
-                  child: Text(
-                    '▲ ${entry.voteScore}',
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                      color: voted ? pal.accent : pal.textPrimary,
+                Tooltip(
+                  message: (!entry.isAutoDj && entry.guestId == 'kiosk')
+                      ? 'You cannot upvote your own song'
+                      : 'Upvote song',
+                  child: OutlinedButton(
+                    onPressed: (!entry.isAutoDj && entry.guestId == 'kiosk')
+                        ? null
+                        : () => widget.orchestrator.toggleVote(
+                              entryId: entry.id,
+                              guestId: 'kiosk',
+                            ),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      side: BorderSide(color: voted ? pal.accent : pal.border),
+                    ),
+                    child: Text(
+                      '▲ ${entry.voteScore}',
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: (!entry.isAutoDj && entry.guestId == 'kiosk')
+                            ? pal.textMuted
+                            : (voted ? pal.accent : pal.textPrimary),
+                      ),
                     ),
                   ),
                 ),
@@ -1266,73 +1227,125 @@ class _JukeboxShellState extends State<JukeboxShell> {
         _selectedDirectory != null ||
         _searchController.text.trim().isNotEmpty;
 
-    final filterBar = Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        children: [
-          Expanded(
-            child: _filterChipButton(
-              pal,
-              icon: Icons.category_outlined,
-              label: _selectedGenre ?? 'Genre',
-              active: _selectedGenre != null,
-              onTap: () => _openFilterPicker(
-                title: 'Filter by Genre',
-                allLabel: 'All Genres',
-                selectedValue: _selectedGenre,
-                items: _genreCounts
-                    .map(
-                      (g) => (
-                        value: g.genre,
-                        label: g.genre,
-                        count: g.count,
-                      ),
-                    )
-                    .toList(),
-                onSelected: (v) => _selectedGenre = v,
-              ),
-              onClear: _selectedGenre != null
-                  ? () {
-                      _selectedGenre = null;
+    final searchBar = Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: SizedBox(
+        height: 36,
+        child: TextField(
+          controller: _searchController,
+          focusNode: _searchFocus,
+          onChanged: (_) => _refreshSearch(),
+          style: TextStyle(fontSize: 13, color: pal.textPrimary),
+          decoration: InputDecoration(
+            hintText: 'Search tracks, artists, albums... (Ctrl+K)',
+            hintStyle: TextStyle(fontSize: 12.5, color: pal.textMuted),
+            prefixIcon: Icon(
+              Icons.search,
+              size: 18,
+              color: pal.textMuted,
+            ),
+            suffixIcon: _searchController.text.isNotEmpty
+                ? IconButton(
+                    icon: Icon(
+                      Icons.close,
+                      size: 16,
+                      color: pal.textMuted,
+                    ),
+                    onPressed: () {
+                      _searchController.clear();
                       _refreshSearch();
-                    }
-                  : null,
+                    },
+                  )
+                : null,
+            contentPadding: EdgeInsets.zero,
+            filled: true,
+            fillColor: pal.raised,
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(color: pal.border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(color: pal.accent),
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _filterChipButton(
-              pal,
-              icon: Icons.folder_outlined,
-              label: _selectedDirectory != null
-                  ? _shortDirLabel(_selectedDirectory!)
-                  : 'Folder',
-              active: _selectedDirectory != null,
-              onTap: () => _openFilterPicker(
-                title: 'Filter by Folder',
-                allLabel: 'All Folders',
-                selectedValue: _selectedDirectory,
-                items: _directoryCounts
-                    .map(
-                      (d) => (
-                        value: d.directory,
-                        label: d.directory,
-                        count: d.count,
-                      ),
-                    )
-                    .toList(),
-                onSelected: (v) => _selectedDirectory = v,
-              ),
-              onClear: _selectedDirectory != null
-                  ? () {
-                      _selectedDirectory = null;
-                      _refreshSearch();
-                    }
-                  : null,
-            ),
-          ),
-        ],
+        ),
       ),
+    );
+
+    final filterBar = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        searchBar,
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: _filterChipButton(
+                  pal,
+                  icon: Icons.category_outlined,
+                  label: _selectedGenre ?? 'Genre',
+                  active: _selectedGenre != null,
+                  onTap: () => _openFilterPicker(
+                    title: 'Filter by Genre',
+                    allLabel: 'All Genres',
+                    selectedValue: _selectedGenre,
+                    items: _genreCounts
+                        .map(
+                          (g) => (
+                            value: g.genre,
+                            label: g.genre,
+                            count: g.count,
+                          ),
+                        )
+                        .toList(),
+                    onSelected: (v) => _selectedGenre = v,
+                  ),
+                  onClear: _selectedGenre != null
+                      ? () {
+                          _selectedGenre = null;
+                          _refreshSearch();
+                        }
+                      : null,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _filterChipButton(
+                  pal,
+                  icon: Icons.folder_outlined,
+                  label: _selectedDirectory != null
+                      ? _shortDirLabel(_selectedDirectory!)
+                      : 'Folder',
+                  active: _selectedDirectory != null,
+                  onTap: () => _openFilterPicker(
+                    title: 'Filter by Folder',
+                    allLabel: 'All Folders',
+                    selectedValue: _selectedDirectory,
+                    items: _directoryCounts
+                        .map(
+                          (d) => (
+                            value: d.directory,
+                            label: d.directory,
+                            count: d.count,
+                          ),
+                        )
+                        .toList(),
+                    onSelected: (v) => _selectedDirectory = v,
+                  ),
+                  onClear: _selectedDirectory != null
+                      ? () {
+                          _selectedDirectory = null;
+                          _refreshSearch();
+                        }
+                      : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
 
     if (_libraryResults.isEmpty) {
@@ -1617,8 +1630,11 @@ class _JukeboxShellState extends State<JukeboxShell> {
                           ValueListenableBuilder<double>(
                             valueListenable:
                                 widget.orchestrator.blendProgressNotifier,
-                            builder: (context, prog, _) =>
-                                _blendProgressPill(pal, prog),
+                            builder: (context, prog, _) => _blendProgressPill(
+                              pal,
+                              prog,
+                              incomingDeck: snap.activeDeck,
+                            ),
                           ),
                           const SizedBox(width: 8),
                         ],
@@ -1841,7 +1857,11 @@ class _JukeboxShellState extends State<JukeboxShell> {
         snap.isBlending
             ? ValueListenableBuilder<double>(
                 valueListenable: widget.orchestrator.blendProgressNotifier,
-                builder: (context, prog, _) => _blendProgressPill(pal, prog),
+                builder: (context, prog, _) => _blendProgressPill(
+                  pal,
+                  prog,
+                  incomingDeck: snap.activeDeck,
+                ),
               )
             : _pill(
                 pal,
@@ -2068,9 +2088,16 @@ class _JukeboxShellState extends State<JukeboxShell> {
     );
   }
 
-  Widget _blendProgressPill(JukeboxPalette pal, double progress) {
+  Widget _blendProgressPill(
+    JukeboxPalette pal,
+    double progress, {
+    required DeckSlot incomingDeck,
+  }) {
     final p = progress.clamp(0.0, 1.0);
     final pct = (p * 100).round();
+    final label = incomingDeck == DeckSlot.deckB
+        ? 'MIX A → B  $pct%'
+        : 'MIX B → A  $pct%';
     return SizedBox(
       width: 152,
       height: 24,
@@ -2096,7 +2123,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
               ),
               Center(
                 child: Text(
-                  'MIX A → B  $pct%',
+                  label,
                   style: TextStyle(
                     fontSize: 10.5,
                     fontFamily: 'monospace',

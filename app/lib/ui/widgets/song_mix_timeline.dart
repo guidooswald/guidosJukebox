@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -7,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../audio/blendover_curve.dart';
+import '../../core/models/playback_state.dart';
 import '../../core/models/track.dart';
 import '../../core/models/track_analysis.dart';
 import '../core/jukebox_themes.dart';
@@ -24,6 +26,7 @@ class _TrackWaveformGeometry {
     required this.hasOverlap,
     required this.isOutgoing,
     required this.isDark,
+    required this.colorScheme,
     required this.zoomTier,
     required this.textureWidth,
     required this.image,
@@ -40,6 +43,7 @@ class _TrackWaveformGeometry {
   final bool hasOverlap;
   final bool isOutgoing;
   final bool isDark;
+  final WaveformColorScheme colorScheme;
   final int zoomTier;
   final int textureWidth;
   final ui.Image image;
@@ -65,6 +69,7 @@ class _TrackWaveformGeometry {
     required bool hasOverlap,
     required bool isOutgoing,
     required bool isDark,
+    required WaveformColorScheme colorScheme,
     required int zoomTier,
     required int bucketMs,
     required Color bassColor,
@@ -197,6 +202,7 @@ class _TrackWaveformGeometry {
       hasOverlap: hasOverlap,
       isOutgoing: isOutgoing,
       isDark: isDark,
+      colorScheme: colorScheme,
       zoomTier: zoomTier,
       textureWidth: texW,
       image: image,
@@ -271,6 +277,8 @@ class SongMixTimeline extends StatefulWidget {
     this.previousEndOffsetInCurrentMs = 0,
     this.previousBlendDurationMs = 0,
     this.introAdaptiveCurve,
+    this.colorScheme = WaveformColorScheme.studioBand,
+    this.onTapColorScheme,
     required this.blendoverPlan,
     required this.durationMs,
     required this.isPlaying,
@@ -295,6 +303,8 @@ class SongMixTimeline extends StatefulWidget {
   final int previousEndOffsetInCurrentMs;
   final int previousBlendDurationMs;
   final List<double>? introAdaptiveCurve;
+  final WaveformColorScheme colorScheme;
+  final VoidCallback? onTapColorScheme;
   final BlendoverPlan? blendoverPlan;
   final int durationMs;
   final bool isPlaying;
@@ -328,6 +338,9 @@ class _SongMixTimelineState extends State<SongMixTimeline>
   int _cachedBlendMs = 0;
   int _cachedZoomTier = -1;
   bool? _lastIsDark;
+  WaveformColorScheme? _lastColorScheme;
+  bool _showSchemePill = false;
+  Timer? _schemePillTimer;
 
   @override
   void initState() {
@@ -401,27 +414,99 @@ class _SongMixTimelineState extends State<SongMixTimeline>
     return (effectiveDur, triggerMs, blendMs);
   }
 
-  (Color, Color, Color) _bandColors(bool isDark) {
-    return isDark
-        ? (
-            const Color(0xFFE85D2A),
-            const Color(0xFF2D9CDB),
-            const Color(0xFF34C78B),
-          )
-        : (
-            const Color(0xFFD1481B),
-            const Color(0xFF1A7BB5),
-            const Color(0xFF1E9B67),
-          );
+  (Color, Color, Color) _bandColors(bool isDark, WaveformColorScheme scheme) {
+    return switch (scheme) {
+      WaveformColorScheme.studioBand => isDark
+          ? (
+              const Color(0xFFE85D2A),
+              const Color(0xFF2D9CDB),
+              const Color(0xFF34C78B),
+            )
+          : (
+              const Color(0xFFD1481B),
+              const Color(0xFF1A7BB5),
+              const Color(0xFF1E9B67),
+            ),
+      WaveformColorScheme.warmAnalog => isDark
+          ? (
+              const Color(0xFFD96A32),
+              const Color(0xFFE5A33A),
+              const Color(0xFFF2D48A),
+            )
+          : (
+              const Color(0xFFB8521E),
+              const Color(0xFFC4821D),
+              const Color(0xFF9F7E28),
+            ),
+      WaveformColorScheme.arcticPulse => isDark
+          ? (
+              const Color(0xFF2E6FD1),
+              const Color(0xFF47B1E8),
+              const Color(0xFF7CD3C5),
+            )
+          : (
+              const Color(0xFF2158AD),
+              const Color(0xFF2184BA),
+              const Color(0xFF269285),
+            ),
+      WaveformColorScheme.vinylSunset => isDark
+          ? (
+              const Color(0xFFE04848),
+              const Color(0xFFF07B3F),
+              const Color(0xFFF5B756),
+            )
+          : (
+              const Color(0xFFC43131),
+              const Color(0xFFD45F24),
+              const Color(0xFFC2891E),
+            ),
+      WaveformColorScheme.emeraldStudio => isDark
+          ? (
+              const Color(0xFF1F8F6B),
+              const Color(0xFF34C18B),
+              const Color(0xFF9CE8C4),
+            )
+          : (
+              const Color(0xFF156E51),
+              const Color(0xFF1E9B67),
+              const Color(0xFF3DA67B),
+            ),
+      WaveformColorScheme.monochrome => isDark
+          ? (
+              const Color(0xFFD0D5DC),
+              const Color(0xFF8C94A0),
+              const Color(0xFF555D69),
+            )
+          : (
+              const Color(0xFF2B2F36),
+              const Color(0xFF666E7A),
+              const Color(0xFF9EA6B2),
+            ),
+    };
+  }
+
+  void _handleLeftClickScheme() {
+    if (widget.onTapColorScheme == null) return;
+    widget.onTapColorScheme!();
+    _schemePillTimer?.cancel();
+    setState(() => _showSchemePill = true);
+    _schemePillTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) {
+        setState(() => _showSchemePill = false);
+      }
+    });
   }
 
   void _rebuildGeometriesIfNeeded({bool force = false, bool? isDark}) {
     final dark = isDark ?? _lastIsDark ?? true;
-    final (bassColor, vocalColor, instColor) = _bandColors(dark);
+    final scheme = widget.colorScheme;
+    final schemeChanged = scheme != _lastColorScheme;
+    _lastColorScheme = scheme;
+    final (bassColor, vocalColor, instColor) = _bandColors(dark, scheme);
     final (effectiveDur, triggerMs, blendMs) = _computeTiming();
     final (zoomTier, bucketMs) =
         _TrackWaveformGeometry.zoomTierFor(_visibleWindowMs);
-    final tierChanged = zoomTier != _cachedZoomTier;
+    final tierChanged = zoomTier != _cachedZoomTier || schemeChanged;
     final hasNext = widget.nextTrack != null;
     final hasOverlap = hasNext && blendMs > 0;
     final timingChanged = effectiveDur != _cachedEffectiveDurMs ||
@@ -485,6 +570,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
           hasOverlap: prevBlend > 0,
           isOutgoing: true,
           isDark: dark,
+          colorScheme: scheme,
           zoomTier: zoomTier,
           bucketMs: bucketMs,
           bassColor: bassColor,
@@ -510,6 +596,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
         _currentGeom!.introBlendMs != introBlendMs ||
         _currentGeom!.hasOverlap != hasOverlap ||
         _currentGeom!.isDark != dark ||
+        _currentGeom!.colorScheme != scheme ||
         _currentGeom!.zoomTier != zoomTier) {
       _currentGeom?.dispose();
       _currentGeom = _TrackWaveformGeometry.build(
@@ -523,6 +610,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
         hasOverlap: hasOverlap,
         isOutgoing: true,
         isDark: dark,
+        colorScheme: scheme,
         zoomTier: zoomTier,
         bucketMs: bucketMs,
         bassColor: bassColor,
@@ -553,6 +641,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
           _nextGeom!.blendMs != blendMs ||
           _nextGeom!.hasOverlap != (blendMs > 0) ||
           _nextGeom!.isDark != dark ||
+          _nextGeom!.colorScheme != scheme ||
           _nextGeom!.zoomTier != zoomTier) {
         _nextGeom?.dispose();
         _nextGeom = _TrackWaveformGeometry.build(
@@ -566,6 +655,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
           hasOverlap: blendMs > 0,
           isOutgoing: false,
           isDark: dark,
+          colorScheme: scheme,
           zoomTier: zoomTier,
           bucketMs: bucketMs,
           bassColor: bassColor,
@@ -604,6 +694,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
 
   @override
   void dispose() {
+    _schemePillTimer?.cancel();
     widget.positionListenable.removeListener(_onPositionAnchor);
     _ticker.dispose();
     _previousGeom?.dispose();
@@ -670,10 +761,12 @@ class _SongMixTimelineState extends State<SongMixTimeline>
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
-    final (bassColor, vocalColor, instColor) = _bandColors(pal.isDark);
+    final (bassColor, vocalColor, instColor) =
+        _bandColors(pal.isDark, widget.colorScheme);
     final canSeek = widget.onSeek != null &&
         widget.currentTrack != null &&
         _cachedEffectiveDurMs > 0;
+    final canCycleColor = widget.onTapColorScheme != null;
 
     final plan = widget.blendoverPlan;
 
@@ -709,12 +802,16 @@ class _SongMixTimelineState extends State<SongMixTimeline>
         );
 
         final interactiveLayer = MouseRegion(
-          cursor: canSeek ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          cursor: (canSeek || canCycleColor)
+              ? SystemMouseCursors.click
+              : SystemMouseCursors.basic,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: canSeek
-                ? (d) => _seekFromLocalX(d.localPosition.dx, width)
-                : null,
+            onTapUp: canCycleColor
+                ? (_) => _handleLeftClickScheme()
+                : (canSeek
+                    ? (d) => _seekFromLocalX(d.localPosition.dx, width)
+                    : null),
             onScaleStart: (details) {
               _scaleBaseWindowMs = _visibleWindowMs;
               _isPinching = details.pointerCount >= 2;
@@ -879,6 +976,37 @@ class _SongMixTimelineState extends State<SongMixTimeline>
                           fontSize: 11,
                           fontFamily: 'monospace',
                           color: pal.textMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (widget.onTapColorScheme != null)
+                  Positioned(
+                    bottom: 16,
+                    right: 8,
+                    child: IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: _showSchemePill ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 220),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pal.surface.withValues(alpha: 0.92),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(color: pal.border),
+                          ),
+                          child: Text(
+                            widget.colorScheme.label,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                              color: pal.textPrimary,
+                            ),
+                          ),
                         ),
                       ),
                     ),

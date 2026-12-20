@@ -54,5 +54,25 @@ void main() {
       expect(data.hasLyrics, isTrue);
       expect(data.plainText, 'Line one\nLine two');
     });
+
+    test('isTimingSane rejects rapid bursts and duration overshoot', () {
+      const normalLines = [
+        LyricLine(timeMs: 4000, text: 'Line one'),
+        LyricLine(timeMs: 8000, text: 'Line two'),
+        LyricLine(timeMs: 12000, text: 'Line three'),
+        LyricLine(timeMs: 16000, text: 'Line four'),
+      ];
+      expect(LrcParser.isTimingSane(normalLines, trackDurationMs: 20000), isTrue);
+      expect(LrcParser.isTimingSane(normalLines, trackDurationMs: 8000), isFalse);
+
+      const burstLines = [
+        LyricLine(timeMs: 1000, text: 'Fast 1'),
+        LyricLine(timeMs: 1100, text: 'Fast 2'),
+        LyricLine(timeMs: 1200, text: 'Fast 3'),
+        LyricLine(timeMs: 1300, text: 'Fast 4'),
+        LyricLine(timeMs: 1400, text: 'Fast 5'),
+      ];
+      expect(LrcParser.isTimingSane(burstLines, trackDurationMs: 60000), isFalse);
+    });
   });
 }

@@ -30,6 +30,19 @@ enum VisualizerColorScheme {
   final String label;
 }
 
+/// Curated click-to-cycle color palettes for the multi-band waveform timeline.
+enum WaveformColorScheme {
+  studioBand('Studio 3-Band'),
+  warmAnalog('Warm Analog'),
+  arcticPulse('Arctic Pulse'),
+  vinylSunset('Vinyl Sunset'),
+  emeraldStudio('Emerald Studio'),
+  monochrome('Monochrome');
+
+  const WaveformColorScheme(this.label);
+  final String label;
+}
+
 /// Immutable UI & server snapshot of the jukebox playback state.
 class PlaybackSnapshot {
   const PlaybackSnapshot({
@@ -57,6 +70,7 @@ class PlaybackSnapshot {
     this.guestUploadsEnabled = true,
     this.activePreset = VisualizerPreset.studioSpectrum,
     this.activeColorScheme = VisualizerColorScheme.themeMatch,
+    this.waveformColorScheme = WaveformColorScheme.studioBand,
     this.isStageMode = false,
     this.hostPinEnabled = false,
     this.hostPinUnlocked = true,
@@ -92,6 +106,7 @@ class PlaybackSnapshot {
   final bool guestUploadsEnabled;
   final VisualizerPreset activePreset;
   final VisualizerColorScheme activeColorScheme;
+  final WaveformColorScheme waveformColorScheme;
   final bool isStageMode;
   final bool hostPinEnabled;
   final bool hostPinUnlocked;
@@ -132,6 +147,7 @@ class PlaybackSnapshot {
     bool? guestUploadsEnabled,
     VisualizerPreset? activePreset,
     VisualizerColorScheme? activeColorScheme,
+    WaveformColorScheme? waveformColorScheme,
     bool? isStageMode,
     bool? hostPinEnabled,
     bool? hostPinUnlocked,
@@ -187,6 +203,7 @@ class PlaybackSnapshot {
       guestUploadsEnabled: guestUploadsEnabled ?? this.guestUploadsEnabled,
       activePreset: activePreset ?? this.activePreset,
       activeColorScheme: activeColorScheme ?? this.activeColorScheme,
+      waveformColorScheme: waveformColorScheme ?? this.waveformColorScheme,
       isStageMode: isStageMode ?? this.isStageMode,
       hostPinEnabled: hostPinEnabled ?? this.hostPinEnabled,
       hostPinUnlocked: hostPinUnlocked ?? this.hostPinUnlocked,

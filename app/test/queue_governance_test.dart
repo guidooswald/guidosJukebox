@@ -69,7 +69,34 @@ void main() {
         guestName: 'Bob',
         nowMs: 2000,
       );
-      expect(dupInQueue.accepted, isFalse);
+      // Duplicate from another user converts into an upvote instead of adding a duplicate.
+      expect(dupInQueue.accepted, isTrue);
+      expect(dupInQueue.wasUpvotedInstead, isTrue);
+      expect(engine.entries.length, 1);
+      expect(engine.entries.first.voteScore, 1);
+
+      // Same user cannot duplicate their own song or upvote it.
+      final selfDup = engine.enqueue(
+        track: t1,
+        guestId: 'alice',
+        guestName: 'Alice',
+        nowMs: 2100,
+      );
+      expect(selfDup.accepted, isFalse);
+      expect(
+        engine.toggleVote(entryId: first.entry!.id, guestId: 'alice'),
+        isFalse,
+      );
+      expect(engine.entries.first.voteScore, 1);
+
+      // Duplicate from someone who already upvoted is rejected.
+      final secondDup = engine.enqueue(
+        track: t1,
+        guestId: 'bob',
+        guestName: 'Bob',
+        nowMs: 2200,
+      );
+      expect(secondDup.accepted, isFalse);
 
       engine.popNext(library: [t1], autoDjEnabled: false, nowMs: 3000);
       final recentPlay = engine.enqueue(

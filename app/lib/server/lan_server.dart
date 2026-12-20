@@ -83,6 +83,7 @@ class LanServer {
         'bands': frame.bands24,
         'beat': frame.beatPulse,
         'positionMs': orchestrator.positionNotifier.value,
+        'lyricsOffsetMs': orchestrator.lyricsOffsetNotifier.value,
         'durationMs': snap.durationMs,
         'isPlaying': snap.isPlaying,
         'isBlending': snap.isBlending,
@@ -178,6 +179,8 @@ class LanServer {
       );
       return _jsonOk({
         'accepted': res.accepted,
+        'upvoted': res.wasUpvotedInstead,
+        'message': res.infoMessage,
         'error': res.rejectionReason,
       });
     }
@@ -192,7 +195,10 @@ class LanServer {
             jsonDecode(await req.readAsString()) as Map<String, dynamic>;
         final guestId = (body['guestId'] as String?) ?? 'lan_guest';
         final ok = orchestrator.toggleVote(entryId: entryId, guestId: guestId);
-        return _jsonOk({'ok': ok});
+        return _jsonOk({
+          'ok': ok,
+          'error': ok ? null : 'You cannot upvote your own song.',
+        });
       }
     }
 
@@ -358,11 +364,13 @@ class LanServer {
       'nextTrack': snap.nextTrack?.toJson(),
       'upNext': _buildUpNextList(snap),
       'positionMs': orchestrator.positionNotifier.value,
+      'lyricsOffsetMs': orchestrator.lyricsOffsetNotifier.value,
       'durationMs': snap.durationMs,
       'isPlaying': snap.isPlaying,
       'isBlending': snap.isBlending,
       'blendProgress': orchestrator.blendProgressNotifier.value,
       'lyrics': snap.currentLyrics?.lines.map((l) => l.toJson()).toList() ?? [],
+      'plainLyrics': snap.currentLyrics?.plainText ?? '',
     });
   }
 

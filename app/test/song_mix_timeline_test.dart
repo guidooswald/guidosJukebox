@@ -61,6 +61,8 @@ void main() {
       addedAtMs: 2,
     );
 
+    var schemeTaps = 0;
+
     await tester.pumpWidget(
       MaterialApp(
         theme: JukeboxThemes.buildThemeData(JukeboxThemes.byId('obsidian')),
@@ -102,6 +104,7 @@ void main() {
               previousEndedAtPosMs: 200000,
               previousEndOffsetInCurrentMs: 8000,
               previousBlendDurationMs: 8000,
+              onTapColorScheme: () => schemeTaps++,
               blendoverPlan: const BlendoverPlan(
                 triggerPositionMs: 234000,
                 blendDurationMs: 6000,
@@ -123,6 +126,10 @@ void main() {
     expect(find.text('5.0m'), findsOneWidget);
 
     final center = tester.getCenter(find.byType(SongMixTimeline));
+    // Left-clicking the waveform invokes color-scheme cycling callback.
+    await tester.tapAt(Offset(center.dx, center.dy + 20));
+    await tester.pump();
+    expect(schemeTaps, 1);
     final pointer = TestPointer(1, PointerDeviceKind.mouse);
     await tester.sendEventToBinding(pointer.hover(center));
 

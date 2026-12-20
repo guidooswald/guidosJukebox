@@ -127,6 +127,7 @@ class EmbeddedWebPages {
     }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     .btn.voted { border-color: var(--accent); color: var(--accent); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
     .toast {
       position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
       background: var(--raised); border: 1px solid var(--accent); color: var(--text);
@@ -334,7 +335,7 @@ class EmbeddedWebPages {
               <div class="row-title">${i + 1}. ${esc(e.track.title)}</div>
               <div class="row-sub">${esc(e.track.artist)} • ${esc(e.guestName)} (R${e.roundIndex})</div>
             </div>
-            <button class="btn ${e.hasVoted ? 'voted' : ''}" onclick="vote('${e.id}')">&#9650; ${e.voteScore}</button>
+            <button class="btn ${e.hasVoted ? 'voted' : ''}" ${e.isOwn ? 'disabled title="Your song (cannot self-upvote)"' : `onclick="vote('${e.id}')"`}>&#9650; ${e.voteScore}</button>
           </div>
         `).join('');
       }
@@ -368,16 +369,20 @@ class EmbeddedWebPages {
         body: JSON.stringify({ trackId, guestId, guestName })
       });
       const data = await res.json();
-      showToast(data.accepted ? 'Added to queue!' : (data.error || 'Could not queue'));
+      showToast(data.message || (data.accepted ? 'Added to queue!' : (data.error || 'Could not queue')));
       refreshState();
     };
 
     window.vote = async (entryId) => {
-      await fetch('/api/queue/' + encodeURIComponent(entryId) + '/vote', {
+      const res = await fetch('/api/queue/' + encodeURIComponent(entryId) + '/vote', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ guestId })
       });
+      const data = await res.json();
+      if (!data.ok && data.error) {
+        showToast(data.error);
+      }
       refreshState();
     };
 
@@ -636,6 +641,7 @@ class EmbeddedWebPages {
     let bands = new Array(24).fill(0);
     let lyrics = [];
     let currentPosMs = 0;
+    let lyricsOffsetMs = 0;
     let currentDurMs = 0;
 
     function fmtTime(ms) {
@@ -725,9 +731,10 @@ class EmbeddedWebPages {
 
     function updateLyricsView() {
       if (!lyrics.length) return;
+      const effectivePos = Math.max(0, currentPosMs + lyricsOffsetMs);
       let idx = -1;
       for (let i = 0; i < lyrics.length; i++) {
-        if (lyrics[i].timeMs <= currentPosMs) idx = i; else break;
+        if (lyrics[i].timeMs <= effectivePos) idx = i; else break;
       }
       document.getElementById('lPrev').textContent = idx > 0 ? lyrics[idx - 1].text : '';
       document.getElementById('lActive').textContent = idx >= 0 ? lyrics[idx].text : (lyrics[0]?.text || '');
@@ -742,6 +749,9 @@ class EmbeddedWebPages {
         if (msg.type === 'fft') {
           bands = msg.bands || bands;
           currentPosMs = msg.positionMs ?? currentPosMs;
+          if (typeof msg.lyricsOffsetMs === 'number') {
+            lyricsOffsetMs = msg.lyricsOffsetMs;
+          }
           if (typeof msg.durationMs === 'number' && msg.durationMs > 0) {
             currentDurMs = msg.durationMs;
           }
@@ -774,6 +784,7 @@ class EmbeddedWebPages {
             art.style.visibility = 'hidden';
           }
           currentPosMs = msg.positionMs || 0;
+          lyricsOffsetMs = msg.lyricsOffsetMs || 0;
           currentDurMs = msg.durationMs || (np ? np.durationMs || 0 : 0);
           updateProgress();
           renderUpNext(msg.upNext || []);
