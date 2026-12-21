@@ -5,6 +5,7 @@ import '../../data/jukebox_database.dart';
 import '../../data/library_scanner.dart';
 import '../core/jukebox_themes.dart';
 import 'database_maintenance_dialog.dart';
+import 'duplicate_finder_dialog.dart';
 
 /// Host Settings & PIN Administration Dialog.
 class HostSettingsDialog extends StatefulWidget {
@@ -370,20 +371,49 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       value: snap.guestUploadsEnabled,
                       onChanged: widget.orchestrator.setGuestUploadsEnabled,
                     ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Automatically Filter Duplicates'),
+                      subtitle: const Text(
+                        'Hide duplicate songs in Library, Web UI, and Auto-DJ — always keeping the higher audio quality or larger file',
+                      ),
+                      value: snap.autoFilterDuplicates,
+                      onChanged: (v) =>
+                          widget.orchestrator.setAutoFilterDuplicates(v),
+                    ),
                     const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        showDialog<void>(
-                          context: context,
-                          builder: (_) => DatabaseMaintenanceDialog(
-                            database: widget.database,
-                            scanner: widget.scanner,
-                            orchestrator: widget.orchestrator,
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.storage_outlined, size: 16),
-                      label: const Text('Database Maintenance...'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            showDialog<void>(
+                              context: context,
+                              builder: (_) => DatabaseMaintenanceDialog(
+                                database: widget.database,
+                                scanner: widget.scanner,
+                                orchestrator: widget.orchestrator,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.storage_outlined, size: 16),
+                          label: const Text('Database Maintenance...'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            showDialog<void>(
+                              context: context,
+                              builder: (_) => DuplicateFinderDialog(
+                                database: widget.database,
+                                orchestrator: widget.orchestrator,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.copy_all_outlined, size: 16),
+                          label: const Text('Duplicate Finder...'),
+                        ),
+                      ],
                     ),
                     const Divider(height: 24),
                     Text(

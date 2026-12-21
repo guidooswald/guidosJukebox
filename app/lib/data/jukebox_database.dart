@@ -8,7 +8,21 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/models/lyrics_data.dart';
 import '../core/models/track.dart';
 import '../core/models/track_analysis.dart';
+import '../domain/duplicate_finder.dart';
 import 'audio_file_validator.dart';
+
+/// Paginated library query result with total match count and continuation flag.
+class LibrarySearchPage {
+  const LibrarySearchPage({
+    required this.tracks,
+    required this.hasMore,
+    required this.totalCount,
+  });
+
+  final List<Track> tracks;
+  final bool hasMore;
+  final int totalCount;
+}
 
 /// Snapshot of SQLite library, cache, format, and disk-usage statistics.
 class DatabaseStats {
@@ -156,6 +170,24 @@ class JukeboxDatabase {
         ON CONFLICT(key) DO UPDATE SET value = '2';
       ''');
     }
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS track_duplicates (
+        track_id TEXT PRIMARY KEY,
+        group_key TEXT NOT NULL,
+        is_primary INTEGER NOT NULL DEFAULT 1,
+        is_manual_override INTEGER NOT NULL DEFAULT 0,
+        file_size_bytes INTEGER NOT NULL DEFAULT 0,
+        bitrate_kbps INTEGER NOT NULL DEFAULT 0,
+        quality_score REAL NOT NULL DEFAULT 0.0
+      );
+    ''');
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_track_duplicates_group ON track_duplicates(group_key);',
+    );
+    _db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_track_duplicates_primary ON track_duplicates(is_primary);',
+    );
   }
 
   void upsertTrack(Track track) => upsertTracks([track]);
@@ -261,12 +293,14 @@ class JukeboxDatabase {
     String? genre,
     String? directory,
     int limit = 2000,
+    int offset = 0,
+    bool excludeHiddenDuplicates = false,
   }) {
     final whereClauses = <String>[];
     final params = <Object?>[];
 
     if (genre != null && genre.trim().isNotEmpty) {
-      whereClauses.add('LOWER(TRIM(genre)) = LOWER(?)');
+      whereClauses.add('LOWER(TRIM(t.genre)) = LOWER(?)');
       params.add(genre.trim());
     }
     if (directory != null && directory.trim().isNotEmpty) {
@@ -275,18 +309,25 @@ class JukeboxDatabase {
       final fwd = normDir.replaceAll(r'\', '/');
       final fwdSep = fwd.endsWith('/') ? '' : '/';
       whereClauses.add(
-        '(LOWER(file_path) LIKE LOWER(?) OR LOWER(file_path) LIKE LOWER(?))',
+        '(LOWER(t.file_path) LIKE LOWER(?) OR LOWER(t.file_path) LIKE LOWER(?))',
       );
       params.add('$normDir$sep%');
       params.add('$fwd$fwdSep%');
+    }
+    final joinSql = excludeHiddenDuplicates
+        ? 'LEFT JOIN track_duplicates td ON td.track_id = t.id'
+        : '';
+    if (excludeHiddenDuplicates) {
+      whereClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
     }
 
     final whereSql =
         whereClauses.isEmpty ? '' : 'WHERE ${whereClauses.join(' AND ')}';
     params.add(limit);
+    params.add(offset < 0 ? 0 : offset);
 
     final res = _db.select(
-      'SELECT * FROM tracks $whereSql ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC LIMIT ?;',
+      'SELECT t.* FROM tracks t $joinSql $whereSql ORDER BY t.artist COLLATE NOCASE ASC, t.title COLLATE NOCASE ASC LIMIT ? OFFSET ?;',
       params,
     );
     return res.map(_rowToTrack).toList();
@@ -332,10 +373,18 @@ class JukeboxDatabase {
     String? genre,
     String? directory,
     int limit = 120,
+    int offset = 0,
+    bool excludeHiddenDuplicates = false,
   }) {
     final cleaned = query.trim();
     if (cleaned.isEmpty) {
-      return getAllTracks(genre: genre, directory: directory, limit: limit);
+      return getAllTracks(
+        genre: genre,
+        directory: directory,
+        limit: limit,
+        offset: offset,
+        excludeHiddenDuplicates: excludeHiddenDuplicates,
+      );
     }
 
     final tokens = cleaned
@@ -345,7 +394,13 @@ class JukeboxDatabase {
         .toList();
 
     if (tokens.isEmpty) {
-      return getAllTracks(genre: genre, directory: directory, limit: limit);
+      return getAllTracks(
+        genre: genre,
+        directory: directory,
+        limit: limit,
+        offset: offset,
+        excludeHiddenDuplicates: excludeHiddenDuplicates,
+      );
     }
 
     final extraClauses = <String>[];
@@ -365,8 +420,15 @@ class JukeboxDatabase {
       extraParams.add('$normDir$sep%');
       extraParams.add('$fwd$fwdSep%');
     }
+    final joinSql = excludeHiddenDuplicates
+        ? 'LEFT JOIN track_duplicates td ON td.track_id = t.id'
+        : '';
+    if (excludeHiddenDuplicates) {
+      extraClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
+    }
     final extraSql =
         extraClauses.isEmpty ? '' : 'AND ${extraClauses.join(' AND ')}';
+    final safeOffset = offset < 0 ? 0 : offset;
 
     final ftsQuery = tokens.map((t) => '$t*').join(' ');
     try {
@@ -374,21 +436,402 @@ class JukeboxDatabase {
         SELECT t.*
         FROM tracks_fts f
         JOIN tracks t ON t.id = f.track_id
+        $joinSql
         WHERE tracks_fts MATCH ? $extraSql
         ORDER BY bm25(tracks_fts), t.artist COLLATE NOCASE ASC
-        LIMIT ?;
-      ''', [ftsQuery, ...extraParams, limit]);
+        LIMIT ? OFFSET ?;
+      ''', [ftsQuery, ...extraParams, limit, safeOffset]);
       return res.map(_rowToTrack).toList();
     } catch (_) {
       final likePattern = '%$cleaned%';
       final res = _db.select('''
-        SELECT * FROM tracks t
+        SELECT t.* FROM tracks t
+        $joinSql
         WHERE (t.title LIKE ? OR t.artist LIKE ? OR t.album LIKE ? OR t.genre LIKE ?) $extraSql
         ORDER BY t.artist COLLATE NOCASE ASC, t.title COLLATE NOCASE ASC
-        LIMIT ?;
-      ''', [likePattern, likePattern, likePattern, likePattern, ...extraParams, limit]);
+        LIMIT ? OFFSET ?;
+      ''', [
+        likePattern,
+        likePattern,
+        likePattern,
+        likePattern,
+        ...extraParams,
+        limit,
+        safeOffset,
+      ]);
       return res.map(_rowToTrack).toList();
     }
+  }
+
+  /// Counts total tracks matching [query] and optional filters.
+  int countSearchTracks(
+    String query, {
+    String? genre,
+    String? directory,
+    bool excludeHiddenDuplicates = false,
+  }) {
+    final cleaned = query.trim();
+    final extraClauses = <String>[];
+    final extraParams = <Object?>[];
+    if (genre != null && genre.trim().isNotEmpty) {
+      extraClauses.add('LOWER(TRIM(t.genre)) = LOWER(?)');
+      extraParams.add(genre.trim());
+    }
+    if (directory != null && directory.trim().isNotEmpty) {
+      final normDir = p.normalize(directory.trim());
+      final sep = normDir.endsWith(r'\') || normDir.endsWith('/') ? '' : r'\';
+      final fwd = normDir.replaceAll(r'\', '/');
+      final fwdSep = fwd.endsWith('/') ? '' : '/';
+      extraClauses.add(
+        '(LOWER(t.file_path) LIKE LOWER(?) OR LOWER(t.file_path) LIKE LOWER(?))',
+      );
+      extraParams.add('$normDir$sep%');
+      extraParams.add('$fwd$fwdSep%');
+    }
+    final joinSql = excludeHiddenDuplicates
+        ? 'LEFT JOIN track_duplicates td ON td.track_id = t.id'
+        : '';
+    if (excludeHiddenDuplicates) {
+      extraClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
+    }
+
+    final tokens = cleaned.isEmpty
+        ? const <String>[]
+        : cleaned
+            .split(RegExp(r'\s+'))
+            .map(
+              (t) => t.replaceAll(RegExp(r'[^\p{L}\p{N}_-]', unicode: true), ''),
+            )
+            .where((t) => t.isNotEmpty)
+            .toList();
+
+    if (tokens.isEmpty) {
+      final whereSql =
+          extraClauses.isEmpty ? '' : 'WHERE ${extraClauses.join(' AND ')}';
+      final res = _db.select(
+        'SELECT COUNT(*) AS cnt FROM tracks t $joinSql $whereSql;',
+        extraParams,
+      );
+      return (res.first['cnt'] as int?) ?? 0;
+    }
+
+    final extraSql =
+        extraClauses.isEmpty ? '' : 'AND ${extraClauses.join(' AND ')}';
+    final ftsQuery = tokens.map((t) => '$t*').join(' ');
+    try {
+      final res = _db.select('''
+        SELECT COUNT(*) AS cnt
+        FROM tracks_fts f
+        JOIN tracks t ON t.id = f.track_id
+        $joinSql
+        WHERE tracks_fts MATCH ? $extraSql;
+      ''', [ftsQuery, ...extraParams]);
+      return (res.first['cnt'] as int?) ?? 0;
+    } catch (_) {
+      final likePattern = '%$cleaned%';
+      final res = _db.select('''
+        SELECT COUNT(*) AS cnt
+        FROM tracks t
+        $joinSql
+        WHERE (t.title LIKE ? OR t.artist LIKE ? OR t.album LIKE ? OR t.genre LIKE ?) $extraSql;
+      ''', [likePattern, likePattern, likePattern, likePattern, ...extraParams]);
+      return (res.first['cnt'] as int?) ?? 0;
+    }
+  }
+
+  /// Paginated search helper returning matching tracks, continuation flag, and total count.
+  LibrarySearchPage searchTracksPage(
+    String query, {
+    String? genre,
+    String? directory,
+    int limit = 200,
+    int offset = 0,
+    bool excludeHiddenDuplicates = false,
+  }) {
+    final safeLimit = limit < 1 ? 1 : limit;
+    final safeOffset = offset < 0 ? 0 : offset;
+    final raw = searchTracks(
+      query,
+      genre: genre,
+      directory: directory,
+      limit: safeLimit + 1,
+      offset: safeOffset,
+      excludeHiddenDuplicates: excludeHiddenDuplicates,
+    );
+    final hasMore = raw.length > safeLimit;
+    final tracks = hasMore ? raw.sublist(0, safeLimit) : raw;
+    final total = countSearchTracks(
+      query,
+      genre: genre,
+      directory: directory,
+      excludeHiddenDuplicates: excludeHiddenDuplicates,
+    );
+    return LibrarySearchPage(
+      tracks: tracks,
+      hasMore: hasMore,
+      totalCount: total,
+    );
+  }
+
+  /// Lightweight track metadata list used by [DuplicateFinder.scanAndPersist].
+  List<TrackDuplicateStub> getAllTrackStubsForDuplicates() {
+    final rows = _db.select(
+      '''
+      SELECT id, title, artist, file_path, duration_ms, file_mtime_ms,
+             (embedded_lyrics IS NOT NULL AND TRIM(embedded_lyrics) != '') AS has_lyrics,
+             (artwork_path IS NOT NULL AND TRIM(artwork_path) != '') AS has_art
+      FROM tracks;
+      ''',
+    );
+    return rows
+        .map(
+          (r) => (
+            id: r['id'] as String,
+            title: r['title'] as String,
+            artist: r['artist'] as String,
+            filePath: r['file_path'] as String,
+            durationMs: r['duration_ms'] as int,
+            fileMtimeMs: r['file_mtime_ms'] as int,
+            hasEmbeddedLyrics: (r['has_lyrics'] as int) == 1,
+            hasArtwork: (r['has_art'] as int) == 1,
+          ),
+        )
+        .toList();
+  }
+
+  /// Returns saved manual duplicate selections (`group_key -> preferred track_id`).
+  Map<String, String> getManualDuplicateOverrides() {
+    final rows = _db.select(
+      '''
+      SELECT group_key, track_id
+      FROM track_duplicates
+      WHERE is_primary = 1 AND is_manual_override = 1;
+      ''',
+    );
+    return {
+      for (final r in rows) r['group_key'] as String: r['track_id'] as String,
+    };
+  }
+
+  /// Transactionally replaces the contents of `track_duplicates`.
+  void replaceDuplicateEntries(List<DuplicateEntryRecord> entries) {
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      _db.execute('DELETE FROM track_duplicates;');
+      if (entries.isNotEmpty) {
+        final stmt = _db.prepare('''
+          INSERT INTO track_duplicates (
+            track_id, group_key, is_primary, is_manual_override,
+            file_size_bytes, bitrate_kbps, quality_score
+          ) VALUES (?, ?, ?, ?, ?, ?, ?);
+        ''');
+        for (final e in entries) {
+          stmt.execute([
+            e.trackId,
+            e.groupKey,
+            e.isPrimary ? 1 : 0,
+            e.isManualOverride ? 1 : 0,
+            e.fileSizeBytes,
+            e.bitrateKbps,
+            e.qualityScore,
+          ]);
+        }
+        stmt.close();
+      }
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+  }
+
+  /// Maps each track ID in [trackIds] that belongs to a duplicate group to its group size (`>= 2`).
+  Map<String, int> getDuplicateCountsByTrackIds(Iterable<String> trackIds) {
+    final unique = trackIds.where((id) => id.isNotEmpty).toSet().toList();
+    if (unique.isEmpty) return const <String, int>{};
+    final placeholders = List<String>.filled(unique.length, '?').join(', ');
+    final rows = _db.select(
+      '''
+      SELECT d.track_id,
+             (SELECT COUNT(*) FROM track_duplicates d2 WHERE d2.group_key = d.group_key) AS grp_cnt
+      FROM track_duplicates d
+      WHERE d.track_id IN ($placeholders);
+      ''',
+      unique,
+    );
+    final result = <String, int>{};
+    for (final r in rows) {
+      final cnt = (r['grp_cnt'] as int?) ?? 0;
+      if (cnt >= 2) {
+        result[r['track_id'] as String] = cnt;
+      }
+    }
+    return result;
+  }
+
+  /// Returns all duplicate copies in the same group as [trackId] (primary first).
+  List<DuplicateTrackInfo> getDuplicatesForTrack(String trackId) {
+    final grpRows = _db.select(
+      'SELECT group_key FROM track_duplicates WHERE track_id = ? LIMIT 1;',
+      [trackId],
+    );
+    if (grpRows.isEmpty) return const [];
+    final groupKey = grpRows.first['group_key'] as String;
+    final rows = _db.select(
+      '''
+      SELECT t.*,
+             td.group_key AS dup_group_key,
+             td.is_primary AS dup_is_primary,
+             td.is_manual_override AS dup_is_manual,
+             td.file_size_bytes AS dup_size,
+             td.bitrate_kbps AS dup_bitrate,
+             td.quality_score AS dup_score
+      FROM track_duplicates td
+      JOIN tracks t ON t.id = td.track_id
+      WHERE td.group_key = ?
+      ORDER BY td.is_primary DESC, td.quality_score DESC, td.file_size_bytes DESC;
+      ''',
+      [groupKey],
+    );
+    if (rows.length < 2) return const [];
+    return rows.map(_rowToDuplicateTrackInfo).toList();
+  }
+
+  /// Summary counts of indexed duplicate groups and extra (non-primary) duplicate files.
+  ({int groupCount, int extraFileCount}) getDuplicateSummary() {
+    final res = _db.select(
+      '''
+      SELECT
+        COUNT(DISTINCT group_key) AS grp_cnt,
+        COALESCE(SUM(CASE WHEN is_primary = 0 THEN 1 ELSE 0 END), 0) AS extra_cnt
+      FROM track_duplicates;
+      ''',
+    );
+    if (res.isEmpty) return (groupCount: 0, extraFileCount: 0);
+    return (
+      groupCount: (res.first['grp_cnt'] as int?) ?? 0,
+      extraFileCount: (res.first['extra_cnt'] as int?) ?? 0,
+    );
+  }
+
+  /// Returns paginated duplicate groups optionally filtered by [query].
+  List<DuplicateGroup> getDuplicateGroups({
+    String query = '',
+    int limit = 50,
+    int offset = 0,
+  }) {
+    final cleaned = query.trim();
+    final safeLimit = limit < 1 ? 1 : limit;
+    final safeOffset = offset < 0 ? 0 : offset;
+
+    final List<Row> keyRows;
+    if (cleaned.isEmpty) {
+      keyRows = _db.select(
+        '''
+        SELECT group_key
+        FROM track_duplicates
+        GROUP BY group_key
+        HAVING COUNT(*) >= 2
+        ORDER BY group_key ASC
+        LIMIT ? OFFSET ?;
+        ''',
+        [safeLimit, safeOffset],
+      );
+    } else {
+      final like = '%$cleaned%';
+      keyRows = _db.select(
+        '''
+        SELECT td.group_key
+        FROM track_duplicates td
+        JOIN tracks t ON t.id = td.track_id
+        WHERE (t.title LIKE ? OR t.artist LIKE ? OR t.album LIKE ? OR t.file_path LIKE ?)
+        GROUP BY td.group_key
+        ORDER BY td.group_key ASC
+        LIMIT ? OFFSET ?;
+        ''',
+        [like, like, like, like, safeLimit, safeOffset],
+      );
+    }
+    if (keyRows.isEmpty) return const [];
+    final keys = keyRows.map((r) => r['group_key'] as String).toList();
+    final placeholders = List<String>.filled(keys.length, '?').join(', ');
+    final rows = _db.select(
+      '''
+      SELECT t.*,
+             td.group_key AS dup_group_key,
+             td.is_primary AS dup_is_primary,
+             td.is_manual_override AS dup_is_manual,
+             td.file_size_bytes AS dup_size,
+             td.bitrate_kbps AS dup_bitrate,
+             td.quality_score AS dup_score
+      FROM track_duplicates td
+      JOIN tracks t ON t.id = td.track_id
+      WHERE td.group_key IN ($placeholders)
+      ORDER BY td.group_key ASC, td.is_primary DESC, td.quality_score DESC, td.file_size_bytes DESC;
+      ''',
+      keys,
+    );
+
+    final byKey = <String, List<DuplicateTrackInfo>>{};
+    for (final row in rows) {
+      final info = _rowToDuplicateTrackInfo(row);
+      byKey.putIfAbsent(info.groupKey, () => <DuplicateTrackInfo>[]).add(info);
+    }
+    return [
+      for (final key in keys)
+        if ((byKey[key]?.length ?? 0) >= 2)
+          DuplicateGroup(groupKey: key, tracks: byKey[key]!),
+    ];
+  }
+
+  /// Marks [targetTrackId] as the preferred primary version in its duplicate group
+  /// and saves a manual override so future auto-scans respect the user's choice.
+  bool swapPreferredDuplicate({required String targetTrackId}) {
+    final grpRows = _db.select(
+      'SELECT group_key FROM track_duplicates WHERE track_id = ? LIMIT 1;',
+      [targetTrackId],
+    );
+    if (grpRows.isEmpty) return false;
+    final groupKey = grpRows.first['group_key'] as String;
+
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      _db.execute(
+        '''
+        UPDATE track_duplicates
+        SET is_primary = CASE WHEN track_id = ? THEN 1 ELSE 0 END,
+            is_manual_override = 1
+        WHERE group_key = ?;
+        ''',
+        [targetTrackId, groupKey],
+      );
+      _db.execute('COMMIT;');
+      return true;
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+  }
+
+  void _pruneSingletonDuplicates() {
+    _db.execute('''
+      DELETE FROM track_duplicates
+      WHERE group_key IN (
+        SELECT group_key FROM track_duplicates GROUP BY group_key HAVING COUNT(*) < 2
+      );
+    ''');
+  }
+
+  DuplicateTrackInfo _rowToDuplicateTrackInfo(Row row) {
+    return DuplicateTrackInfo(
+      track: _rowToTrack(row),
+      groupKey: row['dup_group_key'] as String,
+      isPrimary: (row['dup_is_primary'] as int) == 1,
+      isManualOverride: (row['dup_is_manual'] as int) == 1,
+      fileSizeBytes: (row['dup_size'] as int?) ?? 0,
+      bitrateKbps: (row['dup_bitrate'] as int?) ?? 0,
+      qualityScore: ((row['dup_score'] as num?) ?? 0.0).toDouble(),
+    );
   }
 
   void deleteTrack(String trackId) {
@@ -398,6 +841,8 @@ class JukeboxDatabase {
       _db.execute('DELETE FROM tracks_fts WHERE track_id = ?;', [trackId]);
       _db.execute('DELETE FROM lyrics_cache WHERE track_id = ?;', [trackId]);
       _db.execute('DELETE FROM track_analysis WHERE track_id = ?;', [trackId]);
+      _db.execute('DELETE FROM track_duplicates WHERE track_id = ?;', [trackId]);
+      _pruneSingletonDuplicates();
       _db.execute('COMMIT;');
     } catch (_) {
       _db.execute('ROLLBACK;');
@@ -427,16 +872,21 @@ class JukeboxDatabase {
           _db.prepare('DELETE FROM lyrics_cache WHERE track_id = ?;');
       final delAnalysis =
           _db.prepare('DELETE FROM track_analysis WHERE track_id = ?;');
+      final delDups =
+          _db.prepare('DELETE FROM track_duplicates WHERE track_id = ?;');
       for (final id in toDelete) {
         delTrack.execute([id]);
         delFts.execute([id]);
         delLyrics.execute([id]);
         delAnalysis.execute([id]);
+        delDups.execute([id]);
       }
       delTrack.close();
       delFts.close();
       delLyrics.close();
       delAnalysis.close();
+      delDups.close();
+      _pruneSingletonDuplicates();
       _db.execute('COMMIT;');
     } catch (_) {
       _db.execute('ROLLBACK;');
@@ -761,16 +1211,21 @@ class JukeboxDatabase {
             _db.prepare('DELETE FROM lyrics_cache WHERE track_id = ?;');
         final delAnalysis =
             _db.prepare('DELETE FROM track_analysis WHERE track_id = ?;');
+        final delDups =
+            _db.prepare('DELETE FROM track_duplicates WHERE track_id = ?;');
         for (final id in removedIds) {
           delTrack.execute([id]);
           delFts.execute([id]);
           delLyrics.execute([id]);
           delAnalysis.execute([id]);
+          delDups.execute([id]);
         }
         delTrack.close();
         delFts.close();
         delLyrics.close();
         delAnalysis.close();
+        delDups.close();
+        _pruneSingletonDuplicates();
       }
 
       final explicit = _readExplicitScannedFolders();
@@ -852,16 +1307,21 @@ class JukeboxDatabase {
           _db.prepare('DELETE FROM lyrics_cache WHERE track_id = ?;');
       final delAnalysis =
           _db.prepare('DELETE FROM track_analysis WHERE track_id = ?;');
+      final delDups =
+          _db.prepare('DELETE FROM track_duplicates WHERE track_id = ?;');
       for (final id in ids) {
         delTrack.execute([id]);
         delFts.execute([id]);
         delLyrics.execute([id]);
         delAnalysis.execute([id]);
+        delDups.execute([id]);
       }
       delTrack.close();
       delFts.close();
       delLyrics.close();
       delAnalysis.close();
+      delDups.close();
+      _pruneSingletonDuplicates();
       _db.execute('COMMIT;');
     } catch (_) {
       _db.execute('ROLLBACK;');
@@ -1029,6 +1489,7 @@ class JukeboxDatabase {
       _db.execute('DELETE FROM tracks_fts;');
       _db.execute('DELETE FROM lyrics_cache;');
       _db.execute('DELETE FROM track_analysis;');
+      _db.execute('DELETE FROM track_duplicates;');
       _db.execute('DELETE FROM play_history;');
       _db.execute(
         'DELETE FROM app_settings WHERE key = ?;',

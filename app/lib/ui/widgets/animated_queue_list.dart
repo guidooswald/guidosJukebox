@@ -15,6 +15,7 @@ class AnimatedQueueList extends StatefulWidget {
     required this.onSecondaryTap,
     this.hasArtwork,
     this.hasLyrics,
+    this.hasDuplicate,
   });
 
   final List<QueueEntry> entries;
@@ -24,6 +25,7 @@ class AnimatedQueueList extends StatefulWidget {
   final ValueChanged<Track> onSecondaryTap;
   final bool Function(Track track)? hasArtwork;
   final bool Function(Track track)? hasLyrics;
+  final bool Function(Track track)? hasDuplicate;
 
   @override
   State<AnimatedQueueList> createState() => _AnimatedQueueListState();
@@ -134,6 +136,9 @@ class _AnimatedQueueListState extends State<AnimatedQueueList>
             final showLyrics = widget.hasLyrics != null
                 ? widget.hasLyrics!(entry.track)
                 : entry.track.hasEmbeddedLyrics;
+            final showDuplicate = widget.hasDuplicate != null
+                ? widget.hasDuplicate!(entry.track)
+                : false;
 
             final deltaY = _pendingDeltaYById[entry.id] ?? 0.0;
             final currentOffsetY = deltaY * (1.0 - moveT);
@@ -238,6 +243,18 @@ class _AnimatedQueueListState extends State<AnimatedQueueList>
                                       Icons.lyrics_outlined,
                                       size: 13.5,
                                       color: pal.accent.withValues(alpha: 0.88),
+                                    ),
+                                  ),
+                                ],
+                                if (showDuplicate) ...[
+                                  const SizedBox(width: 5),
+                                  Tooltip(
+                                    message:
+                                        'Duplicate versions available — right-click to compare or swap',
+                                    child: Icon(
+                                      Icons.copy_all_outlined,
+                                      size: 13.5,
+                                      color: pal.textSecondary,
                                     ),
                                   ),
                                 ],

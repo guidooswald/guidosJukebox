@@ -55,7 +55,11 @@ class JukeboxShell extends StatefulWidget {
 class _JukeboxShellState extends State<JukeboxShell> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+  static const int _libraryPageSize = 200;
   List<Track> _libraryResults = [];
+  bool _libraryHasMore = false;
+  int _libraryTotalCount = 0;
+  Map<String, int> _libraryDuplicateCounts = const {};
   String? _selectedGenre;
   String? _selectedDirectory;
   List<({String genre, int count})> _genreCounts = const [];
@@ -162,13 +166,46 @@ class _JukeboxShellState extends State<JukeboxShell> {
   }
 
   void _refreshSearch() {
+    final page = widget.database.searchTracksPage(
+      _searchController.text,
+      genre: _selectedGenre,
+      directory: _selectedDirectory,
+      limit: _libraryPageSize,
+      offset: 0,
+      excludeHiddenDuplicates: widget.orchestrator.snapshot.autoFilterDuplicates,
+    );
+    final dupCounts = widget.database.getDuplicateCountsByTrackIds(
+      page.tracks.map((t) => t.id),
+    );
     setState(() {
-      _libraryResults = widget.database.searchTracks(
-        _searchController.text,
-        genre: _selectedGenre,
-        directory: _selectedDirectory,
-        limit: 200,
-      );
+      _libraryResults = page.tracks;
+      _libraryHasMore = page.hasMore;
+      _libraryTotalCount = page.totalCount;
+      _libraryDuplicateCounts = dupCounts;
+    });
+  }
+
+  void _loadMoreLibrary() {
+    if (!_libraryHasMore) return;
+    final page = widget.database.searchTracksPage(
+      _searchController.text,
+      genre: _selectedGenre,
+      directory: _selectedDirectory,
+      limit: _libraryPageSize,
+      offset: _libraryResults.length,
+      excludeHiddenDuplicates: widget.orchestrator.snapshot.autoFilterDuplicates,
+    );
+    final extraDups = widget.database.getDuplicateCountsByTrackIds(
+      page.tracks.map((t) => t.id),
+    );
+    setState(() {
+      _libraryResults = [..._libraryResults, ...page.tracks];
+      _libraryHasMore = page.hasMore;
+      _libraryTotalCount = page.totalCount;
+      _libraryDuplicateCounts = {
+        ..._libraryDuplicateCounts,
+        ...extraDups,
+      };
     });
   }
 
@@ -251,6 +288,10 @@ class _JukeboxShellState extends State<JukeboxShell> {
         setState(() => _rightTab = 1);
       }
       _showToast('Indexed $total tracks from library.');
+      if (widget.orchestrator.snapshot.autoFilterDuplicates ||
+          widget.database.getDuplicateSummary().groupCount > 0) {
+        unawaited(widget.orchestrator.scanForDuplicates());
+      }
     } catch (e) {
       _showToast('Scan error: $e');
     } finally {
@@ -1100,7 +1141,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                     ),
                     ButtonSegment<int>(
                       value: 1,
-                      label: Text('Library (${_libraryResults.length})'),
+                      label: Text('Library ($_libraryTotalCount)'),
                     ),
                   ],
                   selected: {_rightTab},
@@ -1148,8 +1189,12 @@ class _JukeboxShellState extends State<JukeboxShell> {
       );
     }
 
+    final queueTrackIds = snap.queue.map((e) => e.track.id).toList();
     final cachedLyricsIds = widget.database.getTrackIdsWithCachedLyrics(
-      snap.queue.map((e) => e.track.id),
+      queueTrackIds,
+    );
+    final queueDupCounts = widget.database.getDuplicateCountsByTrackIds(
+      queueTrackIds,
     );
     return AnimatedQueueList(
       entries: snap.queue,
@@ -1162,6 +1207,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
       onSecondaryTap: _showTrackMetadata,
       hasArtwork: _trackHasArtwork,
       hasLyrics: (track) => _trackHasLyrics(track, cachedLyricsIds),
+      hasDuplicate: (track) => (queueDupCounts[track.id] ?? 0) > 1,
     );
   }
 
@@ -1346,10 +1392,25 @@ class _JukeboxShellState extends State<JukeboxShell> {
         filterBar,
         Expanded(
           child: ListView.separated(
-            itemCount: _libraryResults.length,
+            itemCount: _libraryResults.length + (_libraryHasMore ? 1 : 0),
             separatorBuilder: (_, _) => const SizedBox(height: 8),
             itemBuilder: (context, index) {
+              if (_libraryHasMore && index == _libraryResults.length) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: OutlinedButton.icon(
+                      onPressed: _loadMoreLibrary,
+                      icon: const Icon(Icons.expand_more, size: 16),
+                      label: Text(
+                        'Show More (${_libraryResults.length} of $_libraryTotalCount)',
+                      ),
+                    ),
+                  ),
+                );
+              }
               final track = _libraryResults[index];
+              final dupCount = _libraryDuplicateCounts[track.id] ?? 0;
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onSecondaryTap: () => _showTrackMetadata(track),
@@ -1391,6 +1452,18 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                       Icons.lyrics_outlined,
                                       size: 14,
                                       color: pal.accent.withValues(alpha: 0.88),
+                                    ),
+                                  ),
+                                ],
+                                if (dupCount > 1) ...[
+                                  const SizedBox(width: 5),
+                                  Tooltip(
+                                    message:
+                                        'Duplicate found ($dupCount versions) — right-click to compare or swap',
+                                    child: Icon(
+                                      Icons.copy_all_outlined,
+                                      size: 14,
+                                      color: pal.textSecondary,
                                     ),
                                   ),
                                 ],

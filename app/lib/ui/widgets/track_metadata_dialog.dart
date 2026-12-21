@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../../audio/dual_deck_orchestrator.dart';
 import '../../core/models/track.dart';
 import '../../data/jukebox_database.dart';
+import '../../domain/duplicate_finder.dart';
 import '../core/jukebox_themes.dart';
 import '../core/turntable_icon_painter.dart';
 import '../core/window_controls.dart';
@@ -39,6 +40,8 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
   String _lyricsStatus = 'Not fetched';
   bool _copiedPath = false;
   String? _statusMessage;
+  bool _statusIsError = false;
+  List<DuplicateTrackInfo> _duplicates = const [];
 
   @override
   void initState() {
@@ -50,6 +53,11 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
   void _loadMetadata() {
     final track = _track;
     final file = File(track.filePath);
+    _fileExists = false;
+    _fileSizeBytes = null;
+    _modifiedAt = null;
+    _liveMeta = null;
+    _lyricsStatus = 'Not fetched';
 
     try {
       if (file.existsSync()) {
@@ -76,10 +84,12 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
     } else if (cachedLyrics != null) {
       _lyricsStatus = 'None found';
     }
+
+    _duplicates = widget.database.getDuplicatesForTrack(track.id);
   }
 
   Future<void> _copyPath() async {
-    await Clipboard.setData(ClipboardData(text: widget.track.filePath));
+    await Clipboard.setData(ClipboardData(text: _track.filePath));
     if (!mounted) return;
     setState(() {
       _copiedPath = true;
@@ -94,16 +104,54 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
 
   Future<void> _revealInExplorer() async {
     if (!_fileExists) {
-      setState(() => _statusMessage = 'File does not exist at this path.');
+      setState(() {
+        _statusIsError = true;
+        _statusMessage = 'File does not exist at this path.';
+      });
       return;
     }
-    final ok = await WindowControls.revealInExplorer(widget.track.filePath);
+    final ok = await WindowControls.revealInExplorer(_track.filePath);
     if (!mounted) return;
     if (!ok) {
-      setState(
-        () => _statusMessage = 'Could not open File Explorer for this file.',
-      );
+      setState(() {
+        _statusIsError = true;
+        _statusMessage = 'Could not open File Explorer for this file.';
+      });
     }
+  }
+
+  void _swapToDuplicate(DuplicateTrackInfo target) {
+    final prevId = _track.id;
+    final ok = widget.orchestrator != null
+        ? widget.orchestrator!.swapPreferredDuplicate(
+            fromTrackId: prevId,
+            toTrackId: target.track.id,
+          )
+        : widget.database.swapPreferredDuplicate(
+            targetTrackId: target.track.id,
+          );
+    if (!ok) {
+      setState(() {
+        _statusIsError = true;
+        _statusMessage = 'Could not swap to the selected version.';
+      });
+      return;
+    }
+    final refreshed = widget.database.getTrackById(target.track.id) ?? target.track;
+    setState(() {
+      _track = refreshed;
+      _loadMetadata();
+      _statusIsError = false;
+      _statusMessage =
+          'Swapped active version to ${p.extension(refreshed.filePath).replaceFirst('.', '').toUpperCase()} (${_formatShortSize(target.fileSizeBytes)}).';
+    });
+  }
+
+  static String _formatShortSize(int bytes) {
+    if (bytes <= 0) return 'Unknown size';
+    final mb = bytes / (1024 * 1024);
+    if (mb >= 1.0) return '${mb.toStringAsFixed(2)} MB';
+    return '${(bytes / 1024.0).toStringAsFixed(1)} KB';
   }
 
   Future<void> _openArtworkSearch() async {
@@ -357,13 +405,29 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
                           ],
                         ),
                       ),
+                      if (_duplicates.length >= 2) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          'DUPLICATE VERSIONS (${_duplicates.length})',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                            color: pal.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        for (final dup in _duplicates)
+                          _buildDuplicateVersionCard(pal, dup),
+                      ],
                       if (_statusMessage != null) ...[
                         const SizedBox(height: 8),
                         Text(
                           _statusMessage!,
                           style: TextStyle(
                             fontSize: 12,
-                            color: pal.danger,
+                            color: _statusIsError ? pal.danger : pal.accent,
                           ),
                         ),
                       ],
@@ -406,6 +470,112 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildDuplicateVersionCard(
+    JukeboxPalette pal,
+    DuplicateTrackInfo dup,
+  ) {
+    final ext = p
+        .extension(dup.track.filePath)
+        .replaceFirst('.', '')
+        .toUpperCase();
+    final isCurrent = dup.track.id == _track.id;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: pal.canvas,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: dup.isPrimary ? pal.accent : pal.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: dup.isPrimary
+                            ? pal.accent.withValues(alpha: 0.16)
+                            : pal.raised,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: dup.isPrimary ? pal.accent : pal.border,
+                        ),
+                      ),
+                      child: Text(
+                        dup.isPrimary ? 'ACTIVE' : 'ALTERNATE',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w700,
+                          color: dup.isPrimary ? pal.accent : pal.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      [
+                        ext.isEmpty ? 'AUDIO' : ext,
+                        if (dup.bitrateKbps > 0) '${dup.bitrateKbps} kbps',
+                        _formatShortSize(dup.fileSizeBytes),
+                        _formatDuration(dup.track.durationMs),
+                      ].join(' • '),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        color: pal.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  dup.track.filePath,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    color: pal.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Show in File Explorer',
+            icon: Icon(Icons.folder_open, size: 16, color: pal.textSecondary),
+            onPressed: () =>
+                WindowControls.revealInExplorer(dup.track.filePath),
+          ),
+          if (!isCurrent)
+            OutlinedButton(
+              onPressed: () => _swapToDuplicate(dup),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                minimumSize: const Size(0, 28),
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text(
+                'Swap to This Version',
+                style: TextStyle(fontSize: 11),
+              ),
+            ),
+        ],
       ),
     );
   }

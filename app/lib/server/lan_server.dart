@@ -171,8 +171,23 @@ class LanServer {
 
     if (req.method == 'GET' && path == 'api/library/search') {
       final q = req.url.queryParameters['q'] ?? '';
-      final tracks = database.searchTracks(q, limit: 80);
-      return _jsonOk({'tracks': tracks.map((t) => t.toJson()).toList()});
+      final parsedLimit = int.tryParse(req.url.queryParameters['limit'] ?? '');
+      final parsedOffset = int.tryParse(req.url.queryParameters['offset'] ?? '');
+      final limit = (parsedLimit ?? 80).clamp(1, 200);
+      final offset = (parsedOffset ?? 0) < 0 ? 0 : (parsedOffset ?? 0);
+      final page = database.searchTracksPage(
+        q,
+        limit: limit,
+        offset: offset,
+        excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
+      );
+      return _jsonOk({
+        'tracks': page.tracks.map((t) => t.toJson()).toList(),
+        'hasMore': page.hasMore,
+        'total': page.totalCount,
+        'offset': offset,
+        'limit': limit,
+      });
     }
 
     if (req.method == 'GET' && path == 'api/queue') {

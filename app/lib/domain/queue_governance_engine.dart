@@ -272,6 +272,19 @@ class QueueGovernanceEngine {
     return updated;
   }
 
+  /// Replaces queued entries matching [oldTrackId] with [newTrack] while preserving
+  /// entry ID, guest, round, vote score, voters, and lock position.
+  int replaceTrackInQueue(String oldTrackId, Track newTrack) {
+    var updated = 0;
+    for (var i = 0; i < _entries.length; i++) {
+      if (_entries[i].track.id == oldTrackId) {
+        _entries[i] = _entries[i].copyWith(track: newTrack);
+        updated++;
+      }
+    }
+    return updated;
+  }
+
   /// Removes a queued entry (typically gated behind Host PIN).
   bool removeEntry(String entryId) {
     final before = _entries.length;

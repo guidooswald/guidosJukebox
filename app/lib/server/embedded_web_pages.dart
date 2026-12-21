@@ -148,6 +148,7 @@ class EmbeddedWebPages {
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     .btn.voted { border-color: var(--accent); color: var(--accent); }
     .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .show-more-btn { width: 100%; padding: 10px 14px; margin-top: 4px; text-align: center; }
     .toast {
       position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
       background: var(--raised); border: 1px solid var(--accent); color: var(--text);
@@ -418,17 +419,20 @@ class EmbeddedWebPages {
       renderQueueAnimated(document.getElementById('queueList'), data.queue || []);
     }
 
-    async function runSearch() {
-      const q = document.getElementById('searchBox').value;
-      const res = await fetch('/api/library/search?q=' + encodeURIComponent(q));
-      const data = await res.json();
+    let searchTracks = [];
+    let searchHasMore = false;
+    let searchTotal = 0;
+    let searchLoading = false;
+    let searchQuery = '';
+    const SEARCH_PAGE_SIZE = 80;
+
+    function renderSearchList() {
       const list = document.getElementById('searchList');
-      const tracks = data.tracks || [];
-      if (tracks.length === 0) {
+      if (searchTracks.length === 0) {
         list.innerHTML = '<div style="font-size:13px;color:var(--muted);">No matching tracks found.</div>';
         return;
       }
-      list.innerHTML = tracks.map(t => `
+      const rowsHtml = searchTracks.map(t => `
         <div class="row">
           <div class="row-info">
             <div class="row-title">${esc(t.title)}</div>
@@ -437,7 +441,46 @@ class EmbeddedWebPages {
           <button class="btn primary" onclick="enqueue('${t.id}')">Queue</button>
         </div>
       `).join('');
+      const moreHtml = searchHasMore
+        ? `<button class="btn show-more-btn" id="showMoreBtn" ${searchLoading ? 'disabled' : ''} onclick="loadMoreSearch()">${searchLoading ? 'Loading...' : `Show More (${searchTracks.length} of ${searchTotal})`}</button>`
+        : '';
+      list.innerHTML = rowsHtml + moreHtml;
     }
+
+    async function runSearch(append = false) {
+      if (append && (searchLoading || !searchHasMore)) return;
+      const q = document.getElementById('searchBox').value;
+      if (!append) {
+        searchQuery = q;
+        searchTracks = [];
+        searchHasMore = false;
+        searchTotal = 0;
+      }
+      const offset = append ? searchTracks.length : 0;
+      searchLoading = true;
+      if (append) renderSearchList();
+      try {
+        const res = await fetch(
+          '/api/library/search?q=' + encodeURIComponent(searchQuery) +
+          '&limit=' + SEARCH_PAGE_SIZE +
+          '&offset=' + offset
+        );
+        const data = await res.json();
+        const incoming = data.tracks || [];
+        if (append) {
+          searchTracks = searchTracks.concat(incoming);
+        } else {
+          searchTracks = incoming;
+        }
+        searchHasMore = !!data.hasMore;
+        searchTotal = typeof data.total === 'number' ? data.total : searchTracks.length;
+      } finally {
+        searchLoading = false;
+        renderSearchList();
+      }
+    }
+
+    window.loadMoreSearch = () => runSearch(true);
 
     window.enqueue = async (trackId) => {
       const res = await fetch('/api/queue', {

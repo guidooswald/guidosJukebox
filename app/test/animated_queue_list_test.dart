@@ -86,7 +86,7 @@ void main() {
     expect(endTransform.transform.getTranslation().y, closeTo(0, 0.01));
   });
 
-  testWidgets('AnimatedQueueList renders artwork and lyrics icons only when available',
+  testWidgets('AnimatedQueueList renders artwork, lyrics, and duplicate icons only when available',
       (tester) async {
     final entries = [
       _entry('q_both', 'Has Both'),
@@ -110,6 +110,7 @@ void main() {
               onSecondaryTap: (_) {},
               hasArtwork: (t) => t.id == 't_q_both' || t.id == 't_q_art',
               hasLyrics: (t) => t.id == 't_q_both' || t.id == 't_q_lyrics',
+              hasDuplicate: (t) => t.id == 't_q_both',
             ),
           ),
         ),
@@ -118,5 +119,6 @@ void main() {
 
     expect(find.byIcon(Icons.image_outlined), findsNWidgets(2));
     expect(find.byIcon(Icons.lyrics_outlined), findsNWidgets(2));
+    expect(find.byIcon(Icons.copy_all_outlined), findsOneWidget);
   });
 }

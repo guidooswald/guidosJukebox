@@ -11,6 +11,7 @@ import '../core/models/track.dart';
 import '../data/audio_file_validator.dart';
 import '../data/jukebox_database.dart';
 import '../domain/artwork_resolver.dart';
+import '../domain/duplicate_finder.dart';
 import '../domain/lyrics_resolver.dart';
 import '../domain/queue_governance_engine.dart';
 import 'blendover_curve.dart';
@@ -101,6 +102,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     queueEngine.seedRecentPlays(
       database.getRecentPlayTimestamps(sinceMs: recentCutoffMs),
     );
+    final autoFilterDups = database.getSetting('auto_filter_duplicates');
     final onlineLyrics = database.getSetting('online_lyrics');
     final alwaysOnlineArt = database.getSetting('always_online_artwork');
     final strictCoverArt = database.getSetting('strict_cover_art');
@@ -128,6 +130,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       autoDjEnabled: autoDj != 'false',
       autoDjPreferredGenre: autoDjGenre,
       clearAutoDjPreferredGenre: autoDjGenre == null,
+      autoFilterDuplicates: autoFilterDups == 'true',
       replayCooldownMinutes: cooldownMinutes,
       onlineLyricsEnabled: onlineLyrics != 'false',
       alwaysFetchOnlineArtwork: alwaysOnlineArt == 'true',
@@ -669,12 +672,70 @@ class DualDeckOrchestrator extends ChangeNotifier {
   List<Track> _getAutoDjLibraryPool() {
     final pref = _snapshot.autoDjPreferredGenre;
     if (pref != null && pref.trim().isNotEmpty) {
-      final genreTracks = database.getAllTracks(genre: pref, limit: 10000);
+      final genreTracks = database.getAllTracks(
+        genre: pref,
+        limit: 10000,
+        excludeHiddenDuplicates: _snapshot.autoFilterDuplicates,
+      );
       if (genreTracks.isNotEmpty) {
         return genreTracks;
       }
     }
-    return database.getAllTracks(limit: 10000);
+    return database.getAllTracks(
+      limit: 10000,
+      excludeHiddenDuplicates: _snapshot.autoFilterDuplicates,
+    );
+  }
+
+  /// Scans the library for duplicate recordings in a low-priority background isolate.
+  Future<DuplicateScanResult> scanForDuplicates({
+    void Function(DuplicateScanProgress progress)? onProgress,
+  }) async {
+    final result = await DuplicateFinder.scanAndPersist(
+      database,
+      onProgress: onProgress,
+    );
+    notifyLibraryMutated();
+    return result;
+  }
+
+  /// Toggles automatic duplicate hiding (keeping the better quality / larger file).
+  Future<void> setAutoFilterDuplicates(bool enabled) async {
+    database.setSetting('auto_filter_duplicates', enabled.toString());
+    _snapshot = _snapshot.copyWith(autoFilterDuplicates: enabled);
+    notifyLibraryMutated();
+    if (enabled &&
+        database.getDuplicateSummary().groupCount == 0 &&
+        database.countTracks() > 1) {
+      unawaited(scanForDuplicates());
+    }
+  }
+
+  /// Swaps the preferred primary version within a duplicate group and updates any queued copy.
+  bool swapPreferredDuplicate({
+    required String fromTrackId,
+    required String toTrackId,
+  }) {
+    final ok = database.swapPreferredDuplicate(targetTrackId: toTrackId);
+    if (!ok) return false;
+    final newTrack = database.getTrackById(toTrackId);
+    if (newTrack != null) {
+      queueEngine.replaceTrackInQueue(fromTrackId, newTrack);
+      if (_autoDjPreviewTrack?.id == fromTrackId) {
+        _autoDjPreviewTrack = newTrack;
+      }
+      if (_preloadedTrack?.id == fromTrackId) {
+        _preloadedTrack = null;
+        _preloadedSlot = null;
+        _preloadedDurationMs = 0;
+      }
+    }
+    _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+    _syncNextTrackPreview(notify: false);
+    libraryVersionNotifier.value++;
+    notifyListeners();
+    _events.add('queue_updated');
+    return true;
   }
 
   void setReplayCooldownMinutes(int minutes) {
