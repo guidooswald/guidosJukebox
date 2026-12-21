@@ -227,9 +227,10 @@ class _JukeboxShellState extends State<JukeboxShell> {
 
   Future<void> _scanFolderPath(String folderPath) async {
     if (_isScanning) return;
+    final wasLibraryEmpty = widget.database.countTracks() == 0;
     setState(() {
       _isScanning = true;
-      _scanBanner = 'Scanning $folderPath...';
+      _scanBanner = 'Starting background scan for $folderPath...';
     });
     try {
       final total = await widget.scanner.scanFolders(
@@ -238,13 +239,16 @@ class _JukeboxShellState extends State<JukeboxShell> {
           if (!mounted) return;
           setState(() {
             _scanBanner =
-                'Scanning ${prog.scannedFiles}/${prog.totalFiles} files (${prog.indexedTracks} indexed)';
+                'Background scanning ${prog.scannedFiles}/${prog.totalFiles} files (${prog.indexedTracks} indexed)';
           });
         },
       );
+      widget.orchestrator.notifyLibraryMutated();
       _refreshFilterCounts();
       _refreshSearch();
-      setState(() => _rightTab = 1);
+      if (wasLibraryEmpty && mounted) {
+        setState(() => _rightTab = 1);
+      }
       _showToast('Indexed $total tracks from library.');
     } catch (e) {
       _showToast('Scan error: $e');

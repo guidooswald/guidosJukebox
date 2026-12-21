@@ -285,6 +285,8 @@ class _ArtworkSearchDialogState extends State<ArtworkSearchDialog> {
                     itemBuilder: (context, index) {
                       final c = _candidates[index];
                       final isDownloading = _downloadingIndex == index;
+                      final isBestMatch = index == 0 && c.matchScore >= 0.65;
+                      final matchPct = (c.matchScore * 100).round().clamp(0, 100);
 
                       return InkWell(
                         onTap: () => _selectCandidate(index, c),
@@ -295,7 +297,9 @@ class _ArtworkSearchDialogState extends State<ArtworkSearchDialog> {
                             color: pal.raised,
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
-                              color: isDownloading ? pal.accent : pal.border,
+                              color: (isDownloading || isBestMatch)
+                                  ? pal.accent
+                                  : pal.border,
                             ),
                           ),
                           child: Column(
@@ -357,13 +361,52 @@ class _ArtworkSearchDialogState extends State<ArtworkSearchDialog> {
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              Text(
-                                c.source,
-                                style: TextStyle(
-                                  color: pal.textMuted,
-                                  fontFamily: 'monospace',
-                                  fontSize: 9.5,
-                                ),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      c.source,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: pal.textMuted,
+                                        fontFamily: 'monospace',
+                                        fontSize: 9.5,
+                                      ),
+                                    ),
+                                  ),
+                                  if (c.matchScore >= 0.65)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isBestMatch
+                                            ? pal.accent.withValues(alpha: 0.16)
+                                            : pal.surface,
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(
+                                          color: isBestMatch
+                                              ? pal.accent
+                                              : pal.border,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        isBestMatch
+                                            ? 'BEST $matchPct%'
+                                            : '$matchPct%',
+                                        style: TextStyle(
+                                          color: isBestMatch
+                                              ? pal.accent
+                                              : pal.textSecondary,
+                                          fontFamily: 'monospace',
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ],
                           ),

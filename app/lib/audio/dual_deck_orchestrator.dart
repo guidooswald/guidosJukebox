@@ -532,6 +532,34 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _events.add('queue_updated');
   }
 
+  /// Removes deleted tracks from queue, preload cache, and Auto-DJ preview after folder removal.
+  void onTracksRemoved(Iterable<String> removedTrackIds) {
+    final removed = removedTrackIds.toSet();
+    if (removed.isEmpty) {
+      notifyLibraryMutated();
+      return;
+    }
+    final matchingEntries = queueEngine.entries
+        .where((e) => removed.contains(e.track.id))
+        .map((e) => e.id)
+        .toList();
+    for (final entryId in matchingEntries) {
+      queueEngine.removeEntry(entryId);
+    }
+    if (_preloadedTrack != null && removed.contains(_preloadedTrack!.id)) {
+      _clearPreload();
+    }
+    if (_autoDjPreviewTrack != null &&
+        removed.contains(_autoDjPreviewTrack!.id)) {
+      _autoDjPreviewTrack = null;
+    }
+    _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+    _syncNextTrackPreview(notify: false);
+    libraryVersionNotifier.value++;
+    notifyListeners();
+    _events.add('queue_updated');
+  }
+
   /// Stops active playback, clears both decks & queue, and resets UI state for a full DB purge.
   Future<void> stopAndClearPlaybackForPurge() async {
     _transitionActive = false;

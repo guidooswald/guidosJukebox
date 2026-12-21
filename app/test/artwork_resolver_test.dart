@@ -441,5 +441,133 @@ void main() {
       expect(resolved, saved.path);
       expect(httpCallsAfterApply, 0);
     });
+
+    test(
+        'fuzzy matching handles artist-in-title and wrong album, picking true album over compilation',
+        () async {
+      final track = makeTrack(
+        't1',
+        title: '04. Avicii - Wake Me Up (Radio Edit)',
+        artist: 'Avicii',
+        album: 'Random Car Mix 2024',
+      );
+      db.upsertTracks([track]);
+
+      String? capturedTerm;
+      String? downloadedUrl;
+      final fakeImage = Uint8List.fromList(List<int>.filled(900, 33));
+      final client = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          capturedTerm = req.url.queryParameters['term'];
+          return http.Response(
+            jsonEncode({
+              'results': [
+                {
+                  'artistName': 'Avicii',
+                  'trackName': 'Wake Me Up',
+                  'collectionName': 'Top 100 Summer Hits',
+                  'artworkUrl100': 'https://cdn.example.com/comp_100x100bb.jpg',
+                },
+                {
+                  'artistName': 'Avicii',
+                  'trackName': 'Wake Me Up',
+                  'collectionName': 'True',
+                  'artworkUrl100': 'https://cdn.example.com/true_100x100bb.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.host == 'cdn.example.com') {
+          downloadedUrl = req.url.toString();
+          return http.Response.bytes(
+            fakeImage,
+            200,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
+        return http.Response('', 404);
+      });
+
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      );
+      final resolved = await resolver.resolveArtwork(
+        track,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: true,
+      );
+
+      // Should not duplicate "Avicii" in the search term.
+      expect(capturedTerm, 'Avicii Wake Me Up');
+      expect(downloadedUrl, 'https://cdn.example.com/true_600x600bb.jpg');
+      expect(resolved, isNotNull);
+      expect(ArtworkResolver.isStrictOnlineArtworkPath(resolved), isTrue);
+    });
+
+    test(
+        'fuzzy matching supports partial album, diacritics, and typos, ranking best match first',
+        () async {
+      final client = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          return http.Response(
+            jsonEncode({
+              'results': [
+                {
+                  'artistName': 'Queen',
+                  'trackName': 'Another One',
+                  'collectionName': 'Bravo Hits 99',
+                  'artworkUrl100': 'https://cdn.example.com/wrong_100x100bb.jpg',
+                },
+                {
+                  'artistName': 'Beyoncé',
+                  'trackName': 'Halo',
+                  'collectionName': 'I Am... Sasha Fierce',
+                  'artworkUrl100': 'https://cdn.example.com/beyonce_100x100bb.jpg',
+                },
+                {
+                  'artistName': 'Queen',
+                  'trackName': 'Bohemian Rhapsody',
+                  'collectionName': 'A Night at the Opera',
+                  'artworkUrl100': 'https://cdn.example.com/queen_100x100bb.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'recordings': <dynamic>[]}), 200);
+      });
+
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      );
+
+      final typoRes = await resolver.searchOnlineCandidates(
+        artist: 'Quee',
+        title: 'Bohemian Rapsody',
+        album: 'Night Opera',
+      );
+      expect(typoRes.error, isNull);
+      expect(typoRes.candidates.first.fullUrl,
+          'https://cdn.example.com/queen_600x600bb.jpg');
+      expect(typoRes.candidates.first.matchScore, greaterThan(0.75));
+
+      final diacriticRes = await resolver.searchOnlineCandidates(
+        artist: 'Beyonce',
+        title: 'Halo',
+        album: 'Sasha',
+      );
+      expect(diacriticRes.error, isNull);
+      expect(diacriticRes.candidates.first.fullUrl,
+          'https://cdn.example.com/beyonce_600x600bb.jpg');
+      expect(diacriticRes.candidates.first.matchScore, greaterThan(0.75));
+    });
   });
 }

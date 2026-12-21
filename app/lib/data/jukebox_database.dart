@@ -669,6 +669,167 @@ class JukeboxDatabase {
     return inferred.values.toList()..sort();
   }
 
+  /// Returns true when [filePath] is equal to or nested inside [folderPath]
+  /// (safe against prefix collisions such as `D:\music` vs `D:\music2`).
+  static bool isPathUnderFolder(String filePath, String folderPath) {
+    final normFile = p.normalize(filePath.trim());
+    final normFolder = p.normalize(folderPath.trim());
+    if (normFile.isEmpty || normFolder.isEmpty) return false;
+    final f = Platform.isWindows ? normFile.toLowerCase() : normFile;
+    final d = Platform.isWindows ? normFolder.toLowerCase() : normFolder;
+    if (f == d) return true;
+    final sep = Platform.pathSeparator;
+    final prefix = (d.endsWith('/') || d.endsWith(r'\')) ? d : '$d$sep';
+    final fUnified = Platform.isWindows ? f.replaceAll('/', sep) : f;
+    final pUnified = Platform.isWindows ? prefix.replaceAll('/', sep) : prefix;
+    return fUnified.startsWith(pUnified);
+  }
+
+  /// Counts indexed tracks located inside [folderPath].
+  int countTracksInFolder(String folderPath) {
+    final rows = _db.select('SELECT file_path FROM tracks;');
+    var count = 0;
+    for (final row in rows) {
+      if (isPathUnderFolder(row['file_path'] as String, folderPath)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// Removes [folderPath] and all indexed tracks inside it from SQLite, FTS, caches,
+  /// scanned folder preferences, and cached artwork files. Audio files on disk are NOT touched.
+  ({int removedTracks, List<String> removedTrackIds}) removeFolder(
+    String folderPath, {
+    Directory? artworkDirectory,
+  }) {
+    final rows = _db.select('SELECT id, file_path FROM tracks;');
+    final removedIds = <String>[];
+    for (final row in rows) {
+      final path = row['file_path'] as String;
+      if (isPathUnderFolder(path, folderPath)) {
+        removedIds.add(row['id'] as String);
+      }
+    }
+
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      if (removedIds.isNotEmpty) {
+        final delTrack = _db.prepare('DELETE FROM tracks WHERE id = ?;');
+        final delFts = _db.prepare('DELETE FROM tracks_fts WHERE track_id = ?;');
+        final delLyrics =
+            _db.prepare('DELETE FROM lyrics_cache WHERE track_id = ?;');
+        final delAnalysis =
+            _db.prepare('DELETE FROM track_analysis WHERE track_id = ?;');
+        for (final id in removedIds) {
+          delTrack.execute([id]);
+          delFts.execute([id]);
+          delLyrics.execute([id]);
+          delAnalysis.execute([id]);
+        }
+        delTrack.close();
+        delFts.close();
+        delLyrics.close();
+        delAnalysis.close();
+      }
+
+      final explicit = _readExplicitScannedFolders();
+      if (explicit.isNotEmpty) {
+        final remaining = explicit
+            .where((entry) => !isPathUnderFolder(entry, folderPath))
+            .toList();
+        if (remaining.isEmpty) {
+          _db.execute(
+            'DELETE FROM app_settings WHERE key = ?;',
+            ['scanned_folders'],
+          );
+        } else {
+          setSetting('scanned_folders', jsonEncode(remaining));
+        }
+      }
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+
+    if (removedIds.isNotEmpty &&
+        artworkDirectory != null &&
+        artworkDirectory.existsSync()) {
+      try {
+        final removedSet = removedIds.toSet();
+        for (final entity in artworkDirectory.listSync(followLinks: false)) {
+          if (entity is! File) continue;
+          final base = p.basename(entity.path);
+          final sepIdx = base.indexOf(RegExp(r'[._]'));
+          if (sepIdx > 0 && removedSet.contains(base.substring(0, sepIdx))) {
+            try {
+              entity.deleteSync();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    return (removedTracks: removedIds.length, removedTrackIds: removedIds);
+  }
+
+  /// Snapshot of normalized file paths -> `(file_mtime_ms, source_type)` for background scanning.
+  Map<String, ({int mtimeMs, String sourceTypeName})> getTrackMetadataIndex() {
+    final rows = _db.select('SELECT file_path, file_mtime_ms, source_type FROM tracks;');
+    final map = <String, ({int mtimeMs, String sourceTypeName})>{};
+    for (final row in rows) {
+      final norm = p.normalize(row['file_path'] as String);
+      map[norm] = (
+        mtimeMs: row['file_mtime_ms'] as int,
+        sourceTypeName: (row['source_type'] as String?) ?? 'local',
+      );
+    }
+    return map;
+  }
+
+  /// Returns `(id, filePath)` pairs for all indexed tracks (for off-thread availability checks).
+  List<({String id, String filePath})> getAllTrackIdAndPaths() {
+    final rows = _db.select('SELECT id, file_path FROM tracks;');
+    return rows
+        .map(
+          (r) => (
+            id: r['id'] as String,
+            filePath: r['file_path'] as String,
+          ),
+        )
+        .toList();
+  }
+
+  /// Batch-deletes tracks (plus FTS, lyrics cache, and analysis cache) by track ID.
+  int deleteTracksByIds(List<String> ids) {
+    if (ids.isEmpty) return 0;
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      final delTrack = _db.prepare('DELETE FROM tracks WHERE id = ?;');
+      final delFts = _db.prepare('DELETE FROM tracks_fts WHERE track_id = ?;');
+      final delLyrics =
+          _db.prepare('DELETE FROM lyrics_cache WHERE track_id = ?;');
+      final delAnalysis =
+          _db.prepare('DELETE FROM track_analysis WHERE track_id = ?;');
+      for (final id in ids) {
+        delTrack.execute([id]);
+        delFts.execute([id]);
+        delLyrics.execute([id]);
+        delAnalysis.execute([id]);
+      }
+      delTrack.close();
+      delFts.close();
+      delLyrics.close();
+      delAnalysis.close();
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+    return ids.length;
+  }
+
   void clearScannedFolders() {
     _db.execute('DELETE FROM app_settings WHERE key = ?;', ['scanned_folders']);
   }

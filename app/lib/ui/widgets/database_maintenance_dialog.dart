@@ -170,6 +170,70 @@ class _DatabaseMaintenanceDialogState extends State<DatabaseMaintenanceDialog> {
     _setStatus('Cleared $count play history record(s).');
   }
 
+  Future<void> _confirmAndRemoveFolder(String folder) async {
+    if (_busy) return;
+    final pal = context.palette;
+    final trackCount = widget.database.countTracksInFolder(folder);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: pal.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: pal.danger),
+        ),
+        title: Row(
+          children: [
+            Icon(Icons.folder_delete_outlined, color: pal.danger),
+            const SizedBox(width: 8),
+            const Text('Remove Music Folder'),
+          ],
+        ),
+        content: SizedBox(
+          width: 440,
+          child: Text(
+            'Remove "$folder" and its ${_formatCount(trackCount)} indexed track(s) from the library, queue, and caches?\n\nYour audio files on disk will NOT be deleted.',
+            style: const TextStyle(fontSize: 13, height: 1.45),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: pal.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.delete_outline, size: 16),
+            label: const Text('Remove Folder'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _busy = true;
+      _statusMessage = 'Removing "$folder" from the library...';
+      _statusIsError = false;
+    });
+    await Future<void>.delayed(Duration.zero);
+    try {
+      final result = widget.database.removeFolder(
+        folder,
+        artworkDirectory: widget.scanner.artworkDirectory,
+      );
+      widget.orchestrator.onTracksRemoved(result.removedTrackIds);
+      _setStatus(
+        'Removed folder "$folder" and ${_formatCount(result.removedTracks)} indexed track(s) from the library.',
+      );
+    } catch (e) {
+      _setStatus('Failed to remove folder: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _confirmAndPurgeAll() async {
     if (_busy) return;
     final pal = context.palette;
@@ -388,29 +452,64 @@ class _DatabaseMaintenanceDialogState extends State<DatabaseMaintenanceDialog> {
                         Wrap(
                           spacing: 6,
                           runSpacing: 6,
-                          children: _stats.indexedFolders
-                              .map(
-                                (folder) => Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: pal.raised,
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: pal.border),
-                                  ),
-                                  child: Text(
-                                    folder,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontFamily: 'monospace',
-                                      color: pal.textPrimary,
+                          children: _stats.indexedFolders.map((folder) {
+                            final count =
+                                widget.database.countTracksInFolder(folder);
+                            return Container(
+                              padding: const EdgeInsets.fromLTRB(9, 4, 4, 4),
+                              decoration: BoxDecoration(
+                                color: pal.raised,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: pal.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      folder,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontFamily: 'monospace',
+                                        color: pal.textPrimary,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              )
-                              .toList(),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    _formatCount(count),
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontFamily: 'monospace',
+                                      color: pal.textMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Tooltip(
+                                    message: 'Remove folder from library',
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(4),
+                                      onTap: _busy
+                                          ? null
+                                          : () =>
+                                              _confirmAndRemoveFolder(folder),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(2),
+                                        child: Icon(
+                                          Icons.close,
+                                          size: 14,
+                                          color: _busy
+                                              ? pal.textMuted
+                                              : pal.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
                         ),
                       if (_statusMessage != null) ...[
                         const SizedBox(height: 14),

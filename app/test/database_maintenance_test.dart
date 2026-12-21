@@ -208,5 +208,69 @@ void main() {
       expect(blankLyrics.hasEmbeddedLyrics, isFalse);
       expect(noLyrics.hasEmbeddedLyrics, isFalse);
     });
+
+    test(
+        'isPathUnderFolder, countTracksInFolder, and removeFolder respect path boundaries and clean caches',
+        () {
+      expect(
+        JukeboxDatabase.isPathUnderFolder(
+          r'D:\music\Rock\track1.mp3',
+          r'D:\music',
+        ),
+        isTrue,
+      );
+      expect(
+        JukeboxDatabase.isPathUnderFolder(
+          r'D:\music2\track9.mp3',
+          r'D:\music',
+        ),
+        isFalse,
+      );
+
+      db.upsertTracks([
+        const Track(
+          id: 't3',
+          filePath: r'D:\music2\Other\track3.mp3',
+          title: 'Track Three',
+          artist: 'Artist C',
+          album: 'Album C',
+          genre: 'Pop',
+          durationMs: 180000,
+          addedAtMs: 3,
+        ),
+      ]);
+      File(p.join(artDir.path, 't1.jpg')).writeAsBytesSync(Uint8List(256));
+      File(p.join(artDir.path, 't1_online_strict.jpg'))
+          .writeAsBytesSync(Uint8List(256));
+      File(p.join(artDir.path, 't3.jpg')).writeAsBytesSync(Uint8List(256));
+
+      db.recordScannedFolder(r'D:\music');
+      db.recordScannedFolder(r'D:\music2');
+
+      expect(db.countTracksInFolder(r'D:\music'), 2);
+      expect(db.countTracksInFolder(r'D:\music2'), 1);
+
+      final result = db.removeFolder(r'D:\music', artworkDirectory: artDir);
+      expect(result.removedTracks, 2);
+      expect(result.removedTrackIds.toSet(), {'t1', 't2'});
+
+      // Prefix-similar folder D:\music2 and its artwork stay untouched.
+      expect(db.countTracks(), 1);
+      expect(db.getTrackById('t3'), isNotNull);
+      expect(db.getTrackById('t1'), isNull);
+      expect(db.getCachedLyrics('t1'), isNull);
+      expect(db.getTrackAnalysis('t1', 1), isNull);
+      expect(db.searchTracks('Track One'), isEmpty);
+      expect(db.searchTracks('Track Three').length, 1);
+      expect(db.getScannedFolders(), [r'D:\music2']);
+      expect(File(p.join(artDir.path, 't1.jpg')).existsSync(), isFalse);
+      expect(
+        File(p.join(artDir.path, 't1_online_strict.jpg')).existsSync(),
+        isFalse,
+      );
+      expect(File(p.join(artDir.path, 't3.jpg')).existsSync(), isTrue);
+      // Host settings stay intact.
+      expect(db.getSetting('theme_id'), 'studio-dark');
+    });
   });
 }

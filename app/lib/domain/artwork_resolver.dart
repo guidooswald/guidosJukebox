@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -17,6 +18,7 @@ class ArtworkCandidate {
     required this.previewUrl,
     required this.fullUrl,
     required this.source,
+    this.matchScore = 0.0,
   });
 
   final String title;
@@ -25,6 +27,9 @@ class ArtworkCandidate {
   final String previewUrl;
   final String fullUrl;
   final String source;
+
+  /// Normalized fuzzy metadata match score (`0.0..1.0`).
+  final double matchScore;
 }
 
 /// Result of a manual cover art search with either candidates or an error message.
@@ -38,8 +43,26 @@ class ArtworkSearchResult {
   final String? error;
 }
 
+typedef _CleanedMeta = ({
+  String artist,
+  String title,
+  String rawTitle,
+  String album,
+});
+
+typedef _MatchEvaluation = ({
+  double score,
+  double normalizedScore,
+  double artistScore,
+  double titleScore,
+  double albumScore,
+  double combinedBagScore,
+  bool isNoise,
+});
+
 /// Fetches and caches album cover art locally (either as fallback or overriding embedded art),
-/// with optional strict artist/track/album matching to avoid wrong covers.
+/// using fuzzy metadata matching to handle artist-in-title tags, typos, diacritics,
+/// and partial or wrong album names.
 class ArtworkResolver {
   ArtworkResolver({
     required this.database,
@@ -94,8 +117,74 @@ class ArtworkResolver {
     'an',
     'feat',
     'ft',
+    'featuring',
     'and',
     'of',
+    'vs',
+    'with',
+  };
+
+  static const Map<String, String> _diacriticMap = {
+    'á': 'a',
+    'à': 'a',
+    'â': 'a',
+    'ä': 'a',
+    'ã': 'a',
+    'å': 'a',
+    'ā': 'a',
+    'ă': 'a',
+    'ą': 'a',
+    'æ': 'ae',
+    'ç': 'c',
+    'ć': 'c',
+    'č': 'c',
+    'ď': 'd',
+    'đ': 'd',
+    'é': 'e',
+    'è': 'e',
+    'ê': 'e',
+    'ë': 'e',
+    'ē': 'e',
+    'ė': 'e',
+    'ę': 'e',
+    'ě': 'e',
+    'í': 'i',
+    'ì': 'i',
+    'î': 'i',
+    'ï': 'i',
+    'ī': 'i',
+    'į': 'i',
+    'ł': 'l',
+    'ñ': 'n',
+    'ń': 'n',
+    'ň': 'n',
+    'ó': 'o',
+    'ò': 'o',
+    'ô': 'o',
+    'ö': 'o',
+    'õ': 'o',
+    'ø': 'o',
+    'ō': 'o',
+    'ő': 'o',
+    'œ': 'oe',
+    'ř': 'r',
+    'ś': 's',
+    'š': 's',
+    'ş': 's',
+    'ß': 'ss',
+    'ť': 't',
+    'ú': 'u',
+    'ù': 'u',
+    'û': 'u',
+    'ü': 'u',
+    'ū': 'u',
+    'ů': 'u',
+    'ű': 'u',
+    'ý': 'y',
+    'ÿ': 'y',
+    'ź': 'z',
+    'ż': 'z',
+    'ž': 'z',
   };
 
   /// Returns true when [path] points to a manually chosen online cover (`*_manual_*`).
@@ -143,24 +232,230 @@ class ArtworkResolver {
     return null;
   }
 
+  static String _foldDiacritics(String input) {
+    final buf = StringBuffer();
+    final lower = input.toLowerCase();
+    for (var i = 0; i < lower.length; i++) {
+      final ch = lower[i];
+      buf.write(_diacriticMap[ch] ?? ch);
+    }
+    return buf.toString();
+  }
+
+  static String _stripTrackPrefix(String input) {
+    return input.replaceFirst(RegExp(r'^\s*\d{1,3}\s*[\.\-_]+\s*'), '').trim();
+  }
+
+  static String _stripFeatSuffix(String input) {
+    return input
+        .replaceAll(
+          RegExp(r'\s+(feat\.?|ft\.?|featuring)\s+.*$', caseSensitive: false),
+          '',
+        )
+        .trim();
+  }
+
   static String _normalizePlain(String input) {
-    final stripped = input
-        .toLowerCase()
+    final folded = _foldDiacritics(_stripTrackPrefix(input));
+    final stripped = folded
         .replaceAll(RegExp(r'\([^)]*\)'), ' ')
         .replaceAll(RegExp(r'\[[^\]]*\]'), ' ')
+        .replaceAll(RegExp(r'[&+]'), ' ')
         .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     return stripped;
   }
 
-  static Set<String> _normalizeTokens(String input) {
-    final plain = _normalizePlain(input);
-    if (plain.isEmpty) return const {};
+  static List<String> _normalizeTokenList(String input) {
+    final plain = _normalizePlain(_stripFeatSuffix(input));
+    if (plain.isEmpty) return const [];
     return plain
         .split(' ')
         .where((t) => t.isNotEmpty && !_stopWords.contains(t))
-        .toSet();
+        .toList();
+  }
+
+  static Set<String> _normalizeTokens(String input) {
+    return _normalizeTokenList(input).toSet();
+  }
+
+  static int _levenshteinDistance(String a, String b) {
+    if (a == b) return 0;
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    final prev = List<int>.generate(b.length + 1, (i) => i);
+    final curr = List<int>.filled(b.length + 1, 0);
+    for (var i = 1; i <= a.length; i++) {
+      curr[0] = i;
+      final ca = a.codeUnitAt(i - 1);
+      for (var j = 1; j <= b.length; j++) {
+        final cost = ca == b.codeUnitAt(j - 1) ? 0 : 1;
+        final del = prev[j] + 1;
+        final ins = curr[j - 1] + 1;
+        final sub = prev[j - 1] + cost;
+        curr[j] = math.min(del, math.min(ins, sub));
+      }
+      for (var j = 0; j <= b.length; j++) {
+        prev[j] = curr[j];
+      }
+    }
+    return prev[b.length];
+  }
+
+  static double _levenshteinSimilarity(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return 0.0;
+    if (a == b) return 1.0;
+    final maxLen = math.max(a.length, b.length);
+    return (1.0 - _levenshteinDistance(a, b) / maxLen).clamp(0.0, 1.0);
+  }
+
+  static double _bigramDice(String a, String b) {
+    final ca = a.replaceAll(' ', '');
+    final cb = b.replaceAll(' ', '');
+    if (ca.length < 2 || cb.length < 2) {
+      return ca == cb && ca.isNotEmpty ? 1.0 : 0.0;
+    }
+    final gramsA = <String, int>{};
+    for (var i = 0; i < ca.length - 1; i++) {
+      final g = ca.substring(i, i + 2);
+      gramsA[g] = (gramsA[g] ?? 0) + 1;
+    }
+    var intersection = 0;
+    for (var i = 0; i < cb.length - 1; i++) {
+      final g = cb.substring(i, i + 2);
+      final count = gramsA[g] ?? 0;
+      if (count > 0) {
+        intersection++;
+        gramsA[g] = count - 1;
+      }
+    }
+    return (2.0 * intersection) / ((ca.length - 1) + (cb.length - 1));
+  }
+
+  /// Fuzzy similarity (`0.0..1.0`) resilient to diacritics, punctuation, typos,
+  /// partial tokens (e.g. `"Discov"` -> `"Discovery"`), and extra remix tags.
+  static double _fuzzyFieldScore(String localRaw, String candRaw) {
+    final localNorm = _normalizePlain(_stripFeatSuffix(localRaw));
+    final candNorm = _normalizePlain(_stripFeatSuffix(candRaw));
+    if (localNorm.isEmpty || candNorm.isEmpty) return 0.0;
+    if (localNorm == candNorm) return 1.0;
+
+    final shorter =
+        localNorm.length <= candNorm.length ? localNorm : candNorm;
+    final longer =
+        localNorm.length <= candNorm.length ? candNorm : localNorm;
+    if (shorter.length >= 4 &&
+        longer.contains(shorter) &&
+        (shorter.length / longer.length) >= 0.45) {
+      return 0.92;
+    }
+
+    final localTokens = _normalizeTokens(localRaw);
+    final candTokens = _normalizeTokens(candRaw);
+    var tokenScore = 0.0;
+
+    if (localTokens.isNotEmpty && candTokens.isNotEmpty) {
+      double bestTokSim(String tok, Set<String> pool) {
+        if (pool.contains(tok)) return 1.0;
+        var best = 0.0;
+        for (final other in pool) {
+          if (tok.length >= 3 &&
+              other.length >= 3 &&
+              (other.startsWith(tok) || tok.startsWith(other))) {
+            best = math.max(best, 0.86);
+            continue;
+          }
+          final sim = _levenshteinSimilarity(tok, other);
+          if (sim >= 0.72) {
+            best = math.max(best, sim);
+          }
+        }
+        return best;
+      }
+
+      var recallSum = 0.0;
+      for (final t in localTokens) {
+        recallSum += bestTokSim(t, candTokens);
+      }
+      final recall = recallSum / localTokens.length;
+
+      var precisionSum = 0.0;
+      for (final t in candTokens) {
+        precisionSum += bestTokSim(t, localTokens);
+      }
+      final precision = precisionSum / candTokens.length;
+      tokenScore = 0.80 * recall + 0.20 * precision;
+    }
+
+    final diceScore = _bigramDice(localNorm, candNorm);
+    return math.max(tokenScore, diceScore).clamp(0.0, 1.0);
+  }
+
+  /// Cleans metadata when titles contain the artist (e.g. `"04. Avicii - Wake Me Up (Radio Edit)"`
+  /// or `"Avicii Wake Me Up"`), so queries and scoring focus on the real artist & song title.
+  static _CleanedMeta _extractCleanMetadata({
+    required String artist,
+    required String title,
+    required String album,
+  }) {
+    var cleanArtist = artist.trim();
+    if (cleanArtist.toLowerCase() == 'unknown artist') {
+      cleanArtist = '';
+    }
+    final rawTitle = _stripTrackPrefix(title.trim());
+    var cleanTitle = rawTitle;
+    final cleanAlbum = album.trim();
+
+    // Strip parenthetical/bracketed tags when checking artist-in-title patterns.
+    final titleCore = rawTitle
+        .replaceAll(RegExp(r'\([^)]*\)'), ' ')
+        .replaceAll(RegExp(r'\[[^\]]*\]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    final dashMatch = RegExp(r'^(.+?)\s+[-–—]\s+(.+)$').firstMatch(titleCore);
+    if (dashMatch != null) {
+      final left = dashMatch.group(1)!.trim();
+      final right = dashMatch.group(2)!.trim();
+      if (left.isNotEmpty && right.isNotEmpty) {
+        if (cleanArtist.isEmpty) {
+          cleanArtist = left;
+          cleanTitle = right;
+        } else {
+          final leftSim = _fuzzyFieldScore(left, cleanArtist);
+          final rightSim = _fuzzyFieldScore(right, cleanArtist);
+          if (leftSim >= 0.60 && leftSim >= rightSim) {
+            cleanTitle = right;
+          } else if (rightSim >= 0.60 && rightSim > leftSim) {
+            cleanTitle = left;
+          }
+        }
+      }
+    } else if (cleanArtist.isNotEmpty) {
+      // Handle leading artist prefix without separator dash, e.g. "Avicii Wake Me Up".
+      final artistTokens = _normalizeTokenList(cleanArtist);
+      final titleTokens = _normalizeTokenList(titleCore);
+      if (artistTokens.isNotEmpty && titleTokens.length > artistTokens.length) {
+        var prefixHits = 0;
+        for (var i = 0; i < artistTokens.length; i++) {
+          final sim = _levenshteinSimilarity(artistTokens[i], titleTokens[i]);
+          if (artistTokens[i] == titleTokens[i] || sim >= 0.80) {
+            prefixHits++;
+          }
+        }
+        if (prefixHits == artistTokens.length) {
+          cleanTitle = titleTokens.sublist(artistTokens.length).join(' ');
+        }
+      }
+    }
+
+    return (
+      artist: cleanArtist,
+      title: cleanTitle.isNotEmpty ? cleanTitle : titleCore,
+      rawTitle: titleCore,
+      album: cleanAlbum,
+    );
   }
 
   static bool _hasNoiseKeyword(String candidate, String localCombined) {
@@ -183,23 +478,89 @@ class ArtworkResolver {
     return false;
   }
 
-  static double _tokenOverlap(String localRaw, String candRaw) {
-    final localNorm = _normalizePlain(localRaw);
-    final candNorm = _normalizePlain(candRaw);
-    if (localNorm.isEmpty || candNorm.isEmpty) return 0.0;
-    if (localNorm == candNorm ||
-        candNorm.contains(localNorm) ||
-        localNorm.contains(candNorm)) {
-      return 1.0;
+  static _MatchEvaluation _scoreArtworkCandidate({
+    required _CleanedMeta local,
+    required String candArtist,
+    required String candTitle,
+    required String candAlbum,
+  }) {
+    final localCombined = '${local.artist} ${local.rawTitle} ${local.album}';
+    final candCombined = '$candArtist $candTitle $candAlbum';
+    final isNoise = _hasNoiseKeyword(candCombined, localCombined);
+    final albumIsGeneric = _isGenericCompilationAlbum(local.album);
+
+    var artistScore = local.artist.isEmpty
+        ? 0.0
+        : _fuzzyFieldScore(local.artist, candArtist);
+    // Fallback: if local artist was weak/missing, check if candidate artist appears inside rawTitle.
+    if (artistScore < 0.55 && local.rawTitle.isNotEmpty && candArtist.isNotEmpty) {
+      final normCandArt = _normalizePlain(_stripFeatSuffix(candArtist));
+      final normRawTitle = _normalizePlain(local.rawTitle);
+      if (normCandArt.length >= 3 && normRawTitle.contains(normCandArt)) {
+        artistScore = math.max(artistScore, 0.85);
+      }
     }
-    final localTokens = _normalizeTokens(localRaw);
-    final candTokens = _normalizeTokens(candRaw);
-    if (localTokens.isEmpty || candTokens.isEmpty) return 0.0;
-    var hits = 0;
-    for (final tok in localTokens) {
-      if (candTokens.contains(tok)) hits++;
+
+    final titleDirect = local.title.isEmpty
+        ? 0.0
+        : _fuzzyFieldScore(local.title, candTitle);
+    final titleRaw = local.rawTitle.isEmpty
+        ? 0.0
+        : _fuzzyFieldScore(local.rawTitle, candTitle);
+    final titleVsAlbum = local.title.isEmpty
+        ? 0.0
+        : 0.85 * _fuzzyFieldScore(local.title, candAlbum);
+    final titleScore = math.max(titleDirect, math.max(titleRaw, titleVsAlbum));
+
+    final albumScore = (local.album.isEmpty || albumIsGeneric)
+        ? 0.0
+        : _fuzzyFieldScore(local.album, candAlbum);
+
+    final combinedLocal = '${local.artist} ${local.title}'.trim();
+    final combinedCand = '$candArtist $candTitle'.trim();
+    final combinedBagScore = _fuzzyFieldScore(combinedLocal, combinedCand);
+
+    var score = titleScore * 4.2 +
+        artistScore * 3.4 +
+        combinedBagScore * 1.4 +
+        albumScore * 1.5;
+
+    final candIsComp = _isGenericCompilationAlbum(candAlbum);
+    if (candIsComp) {
+      score -= 0.8;
+    } else if (albumScore >= 0.60) {
+      score += 0.4;
     }
-    return hits / localTokens.length;
+    if (isNoise) {
+      score -= 5.0;
+    }
+
+    final normalizedScore = (score / 9.5).clamp(0.0, 1.0);
+    return (
+      score: score,
+      normalizedScore: normalizedScore,
+      artistScore: artistScore,
+      titleScore: titleScore,
+      albumScore: albumScore,
+      combinedBagScore: combinedBagScore,
+      isNoise: isNoise,
+    );
+  }
+
+  static bool _passesStrictThreshold(
+    _CleanedMeta local,
+    _MatchEvaluation eval,
+  ) {
+    if (eval.isNoise) return false;
+    final artistEmpty = local.artist.isEmpty;
+    final albumIsGeneric = _isGenericCompilationAlbum(local.album);
+
+    final fieldMatch = (artistEmpty || eval.artistScore >= 0.55) &&
+        (eval.titleScore >= 0.60 ||
+            (!albumIsGeneric && eval.albumScore >= 0.65));
+    final bagMatch = eval.combinedBagScore >= 0.72 &&
+        (artistEmpty || eval.artistScore >= 0.40 || eval.titleScore >= 0.55);
+    return fieldMatch || bagMatch;
   }
 
   Future<String?> resolveArtwork(
@@ -258,7 +619,8 @@ class ArtworkResolver {
       }
       _attemptedStrictOnlineIds.add(track.id);
       _attemptedFallbackIds.add(track.id);
-      final strictFetched = await _fetchAndCacheOnline(track, strictMatch: true);
+      final strictFetched =
+          await _fetchAndCacheOnline(track, strictMatch: true);
       if (strictFetched != null) {
         return strictFetched;
       }
@@ -319,57 +681,93 @@ class ArtworkResolver {
       artworkDirectory.createSync(recursive: true);
     }
 
-    final cleanArtist =
-        track.artist == 'Unknown Artist' ? '' : track.artist.trim();
-    final cleanAlbum = track.album.trim();
-    final cleanTitle = track.title.trim();
+    final local = _extractCleanMetadata(
+      artist: track.artist,
+      title: track.title,
+      album: track.album,
+    );
 
-    if (cleanArtist.isEmpty && cleanAlbum.isEmpty && cleanTitle.isEmpty) {
+    if (local.artist.isEmpty && local.album.isEmpty && local.title.isEmpty) {
       return null;
     }
 
-    // 1. iTunes Search API: search song (artist + title) first for higher accuracy.
-    if (cleanTitle.isNotEmpty) {
-      final songTerm = '$cleanArtist $cleanTitle'.trim();
-      final bySong = await _tryItunesLookup(
-        trackId: track.id,
-        term: songTerm,
-        entity: 'song',
-        localArtist: cleanArtist,
-        localTitle: cleanTitle,
-        localAlbum: cleanAlbum,
-        strictMatch: strictMatch,
-      );
-      if (bySong != null) {
-        database.updateTrackArtwork(track.id, bySong);
-        return bySong;
+    // 1. iTunes Search API: clean song query (avoids duplicating artist-in-title).
+    final pool = <({String fullUrl, _MatchEvaluation eval})>[];
+    final seenUrls = <String>{};
+
+    Future<void> collectItunes(String term, String entity, int limit) async {
+      try {
+        final uri = Uri.https('itunes.apple.com', '/search', {
+          'term': term,
+          'entity': entity,
+          'limit': limit.toString(),
+        });
+        final resp = await _http
+            .get(uri, headers: _headers)
+            .timeout(const Duration(seconds: 5));
+        if (resp.statusCode != 200) return;
+
+        final map = jsonDecode(resp.body) as Map<String, dynamic>;
+        final results = (map['results'] as List<dynamic>?) ?? const [];
+        for (final raw in results) {
+          if (raw is! Map<String, dynamic>) continue;
+          final artUrl = (raw['artworkUrl100'] as String?) ??
+              (raw['artworkUrl60'] as String?);
+          if (artUrl == null || artUrl.isEmpty) continue;
+          final hiResUrl = artUrl
+              .replaceAll('100x100bb', '600x600bb')
+              .replaceAll('60x60bb', '600x600bb');
+          if (!seenUrls.add(hiResUrl)) continue;
+
+          final eval = _scoreArtworkCandidate(
+            local: local,
+            candArtist: (raw['artistName'] as String?) ?? '',
+            candTitle: (raw['trackName'] as String?) ?? '',
+            candAlbum: (raw['collectionName'] as String?) ?? '',
+          );
+
+          if (eval.isNoise) continue;
+          if (strictMatch && !_passesStrictThreshold(local, eval)) continue;
+          pool.add((fullUrl: hiResUrl, eval: eval));
+        }
+      } catch (_) {
+        // Offline or rate-limited; fail gracefully.
       }
     }
 
-    // Only search by album when album looks specific (not a generic compilation).
-    if (cleanAlbum.isNotEmpty && !_isGenericCompilationAlbum(cleanAlbum)) {
-      final albumTerm = '$cleanArtist $cleanAlbum'.trim();
-      final byAlbum = await _tryItunesLookup(
-        trackId: track.id,
-        term: albumTerm,
-        entity: 'album',
-        localArtist: cleanArtist,
-        localTitle: cleanTitle,
-        localAlbum: cleanAlbum,
-        strictMatch: strictMatch,
-      );
-      if (byAlbum != null) {
-        database.updateTrackArtwork(track.id, byAlbum);
-        return byAlbum;
+    if (local.title.isNotEmpty) {
+      final songTerm = '${local.artist} ${local.title}'.trim();
+      await collectItunes(songTerm, 'song', 15);
+    }
+
+    // Only query album when album is specific and we don't already have a strong song match.
+    final hasStrongMatch = pool.any((e) => e.eval.score >= 6.8);
+    if (!hasStrongMatch &&
+        local.album.isNotEmpty &&
+        !_isGenericCompilationAlbum(local.album)) {
+      final albumTerm = '${local.artist} ${local.album}'.trim();
+      await collectItunes(albumTerm, 'album', 8);
+    }
+
+    if (pool.isNotEmpty) {
+      pool.sort((a, b) => b.eval.score.compareTo(a.eval.score));
+      for (final entry in pool.take(3)) {
+        final saved = await _downloadAndSave(
+          track.id,
+          Uri.parse(entry.fullUrl),
+          strictMatch: strictMatch,
+        );
+        if (saved != null) {
+          database.updateTrackArtwork(track.id, saved);
+          return saved;
+        }
       }
     }
 
-    // 2. MusicBrainz + Cover Art Archive fallback
+    // 2. MusicBrainz + Cover Art Archive fallback (ignores partial/wrong album in query)
     final caaSaved = await _tryCoverArtArchive(
       trackId: track.id,
-      artist: cleanArtist,
-      title: cleanTitle,
-      album: cleanAlbum,
+      local: local,
       strictMatch: strictMatch,
     );
     if (caaSaved != null) {
@@ -380,117 +778,22 @@ class ArtworkResolver {
     return null;
   }
 
-  Future<String?> _tryItunesLookup({
-    required String trackId,
-    required String term,
-    required String entity,
-    required String localArtist,
-    required String localTitle,
-    required String localAlbum,
-    required bool strictMatch,
-  }) async {
-    try {
-      final uri = Uri.https('itunes.apple.com', '/search', {
-        'term': term,
-        'entity': entity,
-        'limit': '10',
-      });
-      final resp = await _http
-          .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 5));
-      if (resp.statusCode != 200) return null;
-
-      final map = jsonDecode(resp.body) as Map<String, dynamic>;
-      final results = (map['results'] as List<dynamic>?) ?? const [];
-      final localCombined = '$localArtist $localTitle $localAlbum';
-      final albumIsGeneric = _isGenericCompilationAlbum(localAlbum);
-
-      final scored = <({Map<String, dynamic> item, double score})>[];
-      for (final raw in results) {
-        final item = raw as Map<String, dynamic>;
-        final artUrl = (item['artworkUrl100'] as String?) ??
-            (item['artworkUrl60'] as String?);
-        if (artUrl == null || artUrl.isEmpty) continue;
-
-        final candArtist = (item['artistName'] as String?) ?? '';
-        final candTitle = (item['trackName'] as String?) ?? '';
-        final candAlbum = (item['collectionName'] as String?) ?? '';
-        final candCombined = '$candArtist $candTitle $candAlbum';
-
-        if (_hasNoiseKeyword(candCombined, localCombined)) {
-          continue;
-        }
-
-        final artistOverlap =
-            localArtist.isEmpty ? 0.0 : _tokenOverlap(localArtist, candArtist);
-        final titleOverlap =
-            localTitle.isEmpty ? 0.0 : _tokenOverlap(localTitle, candTitle);
-        final albumOverlap =
-            (localAlbum.isEmpty || albumIsGeneric)
-                ? 0.0
-                : _tokenOverlap(localAlbum, candAlbum);
-
-        if (strictMatch) {
-          final artistOk = localArtist.isEmpty || artistOverlap >= 0.6;
-          final subjectOk =
-              titleOverlap >= 0.65 || (!albumIsGeneric && albumOverlap >= 0.7);
-          if (!artistOk || !subjectOk) {
-            continue;
-          }
-        }
-
-        var score = artistOverlap * 3.0 + titleOverlap * 3.5 + albumOverlap * 2.0;
-        if (_isGenericCompilationAlbum(candAlbum)) {
-          score -= 0.75;
-        }
-        if (strictMatch || score > 0 || scored.isEmpty) {
-          scored.add((item: item, score: score));
-        }
-      }
-
-      if (scored.isEmpty) return null;
-      scored.sort((a, b) => b.score.compareTo(a.score));
-
-      for (final entry in scored.take(3)) {
-        final artUrl = (entry.item['artworkUrl100'] as String?) ??
-            (entry.item['artworkUrl60'] as String?);
-        if (artUrl == null || artUrl.isEmpty) continue;
-        final hiResUrl = artUrl
-            .replaceAll('100x100bb', '600x600bb')
-            .replaceAll('60x60bb', '600x600bb');
-        final saved = await _downloadAndSave(
-          trackId,
-          Uri.parse(hiResUrl),
-          strictMatch: strictMatch,
-        );
-        if (saved != null) return saved;
-      }
-    } catch (_) {
-      // Offline or rate-limited; fail gracefully.
-    }
-    return null;
-  }
-
   Future<String?> _tryCoverArtArchive({
     required String trackId,
-    required String artist,
-    required String title,
-    required String album,
+    required _CleanedMeta local,
     required bool strictMatch,
   }) async {
     try {
       final parts = <String>[
-        if (title.isNotEmpty) 'recording:"$title"',
-        if (artist.isNotEmpty) 'artist:"$artist"',
-        if (album.isNotEmpty && !_isGenericCompilationAlbum(album))
-          'release:"$album"',
+        if (local.title.isNotEmpty) 'recording:"${local.title}"',
+        if (local.artist.isNotEmpty) 'artist:"${local.artist}"',
       ];
       if (parts.isEmpty) return null;
 
       final mbUri = Uri.https('musicbrainz.org', '/ws/2/recording/', {
         'query': parts.join(' AND '),
         'fmt': 'json',
-        'limit': '5',
+        'limit': '8',
       });
       final resp = await _http
           .get(mbUri, headers: _headers)
@@ -499,39 +802,56 @@ class ArtworkResolver {
 
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
       final recordings = (data['recordings'] as List<dynamic>?) ?? const [];
+
+      final candidates = <({String relId, double score})>[];
       for (final recRaw in recordings) {
-        final rec = recRaw as Map<String, dynamic>;
-        final score = (rec['score'] as num?)?.toInt() ?? 0;
-        final recTitle = (rec['title'] as String?) ?? '';
-        final artistCredits = (rec['artist-credit'] as List<dynamic>?) ?? const [];
+        if (recRaw is! Map<String, dynamic>) continue;
+        final mbScore = (recRaw['score'] as num?)?.toInt() ?? 0;
+        final recTitle = (recRaw['title'] as String?) ?? '';
+        final artistCredits =
+            (recRaw['artist-credit'] as List<dynamic>?) ?? const [];
         final candArtist = artistCredits
-            .map((c) => (c is Map<String, dynamic>) ? (c['name'] as String? ?? '') : '')
+            .map(
+              (c) => (c is Map<String, dynamic>)
+                  ? (c['name'] as String? ?? '')
+                  : '',
+            )
+            .where((s) => s.isNotEmpty)
             .join(' ');
+        final releases = (recRaw['releases'] as List<dynamic>?) ?? const [];
 
-        if (strictMatch) {
-          if (score < 85) continue;
-          if (artist.isNotEmpty && _tokenOverlap(artist, candArtist) < 0.6) {
-            continue;
-          }
-          if (title.isNotEmpty && _tokenOverlap(title, recTitle) < 0.65) {
-            continue;
-          }
-        }
-
-        final releases = (rec['releases'] as List<dynamic>?) ?? const [];
-        for (final relRaw in releases) {
-          final rel = relRaw as Map<String, dynamic>;
-          final relId = rel['id'] as String?;
+        for (final relRaw in releases.take(2)) {
+          if (relRaw is! Map<String, dynamic>) continue;
+          final relId = relRaw['id'] as String?;
           if (relId == null || relId.isEmpty) continue;
-          final caaUri =
-              Uri.https('coverartarchive.org', '/release/$relId/front-500');
-          final saved = await _downloadAndSave(
-            trackId,
-            caaUri,
-            strictMatch: strictMatch,
+          final relTitle = (relRaw['title'] as String?) ?? '';
+          final eval = _scoreArtworkCandidate(
+            local: local,
+            candArtist: candArtist,
+            candTitle: recTitle,
+            candAlbum: relTitle,
           );
-          if (saved != null) return saved;
+          if (eval.isNoise) continue;
+          if (strictMatch &&
+              (mbScore < 70 || !_passesStrictThreshold(local, eval))) {
+            continue;
+          }
+          candidates.add((relId: relId, score: eval.score + mbScore * 0.01));
         }
+      }
+
+      candidates.sort((a, b) => b.score.compareTo(a.score));
+      for (final cand in candidates.take(4)) {
+        final caaUri = Uri.https(
+          'coverartarchive.org',
+          '/release/${cand.relId}/front-500',
+        );
+        final saved = await _downloadAndSave(
+          trackId,
+          caaUri,
+          strictMatch: strictMatch,
+        );
+        if (saved != null) return saved;
       }
     } catch (_) {
       // Ignore network/timeout errors.
@@ -563,29 +883,56 @@ class ArtworkResolver {
   }
 
   /// Searches iTunes and Cover Art Archive interactively using editable fields,
-  /// returning unique candidates or user-facing error details.
+  /// cleaning artist-in-title tags, scoring fuzzy metadata similarity, and returning
+  /// candidates sorted best-match first (or user-facing error details).
   Future<ArtworkSearchResult> searchOnlineCandidates({
     required String artist,
     required String title,
     String album = '',
   }) async {
-    final cleanArtist = artist.trim();
-    final cleanTitle = title.trim();
-    final cleanAlbum = album.trim();
+    final local = _extractCleanMetadata(
+      artist: artist,
+      title: title,
+      album: album,
+    );
 
-    if (cleanArtist.isEmpty && cleanTitle.isEmpty && cleanAlbum.isEmpty) {
+    if (local.artist.isEmpty && local.title.isEmpty && local.album.isEmpty) {
       return const ArtworkSearchResult(
         error: 'Enter at least an artist, title, or album to search.',
       );
     }
 
-    final candidates = <ArtworkCandidate>[];
+    final scored = <({ArtworkCandidate candidate, _MatchEvaluation eval})>[];
     final seenFullUrls = <String>{};
     final errors = <String>[];
 
-    void addCandidate(ArtworkCandidate c) {
-      if (c.fullUrl.isEmpty || !seenFullUrls.add(c.fullUrl)) return;
-      candidates.add(c);
+    void addCandidate({
+      required String title,
+      required String artist,
+      required String album,
+      required String previewUrl,
+      required String fullUrl,
+      required String source,
+    }) {
+      if (fullUrl.isEmpty || !seenFullUrls.add(fullUrl)) return;
+      final eval = _scoreArtworkCandidate(
+        local: local,
+        candArtist: artist,
+        candTitle: title,
+        candAlbum: album,
+      );
+      scored.add((
+        candidate: ArtworkCandidate(
+          title: title,
+          artist: artist,
+          album: album,
+          previewUrl: previewUrl,
+          fullUrl: fullUrl,
+          source: source,
+          matchScore: eval.normalizedScore,
+        ),
+        eval: eval,
+      ));
     }
 
     Future<void> queryItunes(String term, String entity, int limit) async {
@@ -620,16 +967,14 @@ class ArtworkResolver {
               .replaceAll('100x100bb', '300x300bb')
               .replaceAll('60x60bb', '300x300bb');
           addCandidate(
-            ArtworkCandidate(
-              title: (raw['trackName'] as String?)?.trim() ??
-                  (raw['collectionName'] as String?)?.trim() ??
-                  cleanTitle,
-              artist: (raw['artistName'] as String?)?.trim() ?? cleanArtist,
-              album: (raw['collectionName'] as String?)?.trim() ?? '',
-              previewUrl: previewUrl,
-              fullUrl: fullUrl,
-              source: 'iTunes',
-            ),
+            title: (raw['trackName'] as String?)?.trim() ??
+                (raw['collectionName'] as String?)?.trim() ??
+                local.title,
+            artist: (raw['artistName'] as String?)?.trim() ?? local.artist,
+            album: (raw['collectionName'] as String?)?.trim() ?? '',
+            previewUrl: previewUrl,
+            fullUrl: fullUrl,
+            source: 'iTunes',
           );
         }
       } on TimeoutException {
@@ -643,26 +988,28 @@ class ArtworkResolver {
       }
     }
 
-    final primaryTerm = '$cleanArtist $cleanTitle'.trim();
+    final primaryTerm = '${local.artist} ${local.title}'.trim();
     if (primaryTerm.isNotEmpty) {
-      await queryItunes(primaryTerm, 'song', 12);
+      await queryItunes(primaryTerm, 'song', 15);
     }
-    if (cleanAlbum.isNotEmpty) {
-      final albumTerm = '$cleanArtist $cleanAlbum'.trim();
+    if (local.album.isNotEmpty && !_isGenericCompilationAlbum(local.album)) {
+      final albumTerm = '${local.artist} ${local.album}'.trim();
       await queryItunes(albumTerm, 'album', 6);
     }
 
-    if (candidates.length < 4) {
-      final parts = <String>[
-        if (cleanTitle.isNotEmpty) 'recording:"$cleanTitle"',
-        if (cleanArtist.isNotEmpty) 'artist:"$cleanArtist"',
-        if (cleanAlbum.isNotEmpty) 'release:"$cleanAlbum"',
+    if (scored.length < 4) {
+      final baseParts = <String>[
+        if (local.title.isNotEmpty) 'recording:"${local.title}"',
+        if (local.artist.isNotEmpty) 'artist:"${local.artist}"',
       ];
-      if (parts.isNotEmpty) {
+      final mbQueries = <String>[
+        if (baseParts.isNotEmpty) baseParts.join(' AND '),
+      ];
+      for (final q in mbQueries) {
         final mbUri = Uri.https('musicbrainz.org', '/ws/2/recording/', {
-          'query': parts.join(' AND '),
+          'query': q,
           'fmt': 'json',
-          'limit': '6',
+          'limit': '8',
         });
         try {
           final resp = await _http
@@ -695,16 +1042,14 @@ class ArtworkResolver {
                 if (relId == null || relId.isEmpty) continue;
                 final relTitle = (relRaw['title'] as String?)?.trim() ?? '';
                 addCandidate(
-                  ArtworkCandidate(
-                    title: recTitle.isNotEmpty ? recTitle : relTitle,
-                    artist: candArtist.isNotEmpty ? candArtist : cleanArtist,
-                    album: relTitle,
-                    previewUrl:
-                        'https://coverartarchive.org/release/$relId/front-250',
-                    fullUrl:
-                        'https://coverartarchive.org/release/$relId/front-500',
-                    source: 'Cover Art Archive',
-                  ),
+                  title: recTitle.isNotEmpty ? recTitle : relTitle,
+                  artist: candArtist.isNotEmpty ? candArtist : local.artist,
+                  album: relTitle,
+                  previewUrl:
+                      'https://coverartarchive.org/release/$relId/front-250',
+                  fullUrl:
+                      'https://coverartarchive.org/release/$relId/front-500',
+                  source: 'Cover Art Archive',
                 );
               }
             }
@@ -721,13 +1066,18 @@ class ArtworkResolver {
       }
     }
 
-    if (candidates.isNotEmpty) {
-      return ArtworkSearchResult(candidates: candidates);
+    if (scored.isNotEmpty) {
+      final cleanMatches = scored.where((e) => !e.eval.isNoise).toList();
+      final finalList = cleanMatches.length >= 2 ? cleanMatches : scored;
+      finalList.sort((a, b) => b.eval.score.compareTo(a.eval.score));
+      return ArtworkSearchResult(
+        candidates: finalList.map((e) => e.candidate).toList(),
+      );
     }
     if (errors.isNotEmpty) {
       return ArtworkSearchResult(error: errors.join('\n'));
     }
-    final queryLabel = '$cleanArtist $cleanTitle $cleanAlbum'.trim();
+    final queryLabel = '${local.artist} ${local.title} ${local.album}'.trim();
     return ArtworkSearchResult(
       error:
           'No cover art found for "$queryLabel". Try simplifying the search terms.',
