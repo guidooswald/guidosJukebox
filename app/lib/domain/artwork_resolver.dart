@@ -37,10 +37,14 @@ class ArtworkSearchResult {
   const ArtworkSearchResult({
     this.candidates = const [],
     this.error,
+    this.notice,
   });
 
   final List<ArtworkCandidate> candidates;
   final String? error;
+
+  /// Optional informational banner shown when a fallback query (title-only or artist-only) was used.
+  final String? notice;
 }
 
 typedef _CleanedMeta = ({
@@ -558,9 +562,11 @@ class ArtworkResolver {
     final fieldMatch = (artistEmpty || eval.artistScore >= 0.55) &&
         (eval.titleScore >= 0.60 ||
             (!albumIsGeneric && eval.albumScore >= 0.65));
+    final titleAndAlbumMatch =
+        eval.titleScore >= 0.85 && !albumIsGeneric && eval.albumScore >= 0.65;
     final bagMatch = eval.combinedBagScore >= 0.72 &&
         (artistEmpty || eval.artistScore >= 0.40 || eval.titleScore >= 0.55);
-    return fieldMatch || bagMatch;
+    return fieldMatch || titleAndAlbumMatch || bagMatch;
   }
 
   Future<String?> resolveArtwork(
@@ -694,11 +700,18 @@ class ArtworkResolver {
     // 1. iTunes Search API: clean song query (avoids duplicating artist-in-title).
     final pool = <({String fullUrl, _MatchEvaluation eval})>[];
     final seenUrls = <String>{};
+    final queriedItunes = <String>{};
+    var itunesSucceeded = false;
 
     Future<void> collectItunes(String term, String entity, int limit) async {
+      final trimmed = term.trim();
+      if (trimmed.isEmpty) return;
+      final qKey = '${entity.toLowerCase()}:${trimmed.toLowerCase()}';
+      if (!queriedItunes.add(qKey)) return;
+
       try {
         final uri = Uri.https('itunes.apple.com', '/search', {
-          'term': term,
+          'term': trimmed,
           'entity': entity,
           'limit': limit.toString(),
         });
@@ -706,6 +719,7 @@ class ArtworkResolver {
             .get(uri, headers: _headers)
             .timeout(const Duration(seconds: 5));
         if (resp.statusCode != 200) return;
+        itunesSucceeded = true;
 
         final map = jsonDecode(resp.body) as Map<String, dynamic>;
         final results = (map['results'] as List<dynamic>?) ?? const [];
@@ -749,6 +763,27 @@ class ArtworkResolver {
       await collectItunes(albumTerm, 'album', 8);
     }
 
+    // Fallbacks when combined query yielded no usable match and iTunes responded OK.
+    if (pool.isEmpty &&
+        itunesSucceeded &&
+        local.artist.isNotEmpty &&
+        local.title.isNotEmpty) {
+      await collectItunes(local.title, 'song', 12);
+      if (pool.isEmpty) {
+        await collectItunes(local.artist, 'song', 12);
+      }
+      if (pool.isEmpty) {
+        await collectItunes(local.artist, 'album', 8);
+      }
+    } else if (pool.isEmpty &&
+        local.title.isEmpty &&
+        local.artist.isNotEmpty) {
+      await collectItunes(local.artist, 'album', 8);
+      if (pool.isEmpty) {
+        await collectItunes(local.artist, 'song', 8);
+      }
+    }
+
     if (pool.isNotEmpty) {
       pool.sort((a, b) => b.eval.score.compareTo(a.eval.score));
       for (final entry in pool.take(3)) {
@@ -783,78 +818,89 @@ class ArtworkResolver {
     required _CleanedMeta local,
     required bool strictMatch,
   }) async {
-    try {
-      final parts = <String>[
-        if (local.title.isNotEmpty) 'recording:"${local.title}"',
-        if (local.artist.isNotEmpty) 'artist:"${local.artist}"',
-      ];
-      if (parts.isEmpty) return null;
+    final parts = <String>[
+      if (local.title.isNotEmpty) 'recording:"${local.title}"',
+      if (local.artist.isNotEmpty) 'artist:"${local.artist}"',
+    ];
+    if (parts.isEmpty) return null;
 
-      final mbUri = Uri.https('musicbrainz.org', '/ws/2/recording/', {
-        'query': parts.join(' AND '),
-        'fmt': 'json',
-        'limit': '8',
-      });
-      final resp = await _http
-          .get(mbUri, headers: _headers)
-          .timeout(const Duration(seconds: 5));
-      if (resp.statusCode != 200) return null;
+    final queries = <String>[
+      parts.join(' AND '),
+      if (local.title.isNotEmpty && local.artist.isNotEmpty) ...[
+        'recording:"${local.title}"',
+        'artist:"${local.artist}"',
+      ],
+    ];
 
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
-      final recordings = (data['recordings'] as List<dynamic>?) ?? const [];
+    for (final q in queries) {
+      try {
+        final mbUri = Uri.https('musicbrainz.org', '/ws/2/recording/', {
+          'query': q,
+          'fmt': 'json',
+          'limit': '8',
+        });
+        final resp = await _http
+            .get(mbUri, headers: _headers)
+            .timeout(const Duration(seconds: 5));
+        if (resp.statusCode != 200) return null;
 
-      final candidates = <({String relId, double score})>[];
-      for (final recRaw in recordings) {
-        if (recRaw is! Map<String, dynamic>) continue;
-        final mbScore = (recRaw['score'] as num?)?.toInt() ?? 0;
-        final recTitle = (recRaw['title'] as String?) ?? '';
-        final artistCredits =
-            (recRaw['artist-credit'] as List<dynamic>?) ?? const [];
-        final candArtist = artistCredits
-            .map(
-              (c) => (c is Map<String, dynamic>)
-                  ? (c['name'] as String? ?? '')
-                  : '',
-            )
-            .where((s) => s.isNotEmpty)
-            .join(' ');
-        final releases = (recRaw['releases'] as List<dynamic>?) ?? const [];
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final recordings = (data['recordings'] as List<dynamic>?) ?? const [];
 
-        for (final relRaw in releases.take(2)) {
-          if (relRaw is! Map<String, dynamic>) continue;
-          final relId = relRaw['id'] as String?;
-          if (relId == null || relId.isEmpty) continue;
-          final relTitle = (relRaw['title'] as String?) ?? '';
-          final eval = _scoreArtworkCandidate(
-            local: local,
-            candArtist: candArtist,
-            candTitle: recTitle,
-            candAlbum: relTitle,
-          );
-          if (eval.isNoise) continue;
-          if (strictMatch &&
-              (mbScore < 70 || !_passesStrictThreshold(local, eval))) {
-            continue;
+        final candidates = <({String relId, double score})>[];
+        for (final recRaw in recordings) {
+          if (recRaw is! Map<String, dynamic>) continue;
+          final mbScore = (recRaw['score'] as num?)?.toInt() ?? 0;
+          final recTitle = (recRaw['title'] as String?) ?? '';
+          final artistCredits =
+              (recRaw['artist-credit'] as List<dynamic>?) ?? const [];
+          final candArtist = artistCredits
+              .map(
+                (c) => (c is Map<String, dynamic>)
+                    ? (c['name'] as String? ?? '')
+                    : '',
+              )
+              .where((s) => s.isNotEmpty)
+              .join(' ');
+          final releases = (recRaw['releases'] as List<dynamic>?) ?? const [];
+
+          for (final relRaw in releases.take(2)) {
+            if (relRaw is! Map<String, dynamic>) continue;
+            final relId = relRaw['id'] as String?;
+            if (relId == null || relId.isEmpty) continue;
+            final relTitle = (relRaw['title'] as String?) ?? '';
+            final eval = _scoreArtworkCandidate(
+              local: local,
+              candArtist: candArtist,
+              candTitle: recTitle,
+              candAlbum: relTitle,
+            );
+            if (eval.isNoise) continue;
+            if (strictMatch &&
+                (mbScore < 70 || !_passesStrictThreshold(local, eval))) {
+              continue;
+            }
+            candidates.add((relId: relId, score: eval.score + mbScore * 0.01));
           }
-          candidates.add((relId: relId, score: eval.score + mbScore * 0.01));
         }
-      }
 
-      candidates.sort((a, b) => b.score.compareTo(a.score));
-      for (final cand in candidates.take(4)) {
-        final caaUri = Uri.https(
-          'coverartarchive.org',
-          '/release/${cand.relId}/front-500',
-        );
-        final saved = await _downloadAndSave(
-          trackId,
-          caaUri,
-          strictMatch: strictMatch,
-        );
-        if (saved != null) return saved;
+        candidates.sort((a, b) => b.score.compareTo(a.score));
+        for (final cand in candidates.take(4)) {
+          final caaUri = Uri.https(
+            'coverartarchive.org',
+            '/release/${cand.relId}/front-500',
+          );
+          final saved = await _downloadAndSave(
+            trackId,
+            caaUri,
+            strictMatch: strictMatch,
+          );
+          if (saved != null) return saved;
+        }
+      } catch (_) {
+        // Stop retrying MusicBrainz on network/timeout errors.
+        return null;
       }
-    } catch (_) {
-      // Ignore network/timeout errors.
     }
     return null;
   }
@@ -904,7 +950,11 @@ class ArtworkResolver {
 
     final scored = <({ArtworkCandidate candidate, _MatchEvaluation eval})>[];
     final seenFullUrls = <String>{};
-    final errors = <String>[];
+    final errors = <String>{};
+    final queriedItunes = <String>{};
+    final queriedMb = <String>{};
+    var itunesOk = false;
+    var mbOk = false;
 
     void addCandidate({
       required String title,
@@ -936,8 +986,13 @@ class ArtworkResolver {
     }
 
     Future<void> queryItunes(String term, String entity, int limit) async {
+      final trimmed = term.trim();
+      if (trimmed.isEmpty) return;
+      final qKey = '${entity.toLowerCase()}:${trimmed.toLowerCase()}';
+      if (!queriedItunes.add(qKey)) return;
+
       final uri = Uri.https('itunes.apple.com', '/search', {
-        'term': term,
+        'term': trimmed,
         'entity': entity,
         'limit': limit.toString(),
       });
@@ -954,6 +1009,7 @@ class ArtworkResolver {
           errors.add('Unexpected response format from iTunes.');
           return;
         }
+        itunesOk = true;
         final results = (decoded['results'] as List<dynamic>?) ?? const [];
         for (final raw in results) {
           if (raw is! Map<String, dynamic>) continue;
@@ -988,13 +1044,74 @@ class ArtworkResolver {
       }
     }
 
+    Future<void> queryMusicBrainz(String q) async {
+      final trimmed = q.trim();
+      if (trimmed.isEmpty || !queriedMb.add(trimmed.toLowerCase())) return;
+      final mbUri = Uri.https('musicbrainz.org', '/ws/2/recording/', {
+        'query': trimmed,
+        'fmt': 'json',
+        'limit': '8',
+      });
+      try {
+        final resp = await _http
+            .get(mbUri, headers: _headers)
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) {
+          errors.add('MusicBrainz search failed (HTTP ${resp.statusCode}).');
+          return;
+        }
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        mbOk = true;
+        final recordings = (data['recordings'] as List<dynamic>?) ?? const [];
+        for (final recRaw in recordings) {
+          if (recRaw is! Map<String, dynamic>) continue;
+          final recTitle = (recRaw['title'] as String?)?.trim() ?? '';
+          final artistCredits =
+              (recRaw['artist-credit'] as List<dynamic>?) ?? const [];
+          final candArtist = artistCredits
+              .map(
+                (c) => (c is Map<String, dynamic>)
+                    ? (c['name'] as String? ?? '')
+                    : '',
+              )
+              .where((s) => s.isNotEmpty)
+              .join(' ');
+          final releases = (recRaw['releases'] as List<dynamic>?) ?? const [];
+          for (final relRaw in releases.take(2)) {
+            if (relRaw is! Map<String, dynamic>) continue;
+            final relId = relRaw['id'] as String?;
+            if (relId == null || relId.isEmpty) continue;
+            final relTitle = (relRaw['title'] as String?)?.trim() ?? '';
+            addCandidate(
+              title: recTitle.isNotEmpty ? recTitle : relTitle,
+              artist: candArtist.isNotEmpty ? candArtist : local.artist,
+              album: relTitle,
+              previewUrl:
+                  'https://coverartarchive.org/release/$relId/front-250',
+              fullUrl: 'https://coverartarchive.org/release/$relId/front-500',
+              source: 'Cover Art Archive',
+            );
+          }
+        }
+      } on TimeoutException {
+        errors.add('MusicBrainz search timed out.');
+      } on SocketException catch (e) {
+        errors.add('Network error reaching MusicBrainz: ${e.message}');
+      } on http.ClientException catch (e) {
+        errors.add('Network error reaching MusicBrainz: ${e.message}');
+      } catch (e) {
+        errors.add('MusicBrainz search error: $e');
+      }
+    }
+
     final primaryTerm = '${local.artist} ${local.title}'.trim();
     if (primaryTerm.isNotEmpty) {
       await queryItunes(primaryTerm, 'song', 15);
     }
-    if (local.album.isNotEmpty && !_isGenericCompilationAlbum(local.album)) {
+    if (local.album.isNotEmpty &&
+        (primaryTerm.isEmpty || !_isGenericCompilationAlbum(local.album))) {
       final albumTerm = '${local.artist} ${local.album}'.trim();
-      await queryItunes(albumTerm, 'album', 6);
+      await queryItunes(albumTerm, 'album', primaryTerm.isEmpty ? 12 : 6);
     }
 
     if (scored.length < 4) {
@@ -1002,66 +1119,42 @@ class ArtworkResolver {
         if (local.title.isNotEmpty) 'recording:"${local.title}"',
         if (local.artist.isNotEmpty) 'artist:"${local.artist}"',
       ];
-      final mbQueries = <String>[
-        if (baseParts.isNotEmpty) baseParts.join(' AND '),
-      ];
-      for (final q in mbQueries) {
-        final mbUri = Uri.https('musicbrainz.org', '/ws/2/recording/', {
-          'query': q,
-          'fmt': 'json',
-          'limit': '8',
-        });
-        try {
-          final resp = await _http
-              .get(mbUri, headers: _headers)
-              .timeout(const Duration(seconds: 8));
-          if (resp.statusCode != 200) {
-            errors.add('MusicBrainz search failed (HTTP ${resp.statusCode}).');
-          } else {
-            final data = jsonDecode(resp.body) as Map<String, dynamic>;
-            final recordings =
-                (data['recordings'] as List<dynamic>?) ?? const [];
-            for (final recRaw in recordings) {
-              if (recRaw is! Map<String, dynamic>) continue;
-              final recTitle = (recRaw['title'] as String?)?.trim() ?? '';
-              final artistCredits =
-                  (recRaw['artist-credit'] as List<dynamic>?) ?? const [];
-              final candArtist = artistCredits
-                  .map(
-                    (c) => (c is Map<String, dynamic>)
-                        ? (c['name'] as String? ?? '')
-                        : '',
-                  )
-                  .where((s) => s.isNotEmpty)
-                  .join(' ');
-              final releases =
-                  (recRaw['releases'] as List<dynamic>?) ?? const [];
-              for (final relRaw in releases.take(2)) {
-                if (relRaw is! Map<String, dynamic>) continue;
-                final relId = relRaw['id'] as String?;
-                if (relId == null || relId.isEmpty) continue;
-                final relTitle = (relRaw['title'] as String?)?.trim() ?? '';
-                addCandidate(
-                  title: recTitle.isNotEmpty ? recTitle : relTitle,
-                  artist: candArtist.isNotEmpty ? candArtist : local.artist,
-                  album: relTitle,
-                  previewUrl:
-                      'https://coverartarchive.org/release/$relId/front-250',
-                  fullUrl:
-                      'https://coverartarchive.org/release/$relId/front-500',
-                  source: 'Cover Art Archive',
-                );
-              }
-            }
+      if (baseParts.isNotEmpty) {
+        await queryMusicBrainz(baseParts.join(' AND '));
+      }
+    }
+
+    // Fallbacks when combined queries returned nothing and at least one backend answered HTTP 200.
+    String? fallbackNotice;
+    if (scored.isEmpty && (itunesOk || mbOk)) {
+      if (local.title.isNotEmpty && local.artist.isNotEmpty) {
+        if (itunesOk) {
+          await queryItunes(local.title, 'song', 12);
+        }
+        if (scored.isEmpty && mbOk) {
+          await queryMusicBrainz('recording:"${local.title}"');
+        }
+        if (scored.isNotEmpty) {
+          fallbackNotice =
+              'No combined match — showing title-only results for "${local.title}".';
+        }
+      }
+
+      if (scored.isEmpty &&
+          local.artist.isNotEmpty &&
+          (local.title.isNotEmpty || local.album.isNotEmpty)) {
+        if (itunesOk) {
+          await queryItunes(local.artist, 'album', 12);
+          if (scored.length < 4) {
+            await queryItunes(local.artist, 'song', 10);
           }
-        } on TimeoutException {
-          errors.add('MusicBrainz search timed out.');
-        } on SocketException catch (e) {
-          errors.add('Network error reaching MusicBrainz: ${e.message}');
-        } on http.ClientException catch (e) {
-          errors.add('Network error reaching MusicBrainz: ${e.message}');
-        } catch (e) {
-          errors.add('MusicBrainz search error: $e');
+        }
+        if (scored.isEmpty && mbOk) {
+          await queryMusicBrainz('artist:"${local.artist}"');
+        }
+        if (scored.isNotEmpty) {
+          fallbackNotice =
+              'No combined or title match — showing artist-only results for "${local.artist}".';
         }
       }
     }
@@ -1072,6 +1165,7 @@ class ArtworkResolver {
       finalList.sort((a, b) => b.eval.score.compareTo(a.eval.score));
       return ArtworkSearchResult(
         candidates: finalList.map((e) => e.candidate).toList(),
+        notice: fallbackNotice,
       );
     }
     if (errors.isNotEmpty) {

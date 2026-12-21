@@ -569,5 +569,244 @@ void main() {
           'https://cdn.example.com/beyonce_600x600bb.jpg');
       expect(diacriticRes.candidates.first.matchScore, greaterThan(0.75));
     });
+
+    test(
+        'searchOnlineCandidates falls back to title-only then artist-only with notice, and skips fallbacks on HTTP 503',
+        () async {
+      // 1. Title-only fallback when artist is wrong.
+      final titleClient = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com' &&
+            req.url.queryParameters['term'] == 'Midnight Sky' &&
+            req.url.queryParameters['entity'] == 'song') {
+          return http.Response(
+            jsonEncode({
+              'results': [
+                {
+                  'artistName': 'Miley Cyrus',
+                  'trackName': 'Midnight Sky',
+                  'collectionName': 'Plastic Hearts',
+                  'artworkUrl100': 'https://cdn.example.com/sky_100x100bb.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode(
+            req.url.host == 'itunes.apple.com'
+                ? {'results': <dynamic>[]}
+                : {'recordings': <dynamic>[]},
+          ),
+          200,
+        );
+      });
+
+      final titleRes = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: titleClient,
+      ).searchOnlineCandidates(
+        artist: 'Wrong Artist',
+        title: 'Midnight Sky',
+      );
+      expect(titleRes.error, isNull);
+      expect(titleRes.notice, contains('title-only'));
+      expect(
+        titleRes.candidates.single.fullUrl,
+        'https://cdn.example.com/sky_600x600bb.jpg',
+      );
+
+      // 2. Artist-only fallback when title is wrong.
+      final artistClient = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com' &&
+            req.url.queryParameters['term'] == 'Daft Punk' &&
+            req.url.queryParameters['entity'] == 'album') {
+          return http.Response(
+            jsonEncode({
+              'results': [
+                {
+                  'artistName': 'Daft Punk',
+                  'collectionName': 'Discovery',
+                  'artworkUrl100': 'https://cdn.example.com/disc_100x100bb.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode(
+            req.url.host == 'itunes.apple.com'
+                ? {'results': <dynamic>[]}
+                : {'recordings': <dynamic>[]},
+          ),
+          200,
+        );
+      });
+
+      final artistRes = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: artistClient,
+      ).searchOnlineCandidates(
+        artist: 'Daft Punk',
+        title: 'Wrong Title',
+      );
+      expect(artistRes.error, isNull);
+      expect(artistRes.notice, contains('artist-only'));
+      expect(
+        artistRes.candidates.single.fullUrl,
+        'https://cdn.example.com/disc_600x600bb.jpg',
+      );
+
+      // 3. No fallback queries when backends return HTTP 503.
+      final seenTerms = <String>[];
+      final errClient = MockClient((req) async {
+        seenTerms.add('${req.url.host}:${req.url.queryParameters['term'] ?? req.url.queryParameters['query']}');
+        return http.Response('unavailable', 503);
+      });
+      final errRes = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: errClient,
+      ).searchOnlineCandidates(artist: 'Daft Punk', title: 'One More Time');
+      expect(errRes.candidates, isEmpty);
+      expect(errRes.notice, isNull);
+      expect(errRes.error, contains('503'));
+      // Only combined iTunes song query + combined MusicBrainz query (no title-only/artist-only retries).
+      expect(seenTerms.length, 2);
+    });
+
+    test('resolveArtwork recovers cover art via title-only and artist-only fallbacks',
+        () async {
+      final fakeImage = Uint8List.fromList(List<int>.filled(800, 55));
+
+      // 1. Strict mode recovers via title-only fallback when artist tag is wrong
+      //    but title + specific album both match.
+      final wrongArtistTrack = makeTrack(
+        't_art_title_fb',
+        title: 'Midnight Sky',
+        artist: 'Wrong Artist',
+        album: 'Plastic Hearts',
+      );
+      db.upsertTracks([wrongArtistTrack]);
+
+      final titleClient = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          if (req.url.queryParameters['term'] == 'Midnight Sky' &&
+              req.url.queryParameters['entity'] == 'song') {
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'artistName': 'Miley Cyrus',
+                    'trackName': 'Midnight Sky',
+                    'collectionName': 'Plastic Hearts',
+                    'artworkUrl100': 'https://cdn.example.com/sky_100x100bb.jpg',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response(jsonEncode({'results': <dynamic>[]}), 200);
+        }
+        if (req.url.host == 'cdn.example.com') {
+          return http.Response.bytes(
+            fakeImage,
+            200,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
+        return http.Response(jsonEncode({'recordings': <dynamic>[]}), 200);
+      });
+
+      final titleResolved = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: titleClient,
+      ).resolveArtwork(
+        wrongArtistTrack,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: true,
+      );
+      expect(titleResolved, isNotNull);
+      expect(ArtworkResolver.isStrictOnlineArtworkPath(titleResolved), isTrue);
+
+      // 2. Non-strict mode recovers via artist-only fallback when title is wrong.
+      final wrongTitleTrack = makeTrack(
+        't_art_artist_fb',
+        title: 'Completely Wrong',
+        artist: 'Daft Punk',
+        album: '',
+      );
+      db.upsertTracks([wrongTitleTrack]);
+
+      final artistClient = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          if (req.url.queryParameters['term'] == 'Daft Punk' &&
+              req.url.queryParameters['entity'] == 'song') {
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'artistName': 'Daft Punk',
+                    'trackName': 'One More Time',
+                    'collectionName': 'Discovery',
+                    'artworkUrl100': 'https://cdn.example.com/disc_100x100bb.jpg',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response(jsonEncode({'results': <dynamic>[]}), 200);
+        }
+        if (req.url.host == 'cdn.example.com') {
+          return http.Response.bytes(
+            fakeImage,
+            200,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
+        return http.Response(jsonEncode({'recordings': <dynamic>[]}), 200);
+      });
+
+      final artistResolved = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: artistClient,
+      ).resolveArtwork(
+        wrongTitleTrack,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: false,
+      );
+      expect(artistResolved, isNotNull);
+      expect(p.basename(artistResolved!), 't_art_artist_fb_online.jpg');
+
+      // 3. Strict mode rejects single-field title match when artist AND album are wrong.
+      final strictRejectTrack = makeTrack(
+        't_art_strict_reject',
+        title: 'Midnight Sky',
+        artist: 'Completely Wrong Artist',
+        album: 'Random Mix',
+      );
+      db.upsertTracks([strictRejectTrack]);
+
+      final strictRejectResolved = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: titleClient,
+      ).resolveArtwork(
+        strictRejectTrack,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: true,
+      );
+      expect(strictRejectResolved, isNull);
+    });
   });
 }

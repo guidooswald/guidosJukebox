@@ -33,6 +33,7 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
   bool _isSearching = false;
   bool _hasSearched = false;
   String? _errorMessage;
+  String? _noticeMessage;
   List<LyricsCandidate> _candidates = const [];
 
   @override
@@ -59,6 +60,7 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
       _isSearching = true;
       _hasSearched = true;
       _errorMessage = null;
+      _noticeMessage = null;
       _candidates = const [];
     });
 
@@ -73,6 +75,7 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
     setState(() {
       _isSearching = false;
       _errorMessage = result.error;
+      _noticeMessage = result.notice;
       _candidates = result.candidates;
     });
   }
@@ -259,6 +262,37 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
                           style: TextStyle(
                             color: pal.textPrimary,
                             fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ] else if (_noticeMessage != null) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: pal.accent.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: pal.accent.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline, color: pal.accent, size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _noticeMessage!,
+                          style: TextStyle(
+                            color: pal.textPrimary,
+                            fontSize: 12,
                           ),
                         ),
                       ),
