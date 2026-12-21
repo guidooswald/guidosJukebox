@@ -92,6 +92,15 @@ class DualDeckOrchestrator extends ChangeNotifier {
         (rawAutoDjGenre != null && rawAutoDjGenre.isNotEmpty)
             ? rawAutoDjGenre
             : null;
+    final parsedCooldown =
+        int.tryParse(database.getSetting('replay_cooldown_min') ?? '');
+    final cooldownMinutes = (parsedCooldown ?? 120).clamp(0, 720);
+    queueEngine.setCooldownDuration(Duration(minutes: cooldownMinutes));
+    final recentCutoffMs = DateTime.now().millisecondsSinceEpoch -
+        const Duration(hours: 12).inMilliseconds;
+    queueEngine.seedRecentPlays(
+      database.getRecentPlayTimestamps(sinceMs: recentCutoffMs),
+    );
     final onlineLyrics = database.getSetting('online_lyrics');
     final alwaysOnlineArt = database.getSetting('always_online_artwork');
     final strictCoverArt = database.getSetting('strict_cover_art');
@@ -119,6 +128,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       autoDjEnabled: autoDj != 'false',
       autoDjPreferredGenre: autoDjGenre,
       clearAutoDjPreferredGenre: autoDjGenre == null,
+      replayCooldownMinutes: cooldownMinutes,
       onlineLyricsEnabled: onlineLyrics != 'false',
       alwaysFetchOnlineArtwork: alwaysOnlineArt == 'true',
       strictCoverArtMatching: strictCoverArt != 'false',
@@ -418,6 +428,13 @@ class DualDeckOrchestrator extends ChangeNotifier {
     }
     track = database.getTrackById(track.id) ?? track;
 
+    if (!bypassCooldown) {
+      final cooldownMsg = queueEngine.cooldownRejectionMessage(track);
+      if (cooldownMsg != null) {
+        return EnqueueResult.rejected(cooldownMsg);
+      }
+    }
+
     // If completely idle, start playing right away for instant jukebox gratification.
     if (_snapshot.currentTrack == null && queueEngine.entries.isEmpty) {
       await playTrackNow(
@@ -444,7 +461,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       track: track,
       guestId: guestId,
       guestName: guestName,
-      bypassCooldown: bypassCooldown || _snapshot.hostPinUnlocked,
+      bypassCooldown: bypassCooldown,
     );
     if (result.accepted) {
       _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
@@ -658,6 +675,18 @@ class DualDeckOrchestrator extends ChangeNotifier {
       }
     }
     return database.getAllTracks(limit: 10000);
+  }
+
+  void setReplayCooldownMinutes(int minutes) {
+    final clamped = minutes.clamp(0, 720);
+    database.setSetting('replay_cooldown_min', clamped.toString());
+    queueEngine.setCooldownDuration(Duration(minutes: clamped));
+    _snapshot = _snapshot.copyWith(replayCooldownMinutes: clamped);
+    notifyListeners();
+  }
+
+  void clearPlayHistoryCooldowns() {
+    queueEngine.clearRecentPlays();
   }
 
   void setOnlineLyricsEnabled(bool enabled) {

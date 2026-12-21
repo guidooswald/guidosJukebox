@@ -68,6 +68,7 @@ class PlaybackSnapshot {
     this.loudnessEnhancerEnabled = false,
     this.autoDjEnabled = true,
     this.autoDjPreferredGenre,
+    this.replayCooldownMinutes = 120,
     this.onlineLyricsEnabled = true,
     this.alwaysFetchOnlineArtwork = false,
     this.strictCoverArtMatching = true,
@@ -109,6 +110,7 @@ class PlaybackSnapshot {
   final bool loudnessEnhancerEnabled;
   final bool autoDjEnabled;
   final String? autoDjPreferredGenre;
+  final int replayCooldownMinutes;
   final bool onlineLyricsEnabled;
   final bool alwaysFetchOnlineArtwork;
   final bool strictCoverArtMatching;
@@ -156,6 +158,7 @@ class PlaybackSnapshot {
     bool? autoDjEnabled,
     String? autoDjPreferredGenre,
     bool clearAutoDjPreferredGenre = false,
+    int? replayCooldownMinutes,
     bool? onlineLyricsEnabled,
     bool? alwaysFetchOnlineArtwork,
     bool? strictCoverArtMatching,
@@ -220,6 +223,8 @@ class PlaybackSnapshot {
       autoDjPreferredGenre: clearAutoDjPreferredGenre
           ? null
           : (autoDjPreferredGenre ?? this.autoDjPreferredGenre),
+      replayCooldownMinutes:
+          replayCooldownMinutes ?? this.replayCooldownMinutes,
       onlineLyricsEnabled: onlineLyricsEnabled ?? this.onlineLyricsEnabled,
       alwaysFetchOnlineArtwork:
           alwaysFetchOnlineArtwork ?? this.alwaysFetchOnlineArtwork,

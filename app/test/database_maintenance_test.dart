@@ -6,6 +6,7 @@ import 'package:guidos_jukebox/core/models/lyrics_data.dart';
 import 'package:guidos_jukebox/core/models/track.dart';
 import 'package:guidos_jukebox/core/models/track_analysis.dart';
 import 'package:guidos_jukebox/data/jukebox_database.dart';
+import 'package:guidos_jukebox/server/embedded_web_pages.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -271,6 +272,26 @@ void main() {
       expect(File(p.join(artDir.path, 't3.jpg')).existsSync(), isTrue);
       // Host settings stay intact.
       expect(db.getSetting('theme_id'), 'studio-dark');
+    });
+
+    test('getRecentPlayTimestamps and getTrackIdsWithCachedLyrics return accurate subsets', () {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final recent = db.getRecentPlayTimestamps(sinceMs: nowMs - 60000);
+      expect(recent.containsKey('t1'), isTrue);
+      expect(recent.containsKey('t2'), isFalse);
+
+      // Future cutoff excludes historical plays.
+      expect(db.getRecentPlayTimestamps(sinceMs: nowMs + 60000), isEmpty);
+
+      db.saveCachedLyrics(LyricsData.empty('t2'));
+      final withLyrics = db.getTrackIdsWithCachedLyrics(['t1', 't2', 'missing']);
+      expect(withLyrics, {'t1'});
+    });
+
+    test('Stage Web UI renders 3 upcoming lyric lines', () {
+      expect(EmbeddedWebPages.stageHtml, contains('id="lNext1"'));
+      expect(EmbeddedWebPages.stageHtml, contains('id="lNext2"'));
+      expect(EmbeddedWebPages.stageHtml, contains('id="lNext3"'));
     });
   });
 }

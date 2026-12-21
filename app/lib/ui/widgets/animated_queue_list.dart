@@ -13,6 +13,8 @@ class AnimatedQueueList extends StatefulWidget {
     required this.onToggleVote,
     required this.onRemove,
     required this.onSecondaryTap,
+    this.hasArtwork,
+    this.hasLyrics,
   });
 
   final List<QueueEntry> entries;
@@ -20,6 +22,8 @@ class AnimatedQueueList extends StatefulWidget {
   final ValueChanged<String> onToggleVote;
   final ValueChanged<String> onRemove;
   final ValueChanged<Track> onSecondaryTap;
+  final bool Function(Track track)? hasArtwork;
+  final bool Function(Track track)? hasLyrics;
 
   @override
   State<AnimatedQueueList> createState() => _AnimatedQueueListState();
@@ -123,6 +127,13 @@ class _AnimatedQueueListState extends State<AnimatedQueueList>
             final isLockedNext = index == 0 && !entry.isAutoDj;
             final isOwn = !entry.isAutoDj && entry.guestId == 'kiosk';
             final voted = entry.voterIds.contains('kiosk');
+            final showArtwork = widget.hasArtwork != null
+                ? widget.hasArtwork!(entry.track)
+                : (entry.track.artworkPath != null &&
+                    entry.track.artworkPath!.isNotEmpty);
+            final showLyrics = widget.hasLyrics != null
+                ? widget.hasLyrics!(entry.track)
+                : entry.track.hasEmbeddedLyrics;
 
             final deltaY = _pendingDeltaYById[entry.id] ?? 0.0;
             final currentOffsetY = deltaY * (1.0 - moveT);
@@ -194,15 +205,43 @@ class _AnimatedQueueListState extends State<AnimatedQueueList>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              entry.track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: pal.textPrimary,
-                                fontSize: 13.5,
-                              ),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    entry.track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: pal.textPrimary,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ),
+                                if (showArtwork) ...[
+                                  const SizedBox(width: 6),
+                                  Tooltip(
+                                    message: 'Cover art available',
+                                    child: Icon(
+                                      Icons.image_outlined,
+                                      size: 13.5,
+                                      color: pal.accent.withValues(alpha: 0.88),
+                                    ),
+                                  ),
+                                ],
+                                if (showLyrics) ...[
+                                  const SizedBox(width: 5),
+                                  Tooltip(
+                                    message: 'Lyrics available',
+                                    child: Icon(
+                                      Icons.lyrics_outlined,
+                                      size: 13.5,
+                                      color: pal.accent.withValues(alpha: 0.88),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                             const SizedBox(height: 2),
                             Text(

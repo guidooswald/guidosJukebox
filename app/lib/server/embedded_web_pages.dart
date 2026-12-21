@@ -152,6 +152,7 @@ class EmbeddedWebPages {
       position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
       background: var(--raised); border: 1px solid var(--accent); color: var(--text);
       padding: 9px 14px; border-radius: 9px; font-size: 12.5px; display: none; z-index: 40;
+      max-width: calc(100vw - 32px); text-align: center;
     }
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
@@ -315,7 +316,7 @@ class EmbeddedWebPages {
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(window._t);
-      window._t = setTimeout(() => el.style.display = 'none', 2600);
+      window._t = setTimeout(() => el.style.display = 'none', 3600);
     }
 
     document.querySelectorAll('.tab').forEach(btn => {
@@ -617,16 +618,28 @@ class EmbeddedWebPages {
       flex: 1; min-height: 0;
       display: flex; flex-direction: column; justify-content: center; align-items: center;
       text-align: center; width: 100%; max-width: 1200px; margin: 0 auto;
-      gap: clamp(10px, 1.8vh, 18px);
+      gap: clamp(6px, 1.25vh, 14px);
       overflow: hidden;
     }
-    .l-prev, .l-next {
-      font-size: clamp(17px, 2.2vw, 28px); color: #7C8490;
-      line-height: 1.3;
+    .l-prev {
+      font-size: clamp(16px, 2.0vw, 26px); color: #7C8490; opacity: 0.72;
+      line-height: 1.25;
     }
     .l-active {
-      font-size: clamp(28px, 4.2vw, 56px); font-weight: 700; color: var(--text);
-      line-height: 1.22; letter-spacing: -0.02em;
+      font-size: clamp(26px, 3.8vw, 52px); font-weight: 700; color: var(--text);
+      line-height: 1.18; letter-spacing: -0.02em;
+    }
+    .l-next {
+      font-size: clamp(16px, 2.05vw, 27px); color: #9AA2AE;
+      line-height: 1.25;
+    }
+    .l-next-2 {
+      font-size: clamp(15px, 1.8vw, 24px); color: #7C8490; opacity: 0.78;
+      line-height: 1.25;
+    }
+    .l-next-3 {
+      font-size: clamp(14px, 1.6vw, 21px); color: #676F7B; opacity: 0.56;
+      line-height: 1.25;
     }
     .bottom-dock {
       flex-shrink: 0; width: 100%;
@@ -652,43 +665,43 @@ class EmbeddedWebPages {
     }
     .upnext-wrap { width: 100%; }
     .upnext-label {
-      font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-weight: 700; letter-spacing: 0.08em; color: var(--muted);
-      margin-bottom: 8px; text-transform: uppercase;
+      margin-bottom: 10px; text-transform: uppercase;
     }
     .upnext-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: clamp(8px, 1.2vw, 14px);
+      gap: clamp(10px, 1.4vw, 18px);
       width: 100%;
     }
     .next-card {
       background: rgba(24,26,29,0.82);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
-      display: flex; align-items: center; gap: 10px; min-width: 0;
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex; align-items: center; gap: 13px; min-width: 0;
       backdrop-filter: blur(8px);
     }
     .next-card.empty { opacity: 0.45; }
     .next-num {
-      width: 26px; height: 26px; border-radius: 6px;
+      width: 32px; height: 32px; border-radius: 7px;
       background: var(--raised); border: 1px solid var(--border);
       display: flex; align-items: center; justify-content: center;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px; font-weight: 700; color: var(--accent); flex-shrink: 0;
+      font-size: 14px; font-weight: 700; color: var(--accent); flex-shrink: 0;
     }
     .next-art {
-      width: 40px; height: 40px; border-radius: 6px; object-fit: cover;
+      width: 54px; height: 54px; border-radius: 8px; object-fit: cover;
       border: 1px solid var(--border); background: var(--raised); flex-shrink: 0;
     }
     .next-info { min-width: 0; flex: 1; }
     .next-title {
-      font-size: clamp(12.5px, 1.15vw, 15px); font-weight: 700; color: var(--text);
+      font-size: clamp(15px, 1.4vw, 19px); font-weight: 700; color: var(--text);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .next-sub {
-      font-size: clamp(11px, 0.95vw, 12.5px); color: var(--muted); margin-top: 2px;
+      font-size: clamp(12.5px, 1.15vw, 15px); color: var(--muted); margin-top: 3px;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     @media (max-width: 720px) {
@@ -728,7 +741,9 @@ class EmbeddedWebPages {
     <div class="lyrics">
       <div class="l-prev" id="lPrev"></div>
       <div class="l-active" id="lActive">Waiting for music...</div>
-      <div class="l-next" id="lNext"></div>
+      <div class="l-next" id="lNext1"></div>
+      <div class="l-next-2" id="lNext2"></div>
+      <div class="l-next-3" id="lNext3"></div>
     </div>
 
     <div class="bottom-dock">
@@ -872,26 +887,45 @@ class EmbeddedWebPages {
     draw();
 
     function updateLyricsView() {
+      const lPrev = document.getElementById('lPrev');
+      const lActive = document.getElementById('lActive');
+      const lNext1 = document.getElementById('lNext1');
+      const lNext2 = document.getElementById('lNext2');
+      const lNext3 = document.getElementById('lNext3');
       if (lyrics.length > 0) {
         const effectivePos = Math.max(0, currentPosMs + lyricsOffsetMs);
         let idx = -1;
         for (let i = 0; i < lyrics.length; i++) {
           if (lyrics[i].timeMs <= effectivePos) idx = i; else break;
         }
-        document.getElementById('lPrev').textContent = idx > 0 ? lyrics[idx - 1].text : '';
-        document.getElementById('lActive').textContent = idx >= 0 ? lyrics[idx].text : (lyrics[0]?.text || '');
-        document.getElementById('lNext').textContent = idx + 1 < lyrics.length ? lyrics[idx + 1].text : '';
+        if (idx < 0) {
+          lPrev.textContent = '';
+          lActive.textContent = lyrics[0]?.text || '';
+          lNext1.textContent = lyrics[1]?.text || '';
+          lNext2.textContent = lyrics[2]?.text || '';
+          lNext3.textContent = lyrics[3]?.text || '';
+        } else {
+          lPrev.textContent = idx > 0 ? lyrics[idx - 1].text : '';
+          lActive.textContent = lyrics[idx].text;
+          lNext1.textContent = lyrics[idx + 1]?.text || '';
+          lNext2.textContent = lyrics[idx + 2]?.text || '';
+          lNext3.textContent = lyrics[idx + 3]?.text || '';
+        }
       } else if (plainLines.length > 0) {
         const idx = currentDurMs > 0
           ? Math.min(plainLines.length - 1, Math.max(0, Math.floor((currentPosMs / currentDurMs) * plainLines.length)))
           : 0;
-        document.getElementById('lPrev').textContent = idx > 0 ? plainLines[idx - 1] : '';
-        document.getElementById('lActive').textContent = plainLines[idx] || '';
-        document.getElementById('lNext').textContent = idx + 1 < plainLines.length ? plainLines[idx + 1] : '';
+        lPrev.textContent = idx > 0 ? plainLines[idx - 1] : '';
+        lActive.textContent = plainLines[idx] || '';
+        lNext1.textContent = plainLines[idx + 1] || '';
+        lNext2.textContent = plainLines[idx + 2] || '';
+        lNext3.textContent = plainLines[idx + 3] || '';
       } else {
-        document.getElementById('lPrev').textContent = '';
-        document.getElementById('lActive').textContent = currentTrack ? currentTrack.title : 'Waiting for music...';
-        document.getElementById('lNext').textContent = currentTrack ? currentTrack.artist : '';
+        lPrev.textContent = '';
+        lActive.textContent = currentTrack ? currentTrack.title : 'Waiting for music...';
+        lNext1.textContent = currentTrack ? currentTrack.artist : '';
+        lNext2.textContent = '';
+        lNext3.textContent = '';
       }
     }
 

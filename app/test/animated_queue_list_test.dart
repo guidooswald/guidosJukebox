@@ -85,4 +85,38 @@ void main() {
     );
     expect(endTransform.transform.getTranslation().y, closeTo(0, 0.01));
   });
+
+  testWidgets('AnimatedQueueList renders artwork and lyrics icons only when available',
+      (tester) async {
+    final entries = [
+      _entry('q_both', 'Has Both'),
+      _entry('q_art', 'Art Only'),
+      _entry('q_lyrics', 'Lyrics Only'),
+      _entry('q_none', 'Neither'),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: JukeboxThemes.buildThemeData(JukeboxThemes.byId('obsidian')),
+        home: Scaffold(
+          body: SizedBox(
+            width: 420,
+            height: 400,
+            child: AnimatedQueueList(
+              entries: entries,
+              canHostControl: false,
+              onToggleVote: (_) {},
+              onRemove: (_) {},
+              onSecondaryTap: (_) {},
+              hasArtwork: (t) => t.id == 't_q_both' || t.id == 't_q_art',
+              hasLyrics: (t) => t.id == 't_q_both' || t.id == 't_q_lyrics',
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byIcon(Icons.image_outlined), findsNWidgets(2));
+    expect(find.byIcon(Icons.lyrics_outlined), findsNWidgets(2));
+  });
 }

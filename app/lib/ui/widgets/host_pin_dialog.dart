@@ -27,6 +27,82 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
   final TextEditingController _pinController = TextEditingController();
   String? _pinError;
 
+  String _formatCooldownLabel(int minutes) {
+    if (minutes <= 0) return 'Off';
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    if (h > 0 && m > 0) return '${h}h ${m}m';
+    if (h > 0) return '${h}h';
+    return '${m}m';
+  }
+
+  Widget _buildReplayCooldownSetting(JukeboxPalette p, int cooldownMinutes) {
+    final sliderVal = cooldownMinutes.clamp(0, 360).toDouble();
+    const presets = [0, 30, 60, 120, 240, 360];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Block Recently Played Songs',
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              Text(
+                _formatCooldownLabel(cooldownMinutes),
+                style: TextStyle(
+                  color: cooldownMinutes > 0 ? p.accent : p.textMuted,
+                  fontFamily: 'monospace',
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Block guests and kiosk from re-adding songs until the cooldown timer expires',
+            style: TextStyle(color: p.textSecondary, fontSize: 12),
+          ),
+          Slider(
+            value: sliderVal,
+            min: 0,
+            max: 360,
+            divisions: 24,
+            label: _formatCooldownLabel(cooldownMinutes),
+            onChanged: (v) =>
+                widget.orchestrator.setReplayCooldownMinutes(v.round()),
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final preset in presets)
+                ChoiceChip(
+                  label: Text(
+                    _formatCooldownLabel(preset),
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  selected: cooldownMinutes == preset,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) =>
+                      widget.orchestrator.setReplayCooldownMinutes(preset),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildAutoDjGenreSelector(JukeboxPalette p, String? preferredGenre) {
     final genreCounts = widget.database.getGenreCounts();
     String? matchedValue;
@@ -246,6 +322,7 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       onChanged: widget.orchestrator.setAutoDjEnabled,
                     ),
                     _buildAutoDjGenreSelector(p, snap.autoDjPreferredGenre),
+                    _buildReplayCooldownSetting(p, snap.replayCooldownMinutes),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Online Lyrics & Cover Art'),

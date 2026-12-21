@@ -27,6 +27,7 @@ import '../widgets/smart_marquee_text.dart';
 import '../widgets/song_mix_timeline.dart';
 import '../widgets/track_metadata_dialog.dart';
 import '../widgets/version_cpu_pill.dart';
+import '../widgets/visualizer_header_bar.dart';
 
 /// Main Jukebox Shell: Split Kiosk View + Party Stage Fullscreen Mode.
 class JukeboxShell extends StatefulWidget {
@@ -269,17 +270,41 @@ class _JukeboxShellState extends State<JukeboxShell> {
       guestName: 'Kiosk',
     );
     if (!res.accepted && res.rejectionReason != null) {
-      _showToast(res.rejectionReason!);
+      _showToast(
+        res.rejectionReason!,
+        duration: const Duration(milliseconds: 3500),
+      );
     } else {
       _showToast(res.infoMessage ?? 'Queued "${track.title}"');
     }
   }
 
-  void _showToast(String msg) {
+  void _showToast(
+    String msg, {
+    Duration duration = const Duration(seconds: 2),
+  }) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+      SnackBar(content: Text(msg), duration: duration),
     );
+  }
+
+  bool _trackHasArtwork(Track track) {
+    final art = track.artworkPath;
+    return art != null && art.isNotEmpty && File(art).existsSync();
+  }
+
+  bool _trackHasLyrics(Track track, Set<String> cachedLyricsIds) {
+    if (track.hasEmbeddedLyrics) return true;
+    if (cachedLyricsIds.contains(track.id)) return true;
+    final dir = p.dirname(track.filePath);
+    final base = p.basenameWithoutExtension(track.filePath);
+    for (final ext in const ['.lrc', '.txt']) {
+      if (File(p.join(dir, '$base$ext')).existsSync()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   String _formatDuration(int ms) {
@@ -1123,6 +1148,9 @@ class _JukeboxShellState extends State<JukeboxShell> {
       );
     }
 
+    final cachedLyricsIds = widget.database.getTrackIdsWithCachedLyrics(
+      snap.queue.map((e) => e.track.id),
+    );
     return AnimatedQueueList(
       entries: snap.queue,
       canHostControl: snap.canHostControl,
@@ -1132,6 +1160,8 @@ class _JukeboxShellState extends State<JukeboxShell> {
       ),
       onRemove: widget.orchestrator.removeQueueEntry,
       onSecondaryTap: _showTrackMetadata,
+      hasArtwork: _trackHasArtwork,
+      hasLyrics: (track) => _trackHasLyrics(track, cachedLyricsIds),
     );
   }
 
@@ -1935,99 +1965,18 @@ class _JukeboxShellState extends State<JukeboxShell> {
     bool showLyrics = true,
     bool autoHiddenNoLyrics = false,
   }) {
-    return Row(
-      children: [
-        if (!compact) ...[
-          Text(
-            'AUDIO VISUALIZER',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.7,
-              color: pal.textMuted,
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-        const Spacer(),
-        if (autoHiddenNoLyrics) ...[
-          if (snap.currentTrack != null) ...[
-            OutlinedButton.icon(
-              onPressed: () =>
-                  _openLyricsSearch(snap.currentTrack!, snap.durationMs),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                minimumSize: const Size(0, 30),
-                visualDensity: VisualDensity.compact,
-              ),
-              icon: const Icon(Icons.lyrics_outlined, size: 14),
-              label: const Text(
-                'Search Lyrics',
-                style: TextStyle(fontSize: 11),
-              ),
-            ),
-            const SizedBox(width: 6),
-          ],
-          _pill(pal, 'No Lyrics'),
-        ] else ...[
-          if (!showLyrics && snap.currentTrack != null) ...[
-            OutlinedButton.icon(
-              onPressed: () =>
-                  _openLyricsSearch(snap.currentTrack!, snap.durationMs),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                minimumSize: const Size(0, 30),
-                visualDensity: VisualDensity.compact,
-              ),
-              icon: const Icon(Icons.lyrics_outlined, size: 14),
-              label: const Text(
-                'Search Lyrics',
-                style: TextStyle(fontSize: 11),
-              ),
-            ),
-            const SizedBox(width: 6),
-          ],
-          OutlinedButton.icon(
-            onPressed: () => setState(() => _userHidLyrics = !_userHidLyrics),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              minimumSize: const Size(0, 30),
-              visualDensity: VisualDensity.compact,
-            ),
-            icon: Icon(
-              showLyrics
-                  ? Icons.subtitles_off_outlined
-                  : Icons.subtitles_outlined,
-              size: 14,
-            ),
-            label: Text(
-              showLyrics ? 'Hide Lyrics' : 'Show Lyrics',
-              style: const TextStyle(fontSize: 11),
-            ),
-          ),
-        ],
-        const SizedBox(width: 8),
-        SegmentedButton<VisualizerPreset>(
-          showSelectedIcon: false,
-          style: const ButtonStyle(
-            visualDensity: VisualDensity.compact,
-          ),
-          segments: VisualizerPreset.values
-              .map(
-                (p) => ButtonSegment<VisualizerPreset>(
-                  value: p,
-                  label: Text(
-                    p.label,
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ),
-              )
-              .toList(),
-          selected: {snap.activePreset},
-          onSelectionChanged: (set) =>
-              widget.orchestrator.setVisualizerPreset(set.first),
-        ),
-      ],
+    final track = snap.currentTrack;
+    return VisualizerHeaderBar(
+      activePreset: snap.activePreset,
+      onSelectPreset: widget.orchestrator.setVisualizerPreset,
+      onToggleLyrics: () => setState(() => _userHidLyrics = !_userHidLyrics),
+      onSearchLyrics: track != null
+          ? () => _openLyricsSearch(track, snap.durationMs)
+          : null,
+      compact: compact,
+      showLyrics: showLyrics,
+      autoHiddenNoLyrics: autoHiddenNoLyrics,
+      hasCurrentTrack: track != null,
     );
   }
 
@@ -2084,6 +2033,13 @@ class _JukeboxShellState extends State<JukeboxShell> {
     Track? nextTrack, {
     required double height,
   }) {
+    final nextHasArt = nextTrack != null && _trackHasArtwork(nextTrack);
+    final nextHasLyrics = nextTrack != null &&
+        _trackHasLyrics(
+          nextTrack,
+          widget.database.getTrackIdsWithCachedLyrics([nextTrack.id]),
+        );
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onSecondaryTap:
@@ -2117,6 +2073,26 @@ class _JukeboxShellState extends State<JukeboxShell> {
                     ),
                   ),
                 ),
+                if (nextHasArt)
+                  Tooltip(
+                    message: 'Cover art available',
+                    child: Icon(
+                      Icons.image_outlined,
+                      size: 13,
+                      color: pal.accent.withValues(alpha: 0.88),
+                    ),
+                  ),
+                if (nextHasLyrics) ...[
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: 'Lyrics available',
+                    child: Icon(
+                      Icons.lyrics_outlined,
+                      size: 13,
+                      color: pal.accent.withValues(alpha: 0.88),
+                    ),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 8),

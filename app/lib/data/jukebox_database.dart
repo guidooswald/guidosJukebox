@@ -599,6 +599,46 @@ class JukeboxDatabase {
     );
   }
 
+  /// Returns the most recent play timestamp (`started_at_ms`) per track since [sinceMs].
+  Map<String, int> getRecentPlayTimestamps({required int sinceMs}) {
+    final rows = _db.select(
+      '''
+      SELECT track_id, MAX(started_at_ms) AS last_ms
+      FROM play_history
+      WHERE started_at_ms >= ?
+      GROUP BY track_id;
+      ''',
+      [sinceMs],
+    );
+    final result = <String, int>{};
+    for (final row in rows) {
+      final id = row['track_id'] as String?;
+      final lastMs = row['last_ms'] as int?;
+      if (id != null && lastMs != null) {
+        result[id] = lastMs;
+      }
+    }
+    return result;
+  }
+
+  /// Returns the subset of [trackIds] that have non-empty cached lyrics in `lyrics_cache`.
+  Set<String> getTrackIdsWithCachedLyrics(Iterable<String> trackIds) {
+    final unique = trackIds.where((id) => id.isNotEmpty).toSet().toList();
+    if (unique.isEmpty) return const <String>{};
+    final placeholders = List<String>.filled(unique.length, '?').join(', ');
+    final rows = _db.select(
+      '''
+      SELECT track_id
+      FROM lyrics_cache
+      WHERE track_id IN ($placeholders)
+        AND source != 'none'
+        AND (TRIM(plain_text) != '' OR (lines_json != '[]' AND TRIM(lines_json) != ''));
+      ''',
+      unique,
+    );
+    return rows.map((r) => r['track_id'] as String).toSet();
+  }
+
   void recordPlayHistory({
     required String trackId,
     required String guestName,

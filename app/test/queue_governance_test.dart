@@ -261,5 +261,79 @@ void main() {
       expect(synced['t4'], 'Alicia');
       expect(synced['t2'], 'Bob');
     });
+
+    test('defaults replay cooldown to 2h, supports runtime updates, seeding, and timer formatting', () {
+      final engine = QueueGovernanceEngine();
+      expect(engine.cooldownDuration, const Duration(hours: 2));
+
+      expect(
+        QueueGovernanceEngine.formatCooldownRemaining(
+          const Duration(hours: 1, minutes: 58, seconds: 20).inMilliseconds,
+        ),
+        '1h 59m',
+      );
+      expect(
+        QueueGovernanceEngine.formatCooldownRemaining(
+          const Duration(hours: 2).inMilliseconds,
+        ),
+        '2h',
+      );
+      expect(
+        QueueGovernanceEngine.formatCooldownRemaining(
+          const Duration(minutes: 44, seconds: 5).inMilliseconds,
+        ),
+        '45m',
+      );
+      expect(
+        QueueGovernanceEngine.formatCooldownRemaining(
+          const Duration(seconds: 30).inMilliseconds,
+        ),
+        '30s',
+      );
+
+      final track = _track('t_cool', 'Cool Song');
+      engine.seedRecentPlays({'t_cool': 1000});
+
+      final blocked = engine.enqueue(
+        track: track,
+        guestId: 'bob',
+        guestName: 'Bob',
+        nowMs: 1000 + const Duration(minutes: 1, seconds: 20).inMilliseconds,
+      );
+      expect(blocked.accepted, isFalse);
+      expect(blocked.rejectionReason, contains('Cool Song'));
+      expect(blocked.rejectionReason, contains('1h 59m'));
+
+      // Shortening cooldown to 30m unblocks a track played 45m ago.
+      engine.setCooldownDuration(const Duration(minutes: 30));
+      final allowedAfterShorten = engine.enqueue(
+        track: track,
+        guestId: 'bob',
+        guestName: 'Bob',
+        nowMs: 1000 + const Duration(minutes: 45).inMilliseconds,
+      );
+      expect(allowedAfterShorten.accepted, isTrue);
+
+      // Disabling cooldown (Duration.zero) allows immediate re-enqueue.
+      engine.popNext(library: [track], autoDjEnabled: false, nowMs: 10000);
+      engine.setCooldownDuration(Duration.zero);
+      final allowedWhenOff = engine.enqueue(
+        track: track,
+        guestId: 'alice',
+        guestName: 'Alice',
+        nowMs: 10500,
+      );
+      expect(allowedWhenOff.accepted, isTrue);
+
+      // Clearing recent plays immediately unblocks under an active cooldown.
+      engine.popNext(library: [track], autoDjEnabled: false, nowMs: 20000);
+      engine.setCooldownDuration(const Duration(hours: 2));
+      expect(
+        engine.cooldownRejectionMessage(track, nowMs: 21000),
+        isNotNull,
+      );
+      engine.clearRecentPlays();
+      expect(engine.cooldownRejectionMessage(track, nowMs: 21000), isNull);
+    });
   });
 }

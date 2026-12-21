@@ -167,6 +167,7 @@ class _DatabaseMaintenanceDialogState extends State<DatabaseMaintenanceDialog> {
   void _clearPlayHistory() {
     if (_busy) return;
     final count = widget.database.clearPlayHistory();
+    widget.orchestrator.clearPlayHistoryCooldowns();
     _setStatus('Cleared $count play history record(s).');
   }
 

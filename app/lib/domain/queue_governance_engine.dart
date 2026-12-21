@@ -39,17 +39,78 @@ class EnqueueResult {
 /// Implements ADR-006: Fair Round-Robin per guest, upvote priority, duplicate cooldown, and Auto-DJ fallback.
 class QueueGovernanceEngine {
   QueueGovernanceEngine({
-    this.cooldownDuration = const Duration(minutes: 45),
+    Duration cooldownDuration = const Duration(hours: 2),
     Random? random,
-  }) : _random = random ?? Random();
+  })  : _cooldownDuration =
+            cooldownDuration.isNegative ? Duration.zero : cooldownDuration,
+        _random = random ?? Random();
 
-  final Duration cooldownDuration;
+  Duration _cooldownDuration;
   final Random _random;
 
   final List<QueueEntry> _entries = [];
   final Map<String, int> _recentPlayedAtMs = {};
   int _currentRound = 1;
   int _idCounter = 1;
+
+  Duration get cooldownDuration => _cooldownDuration;
+
+  /// Updates the recently-played block duration (zero disables blocking).
+  void setCooldownDuration(Duration value) {
+    _cooldownDuration = value.isNegative ? Duration.zero : value;
+  }
+
+  /// Merges historical play timestamps (keeping the newest timestamp per track).
+  void seedRecentPlays(Map<String, int> playedAtMs) {
+    for (final entry in playedAtMs.entries) {
+      final prev = _recentPlayedAtMs[entry.key];
+      if (prev == null || entry.value > prev) {
+        _recentPlayedAtMs[entry.key] = entry.value;
+      }
+    }
+  }
+
+  /// Clears only the recently-played cooldown history without touching the queue.
+  void clearRecentPlays() {
+    _recentPlayedAtMs.clear();
+  }
+
+  /// Returns remaining cooldown in milliseconds for [trackId], or `null` if eligible to queue.
+  int? remainingCooldownMs(String trackId, {int? nowMs}) {
+    if (_cooldownDuration <= Duration.zero) return null;
+    final lastPlayed = _recentPlayedAtMs[trackId];
+    if (lastPlayed == null) return null;
+    final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final elapsed = timestamp - lastPlayed;
+    final remaining = _cooldownDuration.inMilliseconds - elapsed;
+    return remaining > 0 ? remaining : null;
+  }
+
+  /// Formats a remaining cooldown duration cleanly (e.g. `1h 59m`, `2h`, `45m`, `30s`).
+  static String formatCooldownRemaining(int remainingMs) {
+    final clamped = max(0, remainingMs);
+    final totalSeconds = (clamped / 1000).ceil();
+    if (totalSeconds < 60) {
+      return '${totalSeconds}s';
+    }
+    final totalMins = (clamped / 60000).ceil();
+    final hours = totalMins ~/ 60;
+    final mins = totalMins % 60;
+    if (hours > 0 && mins > 0) {
+      return '${hours}h ${mins}m';
+    }
+    if (hours > 0) {
+      return '${hours}h';
+    }
+    return '${mins}m';
+  }
+
+  /// Returns a user-facing rejection message if [track] is still on replay cooldown.
+  String? cooldownRejectionMessage(Track track, {int? nowMs}) {
+    final remMs = remainingCooldownMs(track.id, nowMs: nowMs);
+    if (remMs == null) return null;
+    return '"${track.title}" was already played recently — available again in ${formatCooldownRemaining(remMs)}.';
+  }
 
   List<QueueEntry> get entries => List.unmodifiable(_entries);
   int get currentRound => _currentRound;
@@ -103,15 +164,10 @@ class QueueGovernanceEngine {
       );
     }
 
-    final lastPlayed = _recentPlayedAtMs[track.id];
-    if (lastPlayed != null && !bypassCooldown) {
-      final elapsed = timestamp - lastPlayed;
-      if (elapsed < cooldownDuration.inMilliseconds) {
-        final minsLeft =
-            ((cooldownDuration.inMilliseconds - elapsed) / 60000).ceil();
-        return EnqueueResult.rejected(
-          '"${track.title}" was played recently (cooldown: ${minsLeft}m left).',
-        );
+    if (!bypassCooldown) {
+      final cooldownMsg = cooldownRejectionMessage(track, nowMs: timestamp);
+      if (cooldownMsg != null) {
+        return EnqueueResult.rejected(cooldownMsg);
       }
     }
 
@@ -255,9 +311,10 @@ class QueueGovernanceEngine {
 
     final candidates = sourcePool.where((t) {
       if (t.id == excludeTrackId) return false;
+      if (_cooldownDuration <= Duration.zero) return true;
       final last = _recentPlayedAtMs[t.id];
       if (last == null) return true;
-      return timestamp - last >= cooldownDuration.inMilliseconds;
+      return timestamp - last >= _cooldownDuration.inMilliseconds;
     }).toList();
 
     final pool = candidates.isNotEmpty
