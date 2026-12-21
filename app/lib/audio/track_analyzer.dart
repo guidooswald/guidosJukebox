@@ -35,6 +35,19 @@ class TrackAnalyzer {
   final LinkedHashMap<String, TrackAnalysis> _memoryCache =
       LinkedHashMap<String, TrackAnalysis>();
   final Map<String, Future<TrackAnalysis?>> _inFlight = {};
+  Future<void> _serialQueue = Future<void>.value();
+
+  Future<T> _enqueueSerial<T>(Future<T> Function() task) {
+    final completer = Completer<T>();
+    _serialQueue = _serialQueue.then((_) async {
+      try {
+        completer.complete(await task());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   Future<TrackAnalysis?> analyzeTrack(
     Track track, {
@@ -47,12 +60,20 @@ class TrackAnalyzer {
       return cachedMem;
     }
 
+    final cachedDb = database.getTrackAnalysis(track.id, track.fileMtimeMs);
+    if (cachedDb != null) {
+      _putMemoryCache(track.id, cachedDb);
+      return cachedDb;
+    }
+
     final existingFuture = _inFlight[track.id];
     if (existingFuture != null) {
       return existingFuture;
     }
 
-    final future = _runAnalysis(track, knownDurationMs: knownDurationMs);
+    final future = _enqueueSerial(
+      () => _runAnalysis(track, knownDurationMs: knownDurationMs),
+    );
     _inFlight[track.id] = future;
     try {
       final result = await future;
@@ -89,6 +110,8 @@ class TrackAnalyzer {
         [
           '-v',
           'error',
+          '-threads',
+          '1',
           '-i',
           track.filePath,
           '-ac',

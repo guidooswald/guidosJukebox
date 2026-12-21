@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +7,36 @@ import 'package:path/path.dart' as p;
 
 import '../core/models/track.dart';
 import '../data/jukebox_database.dart';
+
+/// A single online cover art candidate for manual selection.
+class ArtworkCandidate {
+  const ArtworkCandidate({
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.previewUrl,
+    required this.fullUrl,
+    required this.source,
+  });
+
+  final String title;
+  final String artist;
+  final String album;
+  final String previewUrl;
+  final String fullUrl;
+  final String source;
+}
+
+/// Result of a manual cover art search with either candidates or an error message.
+class ArtworkSearchResult {
+  const ArtworkSearchResult({
+    this.candidates = const [],
+    this.error,
+  });
+
+  final List<ArtworkCandidate> candidates;
+  final String? error;
+}
 
 /// Fetches and caches album cover art locally (either as fallback or overriding embedded art),
 /// with optional strict artist/track/album matching to avoid wrong covers.
@@ -66,6 +97,12 @@ class ArtworkResolver {
     'and',
     'of',
   };
+
+  /// Returns true when [path] points to a manually chosen online cover (`*_manual_*`).
+  static bool isManualArtworkPath(String? path) =>
+      path != null &&
+      path.isNotEmpty &&
+      p.basenameWithoutExtension(path).contains('_manual_');
 
   /// Returns true when [path] points to a strictly matched online cover (`*_online_strict.*`).
   static bool isStrictOnlineArtworkPath(String? path) =>
@@ -199,6 +236,9 @@ class ArtworkResolver {
         rawExistingPath.isNotEmpty &&
         File(rawExistingPath).existsSync();
     final existingPath = hasExistingFile ? rawExistingPath : null;
+    if (existingPath != null && isManualArtworkPath(existingPath)) {
+      return existingPath;
+    }
     final embeddedPath = _findEmbeddedArtworkFile(track.id);
 
     // If strict matching is enabled and the current cover is an older fuzzy online cover,
@@ -519,6 +559,248 @@ class ArtworkResolver {
       return file.path;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Searches iTunes and Cover Art Archive interactively using editable fields,
+  /// returning unique candidates or user-facing error details.
+  Future<ArtworkSearchResult> searchOnlineCandidates({
+    required String artist,
+    required String title,
+    String album = '',
+  }) async {
+    final cleanArtist = artist.trim();
+    final cleanTitle = title.trim();
+    final cleanAlbum = album.trim();
+
+    if (cleanArtist.isEmpty && cleanTitle.isEmpty && cleanAlbum.isEmpty) {
+      return const ArtworkSearchResult(
+        error: 'Enter at least an artist, title, or album to search.',
+      );
+    }
+
+    final candidates = <ArtworkCandidate>[];
+    final seenFullUrls = <String>{};
+    final errors = <String>[];
+
+    void addCandidate(ArtworkCandidate c) {
+      if (c.fullUrl.isEmpty || !seenFullUrls.add(c.fullUrl)) return;
+      candidates.add(c);
+    }
+
+    Future<void> queryItunes(String term, String entity, int limit) async {
+      final uri = Uri.https('itunes.apple.com', '/search', {
+        'term': term,
+        'entity': entity,
+        'limit': limit.toString(),
+      });
+      try {
+        final resp = await _http
+            .get(uri, headers: _headers)
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) {
+          errors.add('iTunes search failed (HTTP ${resp.statusCode}).');
+          return;
+        }
+        final decoded = jsonDecode(resp.body);
+        if (decoded is! Map<String, dynamic>) {
+          errors.add('Unexpected response format from iTunes.');
+          return;
+        }
+        final results = (decoded['results'] as List<dynamic>?) ?? const [];
+        for (final raw in results) {
+          if (raw is! Map<String, dynamic>) continue;
+          final artUrl = (raw['artworkUrl100'] as String?) ??
+              (raw['artworkUrl60'] as String?);
+          if (artUrl == null || artUrl.isEmpty) continue;
+          final fullUrl = artUrl
+              .replaceAll('100x100bb', '600x600bb')
+              .replaceAll('60x60bb', '600x600bb');
+          final previewUrl = artUrl
+              .replaceAll('100x100bb', '300x300bb')
+              .replaceAll('60x60bb', '300x300bb');
+          addCandidate(
+            ArtworkCandidate(
+              title: (raw['trackName'] as String?)?.trim() ??
+                  (raw['collectionName'] as String?)?.trim() ??
+                  cleanTitle,
+              artist: (raw['artistName'] as String?)?.trim() ?? cleanArtist,
+              album: (raw['collectionName'] as String?)?.trim() ?? '',
+              previewUrl: previewUrl,
+              fullUrl: fullUrl,
+              source: 'iTunes',
+            ),
+          );
+        }
+      } on TimeoutException {
+        errors.add('iTunes search timed out. Check your internet connection.');
+      } on SocketException catch (e) {
+        errors.add('Network error reaching iTunes: ${e.message}');
+      } on http.ClientException catch (e) {
+        errors.add('Network error reaching iTunes: ${e.message}');
+      } catch (e) {
+        errors.add('iTunes search error: $e');
+      }
+    }
+
+    final primaryTerm = '$cleanArtist $cleanTitle'.trim();
+    if (primaryTerm.isNotEmpty) {
+      await queryItunes(primaryTerm, 'song', 12);
+    }
+    if (cleanAlbum.isNotEmpty) {
+      final albumTerm = '$cleanArtist $cleanAlbum'.trim();
+      await queryItunes(albumTerm, 'album', 6);
+    }
+
+    if (candidates.length < 4) {
+      final parts = <String>[
+        if (cleanTitle.isNotEmpty) 'recording:"$cleanTitle"',
+        if (cleanArtist.isNotEmpty) 'artist:"$cleanArtist"',
+        if (cleanAlbum.isNotEmpty) 'release:"$cleanAlbum"',
+      ];
+      if (parts.isNotEmpty) {
+        final mbUri = Uri.https('musicbrainz.org', '/ws/2/recording/', {
+          'query': parts.join(' AND '),
+          'fmt': 'json',
+          'limit': '6',
+        });
+        try {
+          final resp = await _http
+              .get(mbUri, headers: _headers)
+              .timeout(const Duration(seconds: 8));
+          if (resp.statusCode != 200) {
+            errors.add('MusicBrainz search failed (HTTP ${resp.statusCode}).');
+          } else {
+            final data = jsonDecode(resp.body) as Map<String, dynamic>;
+            final recordings =
+                (data['recordings'] as List<dynamic>?) ?? const [];
+            for (final recRaw in recordings) {
+              if (recRaw is! Map<String, dynamic>) continue;
+              final recTitle = (recRaw['title'] as String?)?.trim() ?? '';
+              final artistCredits =
+                  (recRaw['artist-credit'] as List<dynamic>?) ?? const [];
+              final candArtist = artistCredits
+                  .map(
+                    (c) => (c is Map<String, dynamic>)
+                        ? (c['name'] as String? ?? '')
+                        : '',
+                  )
+                  .where((s) => s.isNotEmpty)
+                  .join(' ');
+              final releases =
+                  (recRaw['releases'] as List<dynamic>?) ?? const [];
+              for (final relRaw in releases.take(2)) {
+                if (relRaw is! Map<String, dynamic>) continue;
+                final relId = relRaw['id'] as String?;
+                if (relId == null || relId.isEmpty) continue;
+                final relTitle = (relRaw['title'] as String?)?.trim() ?? '';
+                addCandidate(
+                  ArtworkCandidate(
+                    title: recTitle.isNotEmpty ? recTitle : relTitle,
+                    artist: candArtist.isNotEmpty ? candArtist : cleanArtist,
+                    album: relTitle,
+                    previewUrl:
+                        'https://coverartarchive.org/release/$relId/front-250',
+                    fullUrl:
+                        'https://coverartarchive.org/release/$relId/front-500',
+                    source: 'Cover Art Archive',
+                  ),
+                );
+              }
+            }
+          }
+        } on TimeoutException {
+          errors.add('MusicBrainz search timed out.');
+        } on SocketException catch (e) {
+          errors.add('Network error reaching MusicBrainz: ${e.message}');
+        } on http.ClientException catch (e) {
+          errors.add('Network error reaching MusicBrainz: ${e.message}');
+        } catch (e) {
+          errors.add('MusicBrainz search error: $e');
+        }
+      }
+    }
+
+    if (candidates.isNotEmpty) {
+      return ArtworkSearchResult(candidates: candidates);
+    }
+    if (errors.isNotEmpty) {
+      return ArtworkSearchResult(error: errors.join('\n'));
+    }
+    final queryLabel = '$cleanArtist $cleanTitle $cleanAlbum'.trim();
+    return ArtworkSearchResult(
+      error:
+          'No cover art found for "$queryLabel". Try simplifying the search terms.',
+    );
+  }
+
+  /// Downloads [candidate.fullUrl], caches it as `${trackId}_manual_<ts>`,
+  /// removes older manual covers for the track, and persists the path in SQLite.
+  Future<({String? path, String? error})> downloadAndApplyCandidate({
+    required String trackId,
+    required ArtworkCandidate candidate,
+  }) async {
+    try {
+      if (!artworkDirectory.existsSync()) {
+        artworkDirectory.createSync(recursive: true);
+      }
+      final resp = await _http
+          .get(Uri.parse(candidate.fullUrl), headers: _headers)
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode != 200) {
+        return (
+          path: null,
+          error:
+              'Failed to download cover art from ${candidate.source} (HTTP ${resp.statusCode}).',
+        );
+      }
+      if (resp.bodyBytes.length < 500) {
+        return (
+          path: null,
+          error:
+              'Downloaded image from ${candidate.source} was empty or invalid.',
+        );
+      }
+
+      // Clean up prior manual covers for this track.
+      try {
+        for (final entity in artworkDirectory.listSync()) {
+          if (entity is File &&
+              p.basename(entity.path).startsWith('${trackId}_manual_')) {
+            entity.deleteSync();
+          }
+        }
+      } catch (_) {}
+
+      final contentType = (resp.headers['content-type'] ?? '').toLowerCase();
+      final ext = contentType.contains('png') ? '.png' : '.jpg';
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final file =
+          File(p.join(artworkDirectory.path, '${trackId}_manual_$ts$ext'));
+      await file.writeAsBytes(resp.bodyBytes, flush: true);
+      database.updateTrackArtwork(trackId, file.path);
+      return (path: file.path, error: null);
+    } on TimeoutException {
+      return (
+        path: null,
+        error:
+            'Timed out downloading cover art from ${candidate.source}. Try another cover or check your connection.',
+      );
+    } on SocketException catch (e) {
+      return (
+        path: null,
+        error: 'Network error downloading cover art: ${e.message}',
+      );
+    } on http.ClientException catch (e) {
+      return (
+        path: null,
+        error: 'Network error downloading cover art: ${e.message}',
+      );
+    } catch (e) {
+      return (
+        path: null,
+        error: 'Failed to save cover art: $e',
+      );
     }
   }
 }

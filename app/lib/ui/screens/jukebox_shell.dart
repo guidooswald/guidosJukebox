@@ -21,10 +21,12 @@ import '../widgets/animated_queue_list.dart';
 import '../widgets/audio_visualizer.dart';
 import '../widgets/host_pin_dialog.dart';
 import '../widgets/lyrics_panel.dart';
+import '../widgets/lyrics_search_dialog.dart';
 import '../widgets/qr_join_dialog.dart';
 import '../widgets/smart_marquee_text.dart';
 import '../widgets/song_mix_timeline.dart';
 import '../widgets/track_metadata_dialog.dart';
+import '../widgets/version_cpu_pill.dart';
 
 /// Main Jukebox Shell: Split Kiosk View + Party Stage Fullscreen Mode.
 class JukeboxShell extends StatefulWidget {
@@ -94,6 +96,25 @@ class _JukeboxShellState extends State<JukeboxShell> {
       builder: (_) => TrackMetadataDialog(
         track: track,
         database: widget.database,
+        orchestrator: widget.orchestrator,
+      ),
+    );
+  }
+
+  void _openLyricsSearch(Track track, int durationMs) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => LyricsSearchDialog(
+        track: track,
+        lyricsResolver: widget.orchestrator.lyricsResolver,
+        trackDurationMs: durationMs,
+        onApplyLyrics: (lyrics) {
+          widget.orchestrator.applyManualLyrics(track.id, lyrics);
+          if (mounted) {
+            setState(() => _userHidLyrics = false);
+            _showToast('Updated lyrics for "${track.title}"');
+          }
+        },
       ),
     );
   }
@@ -382,30 +403,8 @@ class _JukeboxShellState extends State<JukeboxShell> {
               ),
             ),
             const SizedBox(width: 8),
-            MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                onTap: () => WindowControls.openUrl(AppInfo.githubRepoUrl),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: pal.raised,
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(color: pal.border),
-                  ),
-                  child: Text(
-                    AppInfo.displayVersion,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontFamily: 'monospace',
-                      color: pal.textMuted,
-                    ),
-                  ),
-                ),
-              ),
+            VersionCpuPill(
+              onTap: () => WindowControls.openUrl(AppInfo.githubRepoUrl),
             ),
             const Spacer(),
           OutlinedButton.icon(
@@ -883,6 +882,25 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   ),
                 ),
                 const Spacer(),
+                if (track != null) ...[
+                  OutlinedButton.icon(
+                    onPressed: () => _openLyricsSearch(track, snap.durationMs),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 3,
+                      ),
+                      minimumSize: const Size(0, 26),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.search, size: 13),
+                    label: const Text(
+                      'Search Lyrics',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 if (snap.currentLyrics != null)
                   _pill(
                     pal,
@@ -1928,9 +1946,43 @@ class _JukeboxShellState extends State<JukeboxShell> {
           const SizedBox(width: 8),
         ],
         const Spacer(),
-        if (autoHiddenNoLyrics)
-          _pill(pal, 'No Lyrics')
-        else
+        if (autoHiddenNoLyrics) ...[
+          if (snap.currentTrack != null) ...[
+            OutlinedButton.icon(
+              onPressed: () =>
+                  _openLyricsSearch(snap.currentTrack!, snap.durationMs),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                minimumSize: const Size(0, 30),
+                visualDensity: VisualDensity.compact,
+              ),
+              icon: const Icon(Icons.lyrics_outlined, size: 14),
+              label: const Text(
+                'Search Lyrics',
+                style: TextStyle(fontSize: 11),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
+          _pill(pal, 'No Lyrics'),
+        ] else ...[
+          if (!showLyrics && snap.currentTrack != null) ...[
+            OutlinedButton.icon(
+              onPressed: () =>
+                  _openLyricsSearch(snap.currentTrack!, snap.durationMs),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                minimumSize: const Size(0, 30),
+                visualDensity: VisualDensity.compact,
+              ),
+              icon: const Icon(Icons.lyrics_outlined, size: 14),
+              label: const Text(
+                'Search Lyrics',
+                style: TextStyle(fontSize: 11),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
           OutlinedButton.icon(
             onPressed: () => setState(() => _userHidLyrics = !_userHidLyrics),
             style: OutlinedButton.styleFrom(
@@ -1949,6 +2001,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
               style: const TextStyle(fontSize: 11),
             ),
           ),
+        ],
         const SizedBox(width: 8),
         SegmentedButton<VisualizerPreset>(
           showSelectedIcon: false,

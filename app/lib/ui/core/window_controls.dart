@@ -75,6 +75,17 @@ class WindowControls {
     }
   }
 
+  static Future<double?> getSystemCpuUsage() async {
+    if (!isSupported) return null;
+    try {
+      final res = await _channel.invokeMethod<double>('getSystemCpuUsage');
+      if (res == null || res.isNaN) return null;
+      return res.clamp(0.0, 1.0);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Opens the platform file manager with [filePath] selected when supported.
   static Future<bool> revealInExplorer(String filePath) async {
     try {

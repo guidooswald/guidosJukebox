@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,6 +9,42 @@ import '../core/models/lyrics_data.dart';
 import '../core/models/track.dart';
 import '../data/jukebox_database.dart';
 import 'lrc_parser.dart';
+
+/// A single LRCLIB search candidate returned for manual lyrics selection.
+class LyricsCandidate {
+  const LyricsCandidate({
+    required this.id,
+    required this.trackName,
+    required this.artistName,
+    required this.albumName,
+    required this.durationSec,
+    required this.syncedLyrics,
+    required this.plainLyrics,
+  });
+
+  final int id;
+  final String trackName;
+  final String artistName;
+  final String albumName;
+  final double? durationSec;
+  final String syncedLyrics;
+  final String plainLyrics;
+
+  bool get hasSynced => syncedLyrics.trim().isNotEmpty;
+  bool get hasPlain => plainLyrics.trim().isNotEmpty;
+  bool get hasAnyLyrics => hasSynced || hasPlain;
+}
+
+/// Result of a manual LRCLIB search with either candidates or a user-facing error message.
+class LyricsSearchResult {
+  const LyricsSearchResult({
+    this.candidates = const [],
+    this.error,
+  });
+
+  final List<LyricsCandidate> candidates;
+  final String? error;
+}
 
 /// Hybrid Lyrics Pipeline (ADR-008):
 /// SQLite Cache -> Embedded Tags -> Local .lrc Sidecar -> LRCLIB API (duration-matched) -> Local Cache.
@@ -377,5 +414,138 @@ class LyricsResolver {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Searches LRCLIB interactively using editable [title], [artist], and [album] inputs,
+  /// returning sorted candidates (synced first) or a descriptive error message.
+  Future<LyricsSearchResult> searchOnlineCandidates({
+    required String title,
+    String artist = '',
+    String album = '',
+    int? targetDurationMs,
+  }) async {
+    final cleanTitle = title.trim();
+    final cleanArtist = artist.trim();
+    final cleanAlbum = album.trim();
+
+    if (cleanTitle.isEmpty && cleanArtist.isEmpty) {
+      return const LyricsSearchResult(
+        error: 'Enter at least a song title or artist name to search.',
+      );
+    }
+
+    final attempts = <Map<String, String>>[
+      {
+        if (cleanTitle.isNotEmpty) 'track_name': cleanTitle,
+        if (cleanArtist.isNotEmpty) 'artist_name': cleanArtist,
+        if (cleanAlbum.isNotEmpty) 'album_name': cleanAlbum,
+      },
+      if (cleanAlbum.isNotEmpty)
+        {
+          if (cleanTitle.isNotEmpty) 'track_name': cleanTitle,
+          if (cleanArtist.isNotEmpty) 'artist_name': cleanArtist,
+        },
+      {
+        'q': '$cleanArtist $cleanTitle'.trim(),
+      },
+    ];
+
+    List<dynamic> rawResults = const [];
+    for (final params in attempts) {
+      final uri = Uri.https('lrclib.net', '/api/search', params);
+      final http.Response resp;
+      try {
+        resp = await _http
+            .get(uri, headers: _headers)
+            .timeout(const Duration(seconds: 8));
+      } on TimeoutException {
+        return const LyricsSearchResult(
+          error:
+              'LRCLIB request timed out. Check your internet connection and try again.',
+        );
+      } on SocketException catch (e) {
+        return LyricsSearchResult(
+          error: 'Network error reaching LRCLIB: ${e.message}',
+        );
+      } on http.ClientException catch (e) {
+        return LyricsSearchResult(
+          error: 'Network error reaching LRCLIB: ${e.message}',
+        );
+      } catch (e) {
+        return LyricsSearchResult(
+          error: 'Failed to reach LRCLIB: $e',
+        );
+      }
+
+      if (resp.statusCode != 200) {
+        return LyricsSearchResult(
+          error: 'LRCLIB search failed (HTTP ${resp.statusCode}).',
+        );
+      }
+
+      try {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is! List<dynamic>) {
+          return const LyricsSearchResult(
+            error: 'Unexpected response format from LRCLIB.',
+          );
+        }
+        rawResults = decoded;
+      } catch (_) {
+        return const LyricsSearchResult(
+          error: 'Unexpected response format from LRCLIB.',
+        );
+      }
+
+      if (rawResults.isNotEmpty) {
+        break;
+      }
+    }
+
+    final candidates = <LyricsCandidate>[];
+    for (final item in rawResults) {
+      if (item is! Map<String, dynamic>) continue;
+      final synced = (item['syncedLyrics'] as String?)?.trim() ?? '';
+      final plain = (item['plainLyrics'] as String?)?.trim() ?? '';
+      if (synced.isEmpty && plain.isEmpty) continue;
+      candidates.add(
+        LyricsCandidate(
+          id: (item['id'] as num?)?.toInt() ?? 0,
+          trackName: (item['trackName'] as String?)?.trim() ?? cleanTitle,
+          artistName: (item['artistName'] as String?)?.trim() ?? cleanArtist,
+          albumName: (item['albumName'] as String?)?.trim() ?? '',
+          durationSec: (item['duration'] as num?)?.toDouble(),
+          syncedLyrics: synced,
+          plainLyrics: plain,
+        ),
+      );
+    }
+
+    if (candidates.isEmpty) {
+      final byPart = cleanArtist.isNotEmpty ? ' by $cleanArtist' : '';
+      return LyricsSearchResult(
+        error:
+            'No lyrics found on LRCLIB for "$cleanTitle"$byPart. Try editing the title or removing "(Remastered)" / "(Feat. ...)" tags.',
+      );
+    }
+
+    final targetSec = (targetDurationMs != null && targetDurationMs > 0)
+        ? targetDurationMs / 1000.0
+        : null;
+    candidates.sort((a, b) {
+      if (a.hasSynced != b.hasSynced) {
+        return a.hasSynced ? -1 : 1;
+      }
+      if (targetSec != null) {
+        final diffA =
+            a.durationSec != null ? (a.durationSec! - targetSec).abs() : 9999.0;
+        final diffB =
+            b.durationSec != null ? (b.durationSec! - targetSec).abs() : 9999.0;
+        return diffA.compareTo(diffB);
+      }
+      return 0;
+    });
+
+    return LyricsSearchResult(candidates: candidates);
   }
 }

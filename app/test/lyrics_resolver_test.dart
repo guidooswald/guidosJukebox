@@ -130,5 +130,88 @@ void main() {
       expect(second.plainText, 'Line one\nLine two');
       expect(httpCalls, 2);
     });
+
+    test('searchOnlineCandidates sorts synced first and falls back to q query',
+        () async {
+      final queriedParams = <Map<String, String>>[];
+      final client = MockClient((req) async {
+        queriedParams.add(req.url.queryParameters);
+        if (req.url.queryParameters.containsKey('q')) {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 1,
+                'trackName': 'Song Plain',
+                'artistName': 'Artist',
+                'albumName': 'Album',
+                'duration': 200.0,
+                'plainLyrics': 'Hello world',
+              },
+              {
+                'id': 2,
+                'trackName': 'Song Synced Far',
+                'artistName': 'Artist',
+                'albumName': 'Album',
+                'duration': 240.0,
+                'syncedLyrics': '[00:01.00] Hello world',
+              },
+              {
+                'id': 3,
+                'trackName': 'Song Synced Close',
+                'artistName': 'Artist',
+                'albumName': 'Album',
+                'duration': 201.0,
+                'syncedLyrics': '[00:01.00] Hello close',
+              },
+            ]),
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      });
+
+      final resolver = LyricsResolver(database: db, httpClient: client);
+      final result = await resolver.searchOnlineCandidates(
+        title: 'Song',
+        artist: 'Artist',
+        album: 'Wrong Album',
+        targetDurationMs: 200000,
+      );
+
+      expect(result.error, isNull);
+      expect(queriedParams.length, 3); // structured+album, structured, q
+      expect(result.candidates.map((c) => c.id).toList(), [3, 2, 1]);
+    });
+
+    test('searchOnlineCandidates reports HTTP, network, and empty errors',
+        () async {
+      final http500Client = MockClient(
+        (_) async => http.Response('Server error', 500),
+      );
+      final r500 = await LyricsResolver(
+        database: db,
+        httpClient: http500Client,
+      ).searchOnlineCandidates(title: 'Test');
+      expect(r500.candidates, isEmpty);
+      expect(r500.error, contains('HTTP 500'));
+
+      final netClient = MockClient(
+        (_) async => throw const SocketException('No route to host'),
+      );
+      final rNet = await LyricsResolver(
+        database: db,
+        httpClient: netClient,
+      ).searchOnlineCandidates(title: 'Test');
+      expect(rNet.candidates, isEmpty);
+      expect(rNet.error, contains('Network error'));
+
+      final emptyClient = MockClient((_) async => http.Response('[]', 200));
+      final rEmpty = await LyricsResolver(
+        database: db,
+        httpClient: emptyClient,
+      ).searchOnlineCandidates(title: 'Nonexistent', artist: 'Nobody');
+      expect(rEmpty.candidates, isEmpty);
+      expect(rEmpty.error, contains('No lyrics found'));
+    });
   });
 }

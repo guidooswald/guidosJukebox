@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guidos_jukebox/audio/track_analyzer.dart';
+import 'package:guidos_jukebox/core/models/track.dart';
 import 'package:guidos_jukebox/data/jukebox_database.dart';
 
 Uint8List _synthesizeTestTrack({
@@ -216,6 +217,69 @@ void main() {
 
       final stale = db.getTrackAnalysis('t_cache', 1000);
       expect(stale, isNull);
+    });
+  });
+
+  group('TrackAnalyzer serial queue', () {
+    test('executes concurrent analyzeTrack calls strictly one at a time',
+        () async {
+      final db = JukeboxDatabase.inMemory();
+      addTearDown(db.close);
+
+      var activeRuns = 0;
+      var maxConcurrent = 0;
+      final events = <String>[];
+
+      final analyzer = TrackAnalyzer(
+        database: db,
+        fallbackSampleReader: (path, bins) async {
+          activeRuns++;
+          if (activeRuns > maxConcurrent) {
+            maxConcurrent = activeRuns;
+          }
+          events.add('start:$path');
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          events.add('end:$path');
+          activeRuns--;
+          return Float32List.fromList(List<double>.filled(16, 0.5));
+        },
+      );
+
+      final t1 = const Track(
+        id: 'seq_1',
+        filePath: '__nonexistent_seq_1.mp3',
+        title: 'One',
+        artist: 'A',
+        album: '',
+        genre: '',
+        durationMs: 10000,
+        addedAtMs: 1,
+      );
+      final t2 = const Track(
+        id: 'seq_2',
+        filePath: '__nonexistent_seq_2.mp3',
+        title: 'Two',
+        artist: 'B',
+        album: '',
+        genre: '',
+        durationMs: 10000,
+        addedAtMs: 2,
+      );
+
+      final results = await Future.wait([
+        analyzer.analyzeTrack(t1),
+        analyzer.analyzeTrack(t2),
+      ]);
+
+      expect(results[0], isNotNull);
+      expect(results[1], isNotNull);
+      expect(maxConcurrent, 1);
+      expect(events, [
+        'start:__nonexistent_seq_1.mp3',
+        'end:__nonexistent_seq_1.mp3',
+        'start:__nonexistent_seq_2.mp3',
+        'end:__nonexistent_seq_2.mp3',
+      ]);
     });
   });
 }

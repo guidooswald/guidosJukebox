@@ -8,7 +8,6 @@ import '../core/models/lyrics_data.dart';
 import '../core/models/playback_state.dart';
 import '../core/models/queue_entry.dart';
 import '../core/models/track.dart';
-import '../core/models/track_analysis.dart';
 import '../data/audio_file_validator.dart';
 import '../data/jukebox_database.dart';
 import '../domain/artwork_resolver.dart';
@@ -75,6 +74,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     await audioEngine.init();
     _loadSettingsFromDb();
     audioEngine.setMasterVolume(_snapshot.volume);
+    await audioEngine.setLoudnessEnhancerEnabled(
+      _snapshot.loudnessEnhancerEnabled,
+    );
     _tickTimer = Timer.periodic(const Duration(milliseconds: 50), (_) => _onTick());
   }
 
@@ -83,6 +85,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final blendSec = double.tryParse(database.getSetting('blend_sec') ?? '');
     final beatDet = database.getSetting('beat_detection');
     final eqSweep = database.getSetting('eq_sweep');
+    final loudnessEnhancer = database.getSetting('loudness_enhancer');
     final autoDj = database.getSetting('auto_dj');
     final rawAutoDjGenre = database.getSetting('auto_dj_genre')?.trim();
     final autoDjGenre =
@@ -112,6 +115,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       blendDurationSec: blendSec ?? 8.0,
       beatDetectionEnabled: beatDet != 'false',
       eqSweepEnabled: eqSweep != 'false',
+      loudnessEnhancerEnabled: loudnessEnhancer == 'true',
       autoDjEnabled: autoDj != 'false',
       autoDjPreferredGenre: autoDjGenre,
       clearAutoDjPreferredGenre: autoDjGenre == null,
@@ -287,6 +291,18 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _events.add('lyrics_sync');
   }
 
+  /// Persists manually selected lyrics, resets sync offset, and updates active playback immediately.
+  void applyManualLyrics(String trackId, LyricsData lyrics) {
+    database.saveCachedLyrics(lyrics);
+    database.setSetting('lyrics_offset_$trackId', '0');
+    if (_snapshot.currentTrack?.id == trackId) {
+      lyricsOffsetNotifier.value = 0;
+      _snapshot = _snapshot.copyWith(currentLyrics: lyrics);
+      notifyListeners();
+      _events.add('lyrics_sync');
+    }
+  }
+
   Future<void> _resolveAndAttachCurrentLyrics(
     Track track, {
     int? actualDurationMs,
@@ -334,37 +350,54 @@ class DualDeckOrchestrator extends ChangeNotifier {
       strictMatch: _snapshot.strictCoverArtMatching,
     );
     if (path == track.artworkPath) return;
-    final updated = track.copyWith(
+    applyTrackArtwork(track.id, path, fallbackTrack: track);
+  }
+
+  /// Propagates an updated or manually selected artwork path across active decks, queue, and Stage View.
+  void applyTrackArtwork(
+    String trackId,
+    String? path, {
+    Track? fallbackTrack,
+  }) {
+    final source = database.getTrackById(trackId) ??
+        fallbackTrack ??
+        (_snapshot.currentTrack?.id == trackId ? _snapshot.currentTrack : null) ??
+        (_snapshot.nextTrack?.id == trackId ? _snapshot.nextTrack : null);
+    final updated = source?.copyWith(
       artworkPath: path,
       clearArtworkPath: path == null,
     );
     var changed = false;
-    if (_snapshot.currentTrack?.id == track.id &&
+    if (updated != null &&
+        _snapshot.currentTrack?.id == trackId &&
         _snapshot.currentTrack?.artworkPath != path) {
       _snapshot = _snapshot.copyWith(currentTrack: updated);
       changed = true;
     }
-    if (_snapshot.nextTrack?.id == track.id &&
+    if (updated != null &&
+        _snapshot.nextTrack?.id == trackId &&
         _snapshot.nextTrack?.artworkPath != path) {
       _snapshot = _snapshot.copyWith(nextTrack: updated);
       changed = true;
     }
-    if (_preloadedTrack?.id == track.id &&
+    if (updated != null &&
+        _preloadedTrack?.id == trackId &&
         _preloadedTrack?.artworkPath != path) {
       _preloadedTrack = updated;
       changed = true;
     }
-    if (_autoDjPreviewTrack?.id == track.id &&
+    if (updated != null &&
+        _autoDjPreviewTrack?.id == trackId &&
         _autoDjPreviewTrack?.artworkPath != path) {
       _autoDjPreviewTrack = updated;
       changed = true;
     }
-    final queueUpdated = queueEngine.updateTrackArtwork(track.id, path);
+    final queueUpdated = queueEngine.updateTrackArtwork(trackId, path);
     if (queueUpdated > 0) {
       _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
       changed = true;
     }
-    if (changed) {
+    if (changed || fallbackTrack == null) {
       libraryVersionNotifier.value++;
       notifyListeners();
       _events.add('track_changed');
@@ -546,6 +579,13 @@ class DualDeckOrchestrator extends ChangeNotifier {
     database.setSetting('eq_sweep', enabled.toString());
     _snapshot = _snapshot.copyWith(eqSweepEnabled: enabled);
     notifyListeners();
+  }
+
+  Future<void> setLoudnessEnhancerEnabled(bool enabled) async {
+    database.setSetting('loudness_enhancer', enabled.toString());
+    _snapshot = _snapshot.copyWith(loudnessEnhancerEnabled: enabled);
+    notifyListeners();
+    await audioEngine.setLoudnessEnhancerEnabled(enabled);
   }
 
   void setAutoDjEnabled(bool enabled) {
@@ -1072,6 +1112,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     blendProgressNotifier.value = 0.0;
     notifyListeners();
     _events.add('state_sync');
+    unawaited(_ensureAnalysisForCurrentAndNext());
   }
 
   void _syncNextTrackPreview({bool notify = true}) {
@@ -1132,44 +1173,46 @@ class DualDeckOrchestrator extends ChangeNotifier {
   Future<void> _ensureAnalysisForCurrentAndNext() async {
     final gen = ++_analysisGen;
     final current = _snapshot.currentTrack;
-    final next = _snapshot.nextTrack;
     final currentDur = _snapshot.durationMs;
+    var currentChanged = false;
 
-    final needCurrent =
-        current != null && _snapshot.currentAnalysis?.trackId != current.id;
-    final needNext = next != null && _snapshot.nextAnalysis?.trackId != next.id;
-    if (!needCurrent && !needNext) return;
-
-    final results = await Future.wait<TrackAnalysis?>([
-      needCurrent
-          ? trackAnalyzer.analyzeTrack(current, knownDurationMs: currentDur)
-          : Future<TrackAnalysis?>.value(_snapshot.currentAnalysis),
-      needNext
-          ? trackAnalyzer.analyzeTrack(next)
-          : Future<TrackAnalysis?>.value(_snapshot.nextAnalysis),
-    ]);
-
-    if (gen != _analysisGen) return;
-
-    var changed = false;
-    final curRes = results[0];
-    final nextRes = results[1];
-    if (current != null &&
-        _snapshot.currentTrack?.id == current.id &&
-        curRes != null &&
-        _snapshot.currentAnalysis?.trackId != curRes.trackId) {
-      _snapshot = _snapshot.copyWith(currentAnalysis: curRes);
-      changed = true;
-    }
-    if (next != null &&
-        _snapshot.nextTrack?.id == next.id &&
-        nextRes != null &&
-        _snapshot.nextAnalysis?.trackId != nextRes.trackId) {
-      _snapshot = _snapshot.copyWith(nextAnalysis: nextRes);
-      changed = true;
+    // Phase 1: Analyze the current track first so CPU stays low and its waveform appears immediately.
+    if (current != null && _snapshot.currentAnalysis?.trackId != current.id) {
+      final curRes = await trackAnalyzer.analyzeTrack(
+        current,
+        knownDurationMs: currentDur,
+      );
+      if (gen != _analysisGen || _snapshot.currentTrack?.id != current.id) {
+        return;
+      }
+      if (curRes != null) {
+        _snapshot = _snapshot.copyWith(currentAnalysis: curRes);
+        currentChanged = true;
+        notifyListeners();
+      }
     }
 
-    if (changed) {
+    // Phase 2: While the outgoing song is still crossfading out, defer next-song analysis.
+    if (_transitionActive) {
+      return;
+    }
+
+    // Phase 3: Compute the next song's waveform and crossfading plan only after the current one is done.
+    final latestNext = _snapshot.nextTrack;
+    if (latestNext != null && _snapshot.nextAnalysis?.trackId != latestNext.id) {
+      final nextRes = await trackAnalyzer.analyzeTrack(latestNext);
+      if (gen != _analysisGen || _snapshot.nextTrack?.id != latestNext.id) {
+        return;
+      }
+      if (nextRes != null) {
+        _snapshot = _snapshot.copyWith(nextAnalysis: nextRes);
+        _recomputeBlendoverPlan();
+        notifyListeners();
+      } else if (currentChanged) {
+        _recomputeBlendoverPlan();
+        notifyListeners();
+      }
+    } else if (currentChanged && current != null) {
       _recomputeBlendoverPlan();
       notifyListeners();
     }

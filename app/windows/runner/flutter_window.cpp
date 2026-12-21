@@ -27,6 +27,11 @@ std::wstring Utf8ToWide(const std::string& utf8) {
   return wide;
 }
 
+uint64_t FileTimeToUint64(const FILETIME& ft) {
+  return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) |
+         static_cast<uint64_t>(ft.dwLowDateTime);
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -186,6 +191,39 @@ bool FlutterWindow::OnCreate() {
             }
           }
           result->Success(flutter::EncodableValue(revealed));
+        } else if (method == "getSystemCpuUsage") {
+          FILETIME idle_ft{};
+          FILETIME kernel_ft{};
+          FILETIME user_ft{};
+          double usage = 0.0;
+          if (GetSystemTimes(&idle_ft, &kernel_ft, &user_ft)) {
+            const uint64_t cur_idle = FileTimeToUint64(idle_ft);
+            const uint64_t cur_kernel = FileTimeToUint64(kernel_ft);
+            const uint64_t cur_user = FileTimeToUint64(user_ft);
+            if (!has_prev_cpu_sample_) {
+              prev_cpu_idle_ = cur_idle;
+              prev_cpu_kernel_ = cur_kernel;
+              prev_cpu_user_ = cur_user;
+              has_prev_cpu_sample_ = true;
+            } else {
+              const uint64_t delta_idle = cur_idle - prev_cpu_idle_;
+              const uint64_t delta_kernel = cur_kernel - prev_cpu_kernel_;
+              const uint64_t delta_user = cur_user - prev_cpu_user_;
+              prev_cpu_idle_ = cur_idle;
+              prev_cpu_kernel_ = cur_kernel;
+              prev_cpu_user_ = cur_user;
+              // On Windows, kernelTime includes idleTime.
+              const uint64_t total = delta_kernel + delta_user;
+              if (total > 0) {
+                const uint64_t busy =
+                    (total > delta_idle) ? (total - delta_idle) : 0;
+                usage = std::clamp(
+                    static_cast<double>(busy) / static_cast<double>(total), 0.0,
+                    1.0);
+              }
+            }
+          }
+          result->Success(flutter::EncodableValue(usage));
         } else {
           result->NotImplemented();
         }

@@ -6,6 +6,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
 
+#include <cstdint>
 #include <memory>
 
 #include "win32_window.h"
@@ -34,6 +35,12 @@ class FlutterWindow : public Win32Window {
   // Platform channel for borderless window controls and opening external URLs.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       window_channel_;
+
+  // Previous system CPU times for computing delta CPU usage.
+  bool has_prev_cpu_sample_ = false;
+  uint64_t prev_cpu_idle_ = 0;
+  uint64_t prev_cpu_kernel_ = 0;
+  uint64_t prev_cpu_user_ = 0;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -324,5 +324,122 @@ void main() {
       expect(cleared, 1);
       expect(engine.entries[0].track.artworkPath, isNull);
     });
+
+    test('searchOnlineCandidates returns iTunes candidates and surfaces errors',
+        () async {
+      final okClient = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          return http.Response(
+            jsonEncode({
+              'results': [
+                {
+                  'artistName': 'Daft Punk',
+                  'trackName': 'One More Time',
+                  'collectionName': 'Discovery',
+                  'artworkUrl100': 'https://cdn.example.com/100x100bb.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'recordings': <dynamic>[]}), 200);
+      });
+      final okRes = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: okClient,
+      ).searchOnlineCandidates(artist: 'Daft Punk', title: 'One More Time');
+      expect(okRes.error, isNull);
+      expect(okRes.candidates.length, 1);
+      expect(okRes.candidates.first.fullUrl,
+          'https://cdn.example.com/600x600bb.jpg');
+      expect(okRes.candidates.first.source, 'iTunes');
+
+      final errClient = MockClient(
+        (_) async => http.Response('err', 503),
+      );
+      final errRes = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: errClient,
+      ).searchOnlineCandidates(artist: 'Daft Punk', title: 'One More Time');
+      expect(errRes.candidates, isEmpty);
+      expect(errRes.error, contains('503'));
+
+      final emptyClient = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          return http.Response(jsonEncode({'results': <dynamic>[]}), 200);
+        }
+        return http.Response(jsonEncode({'recordings': <dynamic>[]}), 200);
+      });
+      final emptyRes = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: emptyClient,
+      ).searchOnlineCandidates(artist: 'NoSuch', title: 'Track');
+      expect(emptyRes.candidates, isEmpty);
+      expect(emptyRes.error, contains('No cover art found'));
+    });
+
+    test(
+        'downloadAndApplyCandidate saves manual cover, surfaces errors, and resolveArtwork preserves manual covers',
+        () async {
+      final track = makeTrack('t1', artworkPath: embeddedFile.path);
+      db.upsertTracks([track]);
+
+      const candidate = ArtworkCandidate(
+        title: 'Test Song',
+        artist: 'Test Artist',
+        album: 'Test Album',
+        previewUrl: 'https://cdn.example.com/300.jpg',
+        fullUrl: 'https://cdn.example.com/600.jpg',
+        source: 'iTunes',
+      );
+
+      final failClient = MockClient((_) async => http.Response('', 404));
+      final failRes = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: failClient,
+      ).downloadAndApplyCandidate(trackId: 't1', candidate: candidate);
+      expect(failRes.path, isNull);
+      expect(failRes.error, contains('HTTP 404'));
+
+      final fakeImage = Uint8List.fromList(List<int>.filled(900, 77));
+      var httpCallsAfterApply = 0;
+      final okClient = MockClient((_) async {
+        httpCallsAfterApply++;
+        return http.Response.bytes(
+          fakeImage,
+          200,
+          headers: {'content-type': 'image/png'},
+        );
+      });
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: okClient,
+      );
+      final saved = await resolver.downloadAndApplyCandidate(
+        trackId: 't1',
+        candidate: candidate,
+      );
+      expect(saved.error, isNull);
+      expect(saved.path, isNotNull);
+      expect(ArtworkResolver.isManualArtworkPath(saved.path), isTrue);
+      expect(db.getTrackById('t1')?.artworkPath, saved.path);
+
+      httpCallsAfterApply = 0;
+      final refreshedTrack = db.getTrackById('t1')!;
+      final resolved = await resolver.resolveArtwork(
+        refreshedTrack,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: true,
+      );
+      expect(resolved, saved.path);
+      expect(httpCallsAfterApply, 0);
+    });
   });
 }

@@ -5,28 +5,33 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../audio/dual_deck_orchestrator.dart';
 import '../../core/models/track.dart';
 import '../../data/jukebox_database.dart';
 import '../core/jukebox_themes.dart';
 import '../core/turntable_icon_painter.dart';
 import '../core/window_controls.dart';
+import 'artwork_search_dialog.dart';
 
-/// Right-click metadata inspector dialog with full path and File Explorer reveal.
+/// Right-click metadata inspector dialog with full path, File Explorer reveal, and artwork search.
 class TrackMetadataDialog extends StatefulWidget {
   const TrackMetadataDialog({
     super.key,
     required this.track,
     required this.database,
+    this.orchestrator,
   });
 
   final Track track;
   final JukeboxDatabase database;
+  final DualDeckOrchestrator? orchestrator;
 
   @override
   State<TrackMetadataDialog> createState() => _TrackMetadataDialogState();
 }
 
 class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
+  late Track _track;
   bool _fileExists = false;
   int? _fileSizeBytes;
   DateTime? _modifiedAt;
@@ -38,11 +43,12 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
   @override
   void initState() {
     super.initState();
+    _track = widget.database.getTrackById(widget.track.id) ?? widget.track;
     _loadMetadata();
   }
 
   void _loadMetadata() {
-    final track = widget.track;
+    final track = _track;
     final file = File(track.filePath);
 
     try {
@@ -100,10 +106,30 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
     }
   }
 
+  Future<void> _openArtworkSearch() async {
+    final orchestrator = widget.orchestrator;
+    if (orchestrator == null) return;
+    await showDialog<String>(
+      context: context,
+      builder: (_) => ArtworkSearchDialog(
+        track: _track,
+        artworkResolver: orchestrator.artworkResolver,
+        onArtworkApplied: (newPath) {
+          orchestrator.applyTrackArtwork(_track.id, newPath);
+          if (!mounted) return;
+          setState(() {
+            _track = _track.copyWith(artworkPath: newPath);
+            _statusMessage = null;
+          });
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
-    final track = widget.track;
+    final track = _track;
     final meta = _liveMeta;
 
     final ext = p.extension(track.filePath).replaceFirst('.', '').toUpperCase();
@@ -156,7 +182,7 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
         side: BorderSide(color: pal.border),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 580, maxHeight: 680),
+        constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -353,6 +379,14 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
                     icon: const Icon(Icons.folder_open, size: 16),
                     label: const Text('Show in File Explorer'),
                   ),
+                  if (widget.orchestrator != null) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: _openArtworkSearch,
+                      icon: const Icon(Icons.image_search_outlined, size: 16),
+                      label: const Text('Search Artwork'),
+                    ),
+                  ],
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: _copyPath,

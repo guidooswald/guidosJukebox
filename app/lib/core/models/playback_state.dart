@@ -65,6 +65,7 @@ class PlaybackSnapshot {
     this.blendDurationSec = 8.0,
     this.beatDetectionEnabled = true,
     this.eqSweepEnabled = true,
+    this.loudnessEnhancerEnabled = false,
     this.autoDjEnabled = true,
     this.autoDjPreferredGenre,
     this.onlineLyricsEnabled = true,
@@ -105,6 +106,7 @@ class PlaybackSnapshot {
   final double blendDurationSec;
   final bool beatDetectionEnabled;
   final bool eqSweepEnabled;
+  final bool loudnessEnhancerEnabled;
   final bool autoDjEnabled;
   final String? autoDjPreferredGenre;
   final bool onlineLyricsEnabled;
@@ -150,6 +152,7 @@ class PlaybackSnapshot {
     double? blendDurationSec,
     bool? beatDetectionEnabled,
     bool? eqSweepEnabled,
+    bool? loudnessEnhancerEnabled,
     bool? autoDjEnabled,
     String? autoDjPreferredGenre,
     bool clearAutoDjPreferredGenre = false,
@@ -211,6 +214,8 @@ class PlaybackSnapshot {
       blendDurationSec: blendDurationSec ?? this.blendDurationSec,
       beatDetectionEnabled: beatDetectionEnabled ?? this.beatDetectionEnabled,
       eqSweepEnabled: eqSweepEnabled ?? this.eqSweepEnabled,
+      loudnessEnhancerEnabled:
+          loudnessEnhancerEnabled ?? this.loudnessEnhancerEnabled,
       autoDjEnabled: autoDjEnabled ?? this.autoDjEnabled,
       autoDjPreferredGenre: clearAutoDjPreferredGenre
           ? null

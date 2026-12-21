@@ -59,8 +59,10 @@ class SoLoudAudioEngine {
   double _rollingBass = 0.0;
   double _beatDecay = 0.0;
   bool _initialized = false;
+  bool _loudnessEnhancerEnabled = false;
 
   bool get isInitialized => _initialized;
+  bool get loudnessEnhancerEnabled => _loudnessEnhancerEnabled;
 
   Future<void> init() async {
     if (_initialized) return;
@@ -68,6 +70,59 @@ class SoLoudAudioEngine {
     _configureVisualization(true);
     _visSub = _soloud.audioVisualizationEvents.listen(_onVisualizationData);
     _initialized = true;
+    if (_loudnessEnhancerEnabled) {
+      await _applyLoudnessEnhancer();
+    }
+  }
+
+  /// Enables or disables global musical compression + safety limiting to level track loudness.
+  Future<void> setLoudnessEnhancerEnabled(bool enabled) async {
+    _loudnessEnhancerEnabled = enabled;
+    if (!_initialized) return;
+    await _applyLoudnessEnhancer();
+  }
+
+  Future<void> _applyLoudnessEnhancer() async {
+    try {
+      final compressor = _soloud.filters.compressorFilter;
+      final limiter = _soloud.filters.limiterFilter;
+      if (_loudnessEnhancerEnabled) {
+        if (!compressor.isActive) {
+          compressor.activate(
+            index: 0,
+            fade: const Duration(milliseconds: 25),
+          );
+        }
+        compressor.wet.value = 1.0;
+        compressor.threshold.value = -22.0;
+        compressor.ratio.value = 4.5;
+        compressor.kneeWidth.value = 10.0;
+        compressor.attackTime.value = 15.0;
+        compressor.releaseTime.value = 260.0;
+        compressor.makeupGain.value = 10.0;
+
+        if (!limiter.isActive) {
+          limiter.activate(
+            fade: const Duration(milliseconds: 25),
+          );
+        }
+        limiter.wet.value = 1.0;
+        limiter.threshold.value = 0.0;
+        limiter.outputCeiling.value = -1.0;
+        limiter.kneeWidth.value = 4.0;
+        limiter.attackTime.value = 3.0;
+        limiter.releaseTime.value = 80.0;
+      } else {
+        if (limiter.isActive) {
+          await limiter.deactivate(fade: const Duration(milliseconds: 25));
+        }
+        if (compressor.isActive) {
+          await compressor.deactivate(fade: const Duration(milliseconds: 25));
+        }
+      }
+    } catch (_) {
+      // Ignore filter errors during teardown or audio-device transitions.
+    }
   }
 
   void _configureVisualization(bool enabled) {

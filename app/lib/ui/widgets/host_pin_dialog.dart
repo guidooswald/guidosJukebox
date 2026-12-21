@@ -146,7 +146,7 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
             ],
           ),
           content: SizedBox(
-            width: 440,
+            width: 550,
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -225,6 +225,16 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       ),
                       value: snap.eqSweepEnabled,
                       onChanged: widget.orchestrator.setEqSweepEnabled,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Loudness Enhancer (Compressor)'),
+                      subtitle: const Text(
+                        'Evens out quiet and loud tracks to a consistent playback volume with soft compression and peak limiting',
+                      ),
+                      value: snap.loudnessEnhancerEnabled,
+                      onChanged: (v) =>
+                          widget.orchestrator.setLoudnessEnhancerEnabled(v),
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
