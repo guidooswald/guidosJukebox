@@ -9,7 +9,12 @@ import '../core/models/track.dart';
 import '../core/models/track_analysis.dart';
 import '../data/jukebox_database.dart';
 
-/// Analyzes full-song audio into 3 frequency bands (bass / vocals / instruments)
+/// Analyzes full-song audio into clearly separated bands:
+/// - **Bass** (< 180 Hz, 4th-order Butterworth low-pass)
+/// - **Vocals** (multi-feature Singing Voice Detection: stereo center-channel extraction,
+///   HPSS horizontal median filtering, spectral flatness / tonality, dual-formant balance,
+///   3–8 Hz syllable modulation, and phrase-level confidence gating)
+/// - **Instruments** (non-bass > 180 Hz wide stereo + upper mids/highs damped during active vocals)
 /// plus rhythmic beat boundaries for beat-aware crossfade planning.
 class TrackAnalyzer {
   TrackAnalyzer({
@@ -22,8 +27,10 @@ class TrackAnalyzer {
       fallbackSampleReader;
 
   static const int _maxMemoryCache = 16;
-  static const int _analysisSampleRate = 11025;
+  static const int _analysisSampleRate = 16000;
   static const int _defaultBinDurationMs = 150;
+  static const int _fftSize = 512; // 31.25 Hz / bin at 16 kHz
+  static const int _vocalHopMs = 50; // 20 Hz frame rate (3 frames per 150 ms bin)
 
   final LinkedHashMap<String, TrackAnalysis> _memoryCache =
       LinkedHashMap<String, TrackAnalysis>();
@@ -35,7 +42,6 @@ class TrackAnalyzer {
   }) async {
     final cachedMem = _memoryCache[track.id];
     if (cachedMem != null && cachedMem.fileMtimeMs == track.fileMtimeMs) {
-      // Refresh LRU ordering.
       _memoryCache.remove(track.id);
       _memoryCache[track.id] = cachedMem;
       return cachedMem;
@@ -86,7 +92,7 @@ class TrackAnalyzer {
           '-i',
           track.filePath,
           '-ac',
-          '1',
+          '2',
           '-ar',
           '$_analysisSampleRate',
           '-f',
@@ -98,12 +104,12 @@ class TrackAnalyzer {
 
       if (proc.exitCode == 0 && proc.stdout is List<int>) {
         final raw = proc.stdout as List<int>;
-        if (raw.length >= 4) {
+        if (raw.length >= 8) {
           final pcmBytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
           final id = track.id;
           final mtime = track.fileMtimeMs;
           analysis = await Isolate.run(
-            () => analyzePcm16Mono(
+            () => analyzePcm16Stereo(
               pcmBytes,
               sampleRate: _analysisSampleRate,
               trackId: id,
@@ -140,16 +146,52 @@ class TrackAnalyzer {
     return analysis;
   }
 
-  /// Pure-Dart 3-band biquad RMS + onset-flux beat detector operating on
-  /// little-endian signed 16-bit mono PCM bytes.
+  /// Pure-Dart multi-feature Singing Voice Detection + Bass/Instruments separation
+  /// on little-endian signed 16-bit interleaved **stereo** PCM bytes.
+  static TrackAnalysis analyzePcm16Stereo(
+    Uint8List pcm16Bytes, {
+    required int sampleRate,
+    required String trackId,
+    required int fileMtimeMs,
+    int binDurationMs = 150,
+  }) =>
+      _analyzePcm16(
+        pcm16Bytes,
+        sampleRate: sampleRate,
+        trackId: trackId,
+        fileMtimeMs: fileMtimeMs,
+        binDurationMs: binDurationMs,
+        isStereo: true,
+      );
+
+  /// Pure-Dart multi-feature Singing Voice Detection + Bass/Instruments separation
+  /// on little-endian signed 16-bit **mono** PCM bytes.
   static TrackAnalysis analyzePcm16Mono(
     Uint8List pcm16Bytes, {
     required int sampleRate,
     required String trackId,
     required int fileMtimeMs,
     int binDurationMs = 150,
+  }) =>
+      _analyzePcm16(
+        pcm16Bytes,
+        sampleRate: sampleRate,
+        trackId: trackId,
+        fileMtimeMs: fileMtimeMs,
+        binDurationMs: binDurationMs,
+        isStereo: false,
+      );
+
+  static TrackAnalysis _analyzePcm16(
+    Uint8List pcm16Bytes, {
+    required int sampleRate,
+    required String trackId,
+    required int fileMtimeMs,
+    required int binDurationMs,
+    required bool isStereo,
   }) {
-    final sampleCount = pcm16Bytes.length ~/ 2;
+    final bytesPerFrame = isStereo ? 4 : 2;
+    final sampleCount = pcm16Bytes.length ~/ bytesPerFrame;
     if (sampleCount == 0 || sampleRate <= 0) {
       return TrackAnalysis(
         trackId: trackId,
@@ -173,66 +215,117 @@ class TrackAnalyzer {
     final hopSamples = math.max(1, (sampleRate * 20) ~/ 1000); // 20 ms / 50 Hz
     final hopCount = math.max(1, (sampleCount + hopSamples - 1) ~/ hopSamples);
 
+    final midBuf = Float32List(sampleCount);
+    final sideBuf = Float32List(sampleCount);
     final bassSumSq = Float64List(binCount);
-    final vocalSumSq = Float64List(binCount);
-    final instSumSq = Float64List(binCount);
+    final sideHighSumSq = Float64List(binCount);
+    final midHighSumSq = Float64List(binCount);
+    final midBandSumSq = Float64List(binCount);
     final binHits = Int32List(binCount);
 
     final hopBassSq = Float64List(hopCount);
-    final hopVocalSq = Float64List(hopCount);
+    final hopMidHighSq = Float64List(hopCount);
     final hopHits = Int32List(hopCount);
 
-    // 2nd-order Butterworth biquad filters at analysis sampleRate.
-    final bassFilter = _Biquad.lowPass(sampleRate.toDouble(), 250.0, 0.7071);
-    final vocalHp = _Biquad.highPass(sampleRate.toDouble(), 250.0, 0.7071);
-    final vocalLp = _Biquad.lowPass(sampleRate.toDouble(), 2500.0, 0.7071);
-    final instHp = _Biquad.highPass(sampleRate.toDouble(), 2500.0, 0.7071);
+    // 4th-order Butterworth filters (two cascaded 2nd-order stages) for crisp bass/non-bass split.
+    final sr = sampleRate.toDouble();
+    final bassLp1 = _Biquad.lowPass(sr, 180.0, 0.7071);
+    final bassLp2 = _Biquad.lowPass(sr, 180.0, 0.7071);
+    final sideHp1 = _Biquad.highPass(sr, 180.0, 0.7071);
+    final sideHp2 = _Biquad.highPass(sr, 180.0, 0.7071);
+    final midBandHp1 = _Biquad.highPass(sr, 180.0, 0.7071);
+    final midBandHp2 = _Biquad.highPass(sr, 180.0, 0.7071);
+    final midBandLp = _Biquad.lowPass(sr, math.min(3600.0, sr * 0.45), 0.7071);
+    final midHighHp = _Biquad.highPass(sr, math.min(3600.0, sr * 0.45), 0.7071);
 
     final data = ByteData.sublistView(pcm16Bytes);
     const inv32768 = 1.0 / 32768.0;
+    var totalMidSq = 0.0;
+    var totalSideSq = 0.0;
 
     for (var i = 0; i < sampleCount; i++) {
-      final raw = data.getInt16(i * 2, Endian.little);
-      final x = raw * inv32768;
+      final double mid;
+      final double side;
+      if (isStereo) {
+        final l = data.getInt16(i * 4, Endian.little) * inv32768;
+        final r = data.getInt16(i * 4 + 2, Endian.little) * inv32768;
+        mid = 0.5 * (l + r);
+        side = 0.5 * (l - r);
+      } else {
+        mid = data.getInt16(i * 2, Endian.little) * inv32768;
+        side = 0.0;
+      }
+      midBuf[i] = mid;
+      sideBuf[i] = side;
+      totalMidSq += mid * mid;
+      totalSideSq += side * side;
 
-      final b = bassFilter.process(x);
-      final v = vocalLp.process(vocalHp.process(x));
-      final h = instHp.process(x);
+      final b = bassLp2.process(bassLp1.process(mid));
+      final sh = sideHp2.process(sideHp1.process(side));
+      final mb = midBandLp.process(midBandHp2.process(midBandHp1.process(mid)));
+      final mh = midHighHp.process(mid);
 
       final binIdx = i ~/ binSamples;
       bassSumSq[binIdx] += b * b;
-      vocalSumSq[binIdx] += v * v;
-      instSumSq[binIdx] += h * h;
+      sideHighSumSq[binIdx] += sh * sh;
+      midBandSumSq[binIdx] += mb * mb;
+      midHighSumSq[binIdx] += mh * mh;
       binHits[binIdx]++;
 
       final hopIdx = i ~/ hopSamples;
       hopBassSq[hopIdx] += b * b;
-      hopVocalSq[hopIdx] += v * v;
+      hopMidHighSq[hopIdx] += mb * mb + mh * mh;
       hopHits[hopIdx]++;
     }
 
-    final bassRms = Float64List(binCount);
-    final vocalRms = Float64List(binCount);
-    final instRms = Float64List(binCount);
+    final isEffectivelyMono =
+        !isStereo || math.sqrt(totalSideSq) < 0.02 * math.sqrt(totalMidSq);
 
+    final bassRms = Float64List(binCount);
+    final sideHighRms = Float64List(binCount);
+    final midBandRms = Float64List(binCount);
+    final midHighRms = Float64List(binCount);
     for (var i = 0; i < binCount; i++) {
       final n = math.max(1, binHits[i]);
       bassRms[i] = math.sqrt(bassSumSq[i] / n);
-      vocalRms[i] = math.sqrt(vocalSumSq[i] / n);
-      instRms[i] = math.sqrt(instSumSq[i] / n);
+      sideHighRms[i] = math.sqrt(sideHighSumSq[i] / n);
+      midBandRms[i] = math.sqrt(midBandSumSq[i] / n);
+      midHighRms[i] = math.sqrt(midHighSumSq[i] / n);
+    }
+
+    // Multi-feature Singing Voice Detection via 512-pt Hann STFT at 50 ms hops.
+    final vocalActivity = _detectVocalActivity(
+      midBuf: midBuf,
+      sideBuf: sideBuf,
+      sampleRate: sampleRate,
+      binDurationMs: binDurationMs,
+      binCount: binCount,
+      isEffectivelyMono: isEffectivelyMono,
+    );
+
+    // Clear separation: Instruments = wide stereo (>180 Hz) + highs (>3.6 kHz)
+    // + mid non-bass damped during active singing.
+    final instRms = Float64List(binCount);
+    for (var i = 0; i < binCount; i++) {
+      final vocFrac = vocalActivity[i] / 255.0;
+      final midDamped = midBandRms[i] * (1.0 - 0.75 * vocFrac);
+      instRms[i] = math.sqrt(
+        sideHighRms[i] * sideHighRms[i] +
+            midHighRms[i] * midHighRms[i] +
+            midDamped * midDamped,
+      );
     }
 
     final bassBins = _normalizeToUint8(bassRms);
-    final vocalBins = _normalizeToUint8(vocalRms);
     final instrumentBins = _normalizeToUint8(instRms);
 
-    // Rhythmic energy envelope at 50 Hz (20 ms hops).
+    // Rhythmic energy envelope at 50 Hz (20 ms hops) for beat-aware blendover.
     final energy = Float64List(hopCount);
     for (var k = 0; k < hopCount; k++) {
       final n = math.max(1, hopHits[k]);
       final br = math.sqrt(hopBassSq[k] / n);
-      final vr = math.sqrt(hopVocalSq[k] / n);
-      energy[k] = 0.72 * br + 0.28 * vr;
+      final mr = math.sqrt(hopMidHighSq[k] / n);
+      energy[k] = 0.72 * br + 0.28 * mr;
     }
 
     final flux = Float64List(hopCount);
@@ -291,10 +384,306 @@ class TrackAnalyzer {
       beatStartMs: beatStartMs,
       beatEndMs: beatEndMs,
       bassBins: bassBins,
-      vocalBins: vocalBins,
+      vocalBins: vocalActivity,
       instrumentBins: instrumentBins,
       beatTimesMs: beatTimesMs,
     );
+  }
+
+  /// Multi-feature Singing Voice Detection:
+  /// 1. Stereo center-channel spectral extraction (`max(0, |X_mid|^2 - 1.15 * |X_side|^2)`)
+  /// 2. HPSS temporal horizontal median filtering across 7 frames (~350 ms)
+  /// 3. Spectral flatness measure (Wiener entropy) to isolate tonal harmonic singing
+  /// 4. Dual-formant balance (300–1300 Hz vs 1300–3400 Hz) + bass dominance rejection
+  /// 5. 3–8 Hz syllable modulation envelope fluctuation boost
+  /// 6. Phrase-level smoothing (5-bin median + 3-bin average) & strict confidence gate
+  static Uint8List _detectVocalActivity({
+    required Float32List midBuf,
+    required Float32List sideBuf,
+    required int sampleRate,
+    required int binDurationMs,
+    required int binCount,
+    required bool isEffectivelyMono,
+  }) {
+    final sampleCount = midBuf.length;
+    final fftHop = math.max(1, (sampleRate * _vocalHopMs) ~/ 1000);
+    final frameCount = math.max(1, (sampleCount + fftHop - 1) ~/ fftHop);
+    final binHz = sampleRate / _fftSize;
+
+    final kBassHigh = math.max(1, (180.0 / binHz).round()).clamp(1, _fftSize ~/ 2);
+    final kVocLow = math.max(2, (300.0 / binHz).round()).clamp(2, _fftSize ~/ 2 - 2);
+    final kFormantSplit =
+        (1300.0 / binHz).round().clamp(kVocLow + 1, _fftSize ~/ 2 - 1);
+    final kVocHigh =
+        (3400.0 / binHz).round().clamp(kFormantSplit + 1, _fftSize ~/ 2);
+    final nVocBins = math.max(1, kVocHigh - kVocLow + 1);
+    final splitOffset = kFormantSplit - kVocLow;
+
+    final window = Float64List(_fftSize);
+    for (var i = 0; i < _fftSize; i++) {
+      window[i] = 0.5 * (1.0 - math.cos(2.0 * math.pi * i / (_fftSize - 1)));
+    }
+
+    final midReal = Float64List(_fftSize);
+    final midImag = Float64List(_fftSize);
+    final sideReal = Float64List(_fftSize);
+    final sideImag = Float64List(_fftSize);
+
+    // Center-channel power spectrogram stored flat: frame * nVocBins + binOffset.
+    final centerSpec = Float32List(frameCount * nVocBins);
+    final frameMidVocE = Float64List(frameCount);
+    final frameSideVocE = Float64List(frameCount);
+    final frameBassE = Float64List(frameCount);
+
+    for (var f = 0; f < frameCount; f++) {
+      final start = f * fftHop - (_fftSize ~/ 2) + (fftHop ~/ 2);
+      for (var i = 0; i < _fftSize; i++) {
+        final idx = start + i;
+        final w = window[i];
+        if (idx >= 0 && idx < sampleCount) {
+          midReal[i] = midBuf[idx] * w;
+          sideReal[i] = isEffectivelyMono ? 0.0 : sideBuf[idx] * w;
+        } else {
+          midReal[i] = 0.0;
+          sideReal[i] = 0.0;
+        }
+        midImag[i] = 0.0;
+        sideImag[i] = 0.0;
+      }
+
+      _fftInPlace(midReal, midImag);
+      if (!isEffectivelyMono) {
+        _fftInPlace(sideReal, sideImag);
+      }
+
+      var bassE = 0.0;
+      for (var k = 1; k <= kBassHigh; k++) {
+        bassE += midReal[k] * midReal[k] + midImag[k] * midImag[k];
+      }
+      frameBassE[f] = bassE;
+
+      var midVocE = 0.0;
+      var sideVocE = 0.0;
+      final base = f * nVocBins;
+      for (var b = 0; b < nVocBins; b++) {
+        final k = kVocLow + b;
+        final pm = midReal[k] * midReal[k] + midImag[k] * midImag[k];
+        final ps = isEffectivelyMono
+            ? 0.0
+            : sideReal[k] * sideReal[k] + sideImag[k] * sideImag[k];
+        midVocE += pm;
+        sideVocE += ps;
+        final pc = isEffectivelyMono ? pm : math.max(0.0, pm - 1.15 * ps);
+        centerSpec[base + b] = pc.toDouble();
+      }
+      frameMidVocE[f] = midVocE;
+      frameSideVocE[f] = sideVocE;
+    }
+
+    // 2. HPSS horizontal median filtering across 7 frames (~350 ms) per bin.
+    const medianRadius = 3;
+    final scratch = List<double>.filled(medianRadius * 2 + 1, 0.0);
+    final frameHarmE = Float64List(frameCount);
+    final frameHarmAmp = Float64List(frameCount);
+    final frameTonality = Float64List(frameCount);
+    final frameFormantBal = Float64List(frameCount);
+    final harmRow = Float64List(nVocBins);
+    const eps = 1e-12;
+
+    for (var f = 0; f < frameCount; f++) {
+      var eLow = 0.0;
+      var eHigh = 0.0;
+      var logSum = 0.0;
+      var linSum = 0.0;
+      final fStart = math.max(0, f - medianRadius);
+      final fEnd = math.min(frameCount - 1, f + medianRadius);
+      final winLen = fEnd - fStart + 1;
+
+      for (var b = 0; b < nVocBins; b++) {
+        var count = 0;
+        for (var j = fStart; j <= fEnd; j++) {
+          scratch[count++] = centerSpec[j * nVocBins + b];
+        }
+        // Simple insertion sort on small 7-element window.
+        for (var a = 1; a < count; a++) {
+          final key = scratch[a];
+          var j = a - 1;
+          while (j >= 0 && scratch[j] > key) {
+            scratch[j + 1] = scratch[j];
+            j--;
+          }
+          scratch[j + 1] = key;
+        }
+        final h = scratch[winLen ~/ 2];
+        harmRow[b] = h;
+        linSum += h;
+        logSum += math.log(h + eps);
+        if (b < splitOffset) {
+          eLow += h;
+        } else {
+          eHigh += h;
+        }
+      }
+
+      final eTotal = linSum;
+      frameHarmE[f] = eTotal;
+      frameHarmAmp[f] = math.sqrt(eTotal / nVocBins);
+
+      // 3. Spectral flatness measure (Wiener entropy).
+      final arithMean = (linSum / nVocBins) + eps;
+      final geoMean = math.exp(logSum / nVocBins);
+      final sfm = (geoMean / arithMean).clamp(0.0, 1.0);
+      frameTonality[f] = (1.0 - sfm / 0.48).clamp(0.0, 1.0);
+
+      // 4. Dual-formant balance between 300–1300 Hz and 1300–3400 Hz.
+      frameFormantBal[f] =
+          ((2.0 * math.sqrt(eLow * eHigh)) / (eLow + eHigh + eps))
+              .clamp(0.0, 1.0);
+    }
+
+    // 5. Syllable modulation (3–8 Hz envelope fluctuation over ~0.6 s window).
+    const modHalfWin = 6; // ±300 ms at 20 Hz frame rate
+    final rawFrameScore = Float64List(frameCount);
+    for (var f = 0; f < frameCount; f++) {
+      final start = math.max(0, f - modHalfWin);
+      final end = math.min(frameCount - 1, f + modHalfWin);
+      final count = end - start + 1;
+      var mean = 0.0;
+      for (var j = start; j <= end; j++) {
+        mean += frameHarmAmp[j];
+      }
+      mean /= count;
+      var varSum = 0.0;
+      for (var j = start; j <= end; j++) {
+        final d = frameHarmAmp[j] - mean;
+        varSum += d * d;
+      }
+      final stdDev = math.sqrt(varSum / count);
+      final cv = mean > 1e-6 ? (stdDev / mean) : 0.0;
+      final modScore = 0.25 + 0.75 * (cv / 0.22).clamp(0.0, 1.0);
+
+      final bassRatio = frameBassE[f] / (frameBassE[f] + frameHarmE[f] + eps);
+      final notBassOnly =
+          (1.0 - math.max(0.0, (bassRatio - 0.65) / 0.30)).clamp(0.0, 1.0);
+
+      final centerRatio = isEffectivelyMono
+          ? 1.0
+          : (((frameMidVocE[f] /
+                          (frameMidVocE[f] + 1.5 * frameSideVocE[f] + eps)) -
+                      0.30) /
+                  0.50)
+              .clamp(0.0, 1.0);
+
+      rawFrameScore[f] = frameHarmAmp[f] *
+          frameTonality[f] *
+          (0.25 + 0.75 * frameFormantBal[f]) *
+          centerRatio *
+          notBassOnly *
+          modScore;
+    }
+
+    // Aggregate frames to timeline bins (default 150 ms).
+    final binScores = Float64List(binCount);
+    final binCounts = Int32List(binCount);
+    for (var f = 0; f < frameCount; f++) {
+      final tMs = f * _vocalHopMs;
+      final b = (tMs ~/ binDurationMs).clamp(0, binCount - 1);
+      binScores[b] += rawFrameScore[f];
+      binCounts[b]++;
+    }
+    for (var i = 0; i < binCount; i++) {
+      if (binCounts[i] > 0) {
+        binScores[i] /= binCounts[i];
+      }
+    }
+
+    // 6. Phrase-level smoothing: 5-bin (750 ms) median + 3-bin moving average.
+    final medSmoothed = Float64List(binCount);
+    final medWin = <double>[];
+    for (var i = 0; i < binCount; i++) {
+      medWin.clear();
+      final s = math.max(0, i - 2);
+      final e = math.min(binCount - 1, i + 2);
+      for (var j = s; j <= e; j++) {
+        medWin.add(binScores[j]);
+      }
+      medWin.sort();
+      medSmoothed[i] = medWin[medWin.length ~/ 2];
+    }
+
+    final smoothed = Float64List(binCount);
+    for (var i = 0; i < binCount; i++) {
+      final a = medSmoothed[math.max(0, i - 1)];
+      final b = medSmoothed[i];
+      final c = medSmoothed[math.min(binCount - 1, i + 1)];
+      smoothed[i] = 0.25 * a + 0.50 * b + 0.25 * c;
+    }
+
+    // Absolute floor suppresses pure-instrumental tracks; relative gate drops quiet bleed.
+    final p98 = _percentile(smoothed, 0.98);
+    final out = Uint8List(binCount);
+    if (p98 < 0.008) {
+      return out;
+    }
+    final ref = p98;
+    for (var i = 0; i < binCount; i++) {
+      final norm = (smoothed[i] / ref).clamp(0.0, 1.0);
+      if (smoothed[i] < 0.008 || norm < 0.14) {
+        out[i] = 0;
+      } else {
+        final scaled = ((norm - 0.14) / 0.86).clamp(0.0, 1.0);
+        final curved = math.pow(scaled, 0.72).toDouble();
+        out[i] = (24 + curved * 231.0).round().clamp(0, 255);
+      }
+    }
+    return out;
+  }
+
+  /// Iterative radix-2 Cooley-Tukey in-place complex FFT (`n` must be power of 2).
+  static void _fftInPlace(Float64List real, Float64List imag) {
+    final n = real.length;
+    var j = 0;
+    for (var i = 0; i < n; i++) {
+      if (i < j) {
+        final tr = real[i];
+        real[i] = real[j];
+        real[j] = tr;
+        final ti = imag[i];
+        imag[i] = imag[j];
+        imag[j] = ti;
+      }
+      var m = n >> 1;
+      while (m >= 1 && j >= m) {
+        j -= m;
+        m >>= 1;
+      }
+      j += m;
+    }
+
+    for (var len = 2; len <= n; len <<= 1) {
+      final halfLen = len >> 1;
+      final angle = -2.0 * math.pi / len;
+      final wLenR = math.cos(angle);
+      final wLenI = math.sin(angle);
+      for (var i = 0; i < n; i += len) {
+        var wR = 1.0;
+        var wI = 0.0;
+        for (var k = 0; k < halfLen; k++) {
+          final uR = real[i + k];
+          final uI = imag[i + k];
+          final idx2 = i + k + halfLen;
+          final vR = real[idx2] * wR - imag[idx2] * wI;
+          final vI = real[idx2] * wI + imag[idx2] * wR;
+          real[i + k] = uR + vR;
+          imag[i + k] = uI + vI;
+          real[idx2] = uR - vR;
+          imag[idx2] = uI - vI;
+          final nextWR = wR * wLenR - wI * wLenI;
+          wI = wR * wLenI + wI * wLenR;
+          wR = nextWR;
+        }
+      }
+    }
   }
 
   static double _estimateBpm(List<int> beatTimesMs) {
@@ -323,7 +712,6 @@ class TrackAnalyzer {
       return (0, math.max(0, durationMs));
     }
 
-    // First sustained rhythmic beat: >= 2 follow-up beats within [280ms, 3500ms].
     int? startCandidate;
     for (var i = 0; i < beatTimesMs.length; i++) {
       final t = beatTimesMs[i];
@@ -341,7 +729,6 @@ class TrackAnalyzer {
     final maxStart = (durationMs * 0.45).round();
     final beatStartMs = (startCandidate ?? beatTimesMs.first).clamp(0, maxStart);
 
-    // Last sustained rhythmic beat: >= 2 prior beats within [280ms, 3500ms].
     int? endCandidate;
     for (var i = beatTimesMs.length - 1; i >= 0; i--) {
       final t = beatTimesMs[i];
@@ -399,12 +786,11 @@ class TrackAnalyzer {
       final n = (rms[i] / ref).clamp(0.0, 1.0);
       final v = (math.pow(n, 0.75) * 255.0).round().clamp(0, 255);
       bass[i] = v;
-      vocal[i] = (v * 0.72).round().clamp(0, 255);
-      inst[i] = (v * 0.45).round().clamp(0, 255);
+      vocal[i] = 0; // Do not fake vocal presence without spectral/stereo analysis.
+      inst[i] = (v * 0.65).round().clamp(0, 255);
     }
 
-    // Approximate rhythmic boundaries from RMS rise/fall thresholds.
-    final thresh = 0.28;
+    const thresh = 0.28;
     final binDurMs =
         samples.isNotEmpty ? math.max(1, durationMs ~/ samples.length) : 150;
     var startIdx = 0;
@@ -429,7 +815,8 @@ class TrackAnalyzer {
       binDurationMs: binDurMs,
       bpm: 0.0,
       beatStartMs: (startIdx * binDurMs).clamp(0, (durationMs * 0.45).round()),
-      beatEndMs: (endIdx * binDurMs).clamp((durationMs * 0.55).round(), durationMs),
+      beatEndMs:
+          (endIdx * binDurMs).clamp((durationMs * 0.55).round(), durationMs),
       bassBins: bass,
       vocalBins: vocal,
       instrumentBins: inst,

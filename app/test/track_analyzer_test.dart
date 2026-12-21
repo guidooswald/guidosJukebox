@@ -42,6 +42,65 @@ Uint8List _synthesizeTestTrack({
   return byteData.buffer.asUint8List();
 }
 
+Uint8List _synthesizeStereoTestTrack({
+  required int sampleRate,
+  required double totalSec,
+  required double vocalStartSec,
+  required double vocalEndSec,
+}) {
+  final totalSamples = (sampleRate * totalSec).round();
+  final byteData = ByteData(totalSamples * 4);
+  const beatPeriod = 0.5; // 120 BPM
+
+  for (var i = 0; i < totalSamples; i++) {
+    final t = i / sampleRate;
+    var left = 0.0;
+    var right = 0.0;
+
+    // 80 Hz center bass kick drum across the whole track.
+    final phase = t % beatPeriod;
+    if (phase < 0.14) {
+      final kick = 0.48 * math.exp(-phase * 22.0) * math.sin(2 * math.pi * 80.0 * phase);
+      left += kick;
+      right += kick;
+    }
+
+    // Wide-panned stereo instruments (opposite phase/frequencies so Mid cancels out).
+    final instL = 0.18 * math.sin(2 * math.pi * 520.0 * t) +
+        0.14 * math.sin(2 * math.pi * 4100.0 * t);
+    final instR = 0.18 * math.sin(2 * math.pi * 780.0 * t) +
+        0.14 * math.sin(2 * math.pi * 4300.0 * t);
+    left += instL;
+    right += instR;
+
+    // Center-panned harmonic singing voice with 5 Hz syllable modulation during vocal window.
+    if (t >= vocalStartSec && t <= vocalEndSec) {
+      final env = 0.45 + 0.55 * math.sin(2 * math.pi * 5.0 * t).abs();
+      final voice = env *
+          (0.16 * math.sin(2 * math.pi * 320.0 * t) +
+              0.15 * math.sin(2 * math.pi * 640.0 * t) +
+              0.12 * math.sin(2 * math.pi * 960.0 * t) +
+              0.12 * math.sin(2 * math.pi * 1550.0 * t) +
+              0.10 * math.sin(2 * math.pi * 2250.0 * t) +
+              0.08 * math.sin(2 * math.pi * 2850.0 * t));
+      left += voice;
+      right += voice;
+    }
+
+    byteData.setInt16(
+      i * 4,
+      (left.clamp(-1.0, 1.0) * 32767.0).round(),
+      Endian.little,
+    );
+    byteData.setInt16(
+      i * 4 + 2,
+      (right.clamp(-1.0, 1.0) * 32767.0).round(),
+      Endian.little,
+    );
+  }
+  return byteData.buffer.asUint8List();
+}
+
 void main() {
   group('TrackAnalyzer.analyzePcm16Mono', () {
     test('separates 3 bands and detects beat boundaries and BPM', () {
@@ -68,16 +127,58 @@ void main() {
       expect(analysis.beatStartMs, inInclusiveRange(3500, 4600));
       expect(analysis.beatEndMs, inInclusiveRange(13000, 14500));
 
-      // Verify all three frequency bands carry distinct active energy during the beat section
-      // compared to the quiet ambient intro.
       final introIdx = (1500 / analysis.binDurationMs).round();
       final bodyIdx = (9000 / analysis.binDurationMs).round();
       expect(analysis.bassBins[bodyIdx], greaterThan(analysis.bassBins[introIdx]));
-      expect(analysis.vocalBins[bodyIdx], greaterThan(analysis.vocalBins[introIdx]));
       expect(
         analysis.instrumentBins[bodyIdx],
         greaterThan(analysis.instrumentBins[introIdx]),
       );
+    });
+  });
+
+  group('TrackAnalyzer.analyzePcm16Stereo', () {
+    test(
+        'rejects wide stereo instruments and kick drum while detecting center singing voice',
+        () {
+      const sr = 16000;
+      final pcm = _synthesizeStereoTestTrack(
+        sampleRate: sr,
+        totalSec: 12.0,
+        vocalStartSec: 5.0,
+        vocalEndSec: 10.0,
+      );
+
+      final analysis = TrackAnalyzer.analyzePcm16Stereo(
+        pcm,
+        sampleRate: sr,
+        trackId: 'stereo_svd',
+        fileMtimeMs: 54321,
+        binDurationMs: 150,
+      );
+
+      expect(analysis.isMultiBand, isTrue);
+
+      double meanRange(Uint8List bins, int startMs, int endMs) {
+        final s = (startMs / analysis.binDurationMs).round().clamp(0, bins.length - 1);
+        final e = (endMs / analysis.binDurationMs).round().clamp(s + 1, bins.length);
+        var sum = 0.0;
+        for (var i = s; i < e; i++) {
+          sum += bins[i];
+        }
+        return sum / (e - s);
+      }
+
+      final instVocal = meanRange(analysis.vocalBins, 1200, 4000);
+      final singVocal = meanRange(analysis.vocalBins, 5800, 9200);
+      final instBass = meanRange(analysis.bassBins, 1200, 4000);
+      final instRest = meanRange(analysis.instrumentBins, 1200, 4000);
+
+      // Kick pulses 140 ms per 500 ms beat so mean energy is ~95 while peak bins approach 255.
+      expect(instBass, greaterThan(60));
+      expect(instRest, greaterThan(100));
+      expect(instVocal, lessThan(20));
+      expect(singVocal, greaterThan(120));
     });
   });
 

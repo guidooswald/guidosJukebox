@@ -74,5 +74,39 @@ void main() {
       ];
       expect(LrcParser.isTimingSane(burstLines, trackDurationMs: 60000), isFalse);
     });
+
+    test('showInStageView hides embedded lyrics with fewer than 5 non-empty lines', () {
+      const shortEmbedded = LyricsData(
+        trackId: 'e1',
+        source: LyricsSource.embedded,
+        isSynced: false,
+        lines: [],
+        plainText: 'Line 1\n\nLine 2\nLine 3\nLine 4',
+      );
+      expect(shortEmbedded.lineCount, 4);
+      expect(shortEmbedded.showInStageView, isFalse);
+
+      const fullEmbedded = LyricsData(
+        trackId: 'e2',
+        source: LyricsSource.embedded,
+        isSynced: false,
+        lines: [],
+        plainText: 'Line 1\nLine 2\nLine 3\nLine 4\nLine 5',
+      );
+      expect(fullEmbedded.lineCount, 5);
+      expect(fullEmbedded.showInStageView, isTrue);
+
+      const shortOnline = LyricsData(
+        trackId: 'o1',
+        source: LyricsSource.lrclib,
+        isSynced: true,
+        lines: [
+          LyricLine(timeMs: 1000, text: 'Online line 1'),
+          LyricLine(timeMs: 4000, text: 'Online line 2'),
+        ],
+        plainText: '',
+      );
+      expect(shortOnline.showInStageView, isTrue);
+    });
   });
 }

@@ -551,7 +551,7 @@ class EmbeddedWebPages {
       gap: clamp(12px, 2vh, 22px);
     }
     .top {
-      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
       flex-shrink: 0;
     }
     .np { display: flex; align-items: center; gap: clamp(12px, 1.8vw, 20px); min-width: 0; flex: 1; }
@@ -579,37 +579,39 @@ class EmbeddedWebPages {
       background: rgba(240,90,40,0.18); border-color: var(--accent); color: var(--accent);
     }
     .fs-btn {
+      width: 38px; height: 38px; padding: 0;
+      display: flex; align-items: center; justify-content: center;
       background: rgba(24,26,29,0.85); border: 1px solid var(--border);
-      color: var(--text); border-radius: 8px; padding: 8px 14px;
-      font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+      color: var(--text); border-radius: 8px;
+      cursor: pointer; flex-shrink: 0;
     }
     .fs-btn:hover { border-color: var(--accent); color: var(--accent); }
     .stage-qr-card {
-      display: flex; align-items: center; gap: 10px;
-      padding: 6px 10px 6px 6px;
-      border-radius: 10px;
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 14px 10px 10px;
+      border-radius: 12px;
       background: rgba(24,26,29,0.90);
       border: 1px solid var(--border);
       backdrop-filter: blur(8px);
       flex-shrink: 0;
     }
     .stage-qr-img {
-      width: clamp(46px, 6.2vh, 64px);
-      height: clamp(46px, 6.2vh, 64px);
+      width: clamp(92px, 13vh, 148px);
+      height: clamp(92px, 13vh, 148px);
       background: #FFFFFF;
-      border-radius: 6px;
-      padding: 3px;
+      border-radius: 10px;
+      padding: 6px;
       display: block;
     }
     .stage-qr-label {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
       text-transform: uppercase; color: var(--accent);
     }
     .stage-qr-url {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: clamp(11px, 1vw, 13px); font-weight: 600;
-      color: var(--text); margin-top: 2px; white-space: nowrap;
+      font-size: clamp(12px, 1.15vw, 15px); font-weight: 600;
+      color: var(--text); margin-top: 4px; white-space: nowrap;
     }
     .lyrics {
       flex: 1; min-height: 0;
@@ -716,7 +718,11 @@ class EmbeddedWebPages {
           <div class="stage-qr-url" id="stageQrUrl"></div>
         </div>
       </div>
-      <button class="fs-btn" id="fsBtn" title="Toggle Fullscreen">Fullscreen</button>
+      <button class="fs-btn" id="fsBtn" title="Enter Fullscreen" aria-label="Enter Fullscreen">
+        <svg id="fsIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+        </svg>
+      </button>
     </div>
 
     <div class="lyrics">
@@ -832,8 +838,13 @@ class EmbeddedWebPages {
         document.exitFullscreen?.();
       }
     };
+    const fsEnterPath = '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>';
+    const fsExitPath = '<path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>';
     document.addEventListener('fullscreenchange', () => {
-      fsBtn.textContent = document.fullscreenElement ? 'Exit Fullscreen' : 'Fullscreen';
+      const isFs = !!document.fullscreenElement;
+      document.getElementById('fsIcon').innerHTML = isFs ? fsExitPath : fsEnterPath;
+      fsBtn.title = isFs ? 'Exit Fullscreen' : 'Enter Fullscreen';
+      fsBtn.setAttribute('aria-label', fsBtn.title);
     });
 
     function resize() {

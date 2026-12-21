@@ -156,31 +156,39 @@ class _TrackWaveformGeometry {
       }
 
       final scale = laneScale * fadeMul;
-      final b = rawBass[i] * 0.50;
-      final v = rawVocal[i] * 0.35;
-      final h = rawInst[i] * 0.25;
+      final b = rawBass[i].clamp(0.0, 1.0);
+      final v = rawVocal[i].clamp(0.0, 1.0);
+      final inst = rawInst[i].clamp(0.0, 1.0);
 
       centers[i] = midY + centerNorm * maxHalf;
-      instH[i] = math.max(1.2, (b + v + h).clamp(0.0, 1.0) * scale * maxHalf);
-      vocalH[i] = math.max(1.0, (b + v).clamp(0.0, 1.0) * scale * maxHalf);
-      bassH[i] = math.max(0.8, b.clamp(0.0, 1.0) * scale * maxHalf);
+      instH[i] =
+          math.max(1.2, (b * 0.45 + inst * 0.55).clamp(0.0, 1.0) * scale * maxHalf);
+      bassH[i] = math.max(0.8, (b * 0.48).clamp(0.0, 1.0) * scale * maxHalf);
+      vocalH[i] = v > 0.06
+          ? math.min(maxHalf, (b * 0.48 + v * 0.50).clamp(0.0, 1.0) * scale * maxHalf)
+          : 0.0;
     }
 
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, texWf, texHf));
 
+    // 1. Instruments (all non-bass, non-vocal music) as the outer envelope.
     canvas.drawPath(
       _buildSymmetricPath(xs, centers, instH),
       Paint()
-        ..color = instColor.withValues(alpha: 0.88)
+        ..color = instColor.withValues(alpha: 0.86)
         ..isAntiAlias = true,
     );
-    canvas.drawPath(
-      _buildSymmetricPath(xs, centers, vocalH),
-      Paint()
-        ..color = vocalColor.withValues(alpha: 0.92)
-        ..isAntiAlias = true,
+    // 2. Vocals ONLY during detected singing segments (skips non-singing sections).
+    _drawVocalSegments(
+      canvas: canvas,
+      xs: xs,
+      centers: centers,
+      innerHalf: bassH,
+      outerHalf: vocalH,
+      color: vocalColor.withValues(alpha: 0.94),
     );
+    // 3. Bass as the crisp inner low-end core (< 180 Hz).
     canvas.drawPath(
       _buildSymmetricPath(xs, centers, bassH),
       Paint()
@@ -226,6 +234,55 @@ class _TrackWaveformGeometry {
     final copy = List<double>.from(values);
     for (var i = 1; i < values.length - 1; i++) {
       values[i] = 0.25 * copy[i - 1] + 0.50 * copy[i] + 0.25 * copy[i + 1];
+    }
+  }
+
+  static void _drawVocalSegments({
+    required Canvas canvas,
+    required List<double> xs,
+    required List<double> centers,
+    required List<double> innerHalf,
+    required List<double> outerHalf,
+    required Color color,
+  }) {
+    final paint = Paint()
+      ..color = color
+      ..isAntiAlias = true;
+    final n = xs.length;
+    var i = 0;
+    while (i < n) {
+      while (i < n && outerHalf[i] <= innerHalf[i] + 0.5) {
+        i++;
+      }
+      if (i >= n) break;
+      final start = i;
+      while (i < n && outerHalf[i] > innerHalf[i] + 0.5) {
+        i++;
+      }
+      final end = i - 1;
+      if (end < start) continue;
+
+      // Upper vocal ribbon
+      final upper = Path()..moveTo(xs[start], centers[start] - outerHalf[start]);
+      for (var k = start + 1; k <= end; k++) {
+        upper.lineTo(xs[k], centers[k] - outerHalf[k]);
+      }
+      for (var k = end; k >= start; k--) {
+        upper.lineTo(xs[k], centers[k] - innerHalf[k]);
+      }
+      upper.close();
+      canvas.drawPath(upper, paint);
+
+      // Lower vocal ribbon
+      final lower = Path()..moveTo(xs[start], centers[start] + innerHalf[start]);
+      for (var k = start + 1; k <= end; k++) {
+        lower.lineTo(xs[k], centers[k] + innerHalf[k]);
+      }
+      for (var k = end; k >= start; k--) {
+        lower.lineTo(xs[k], centers[k] + outerHalf[k]);
+      }
+      lower.close();
+      canvas.drawPath(lower, paint);
     }
   }
 

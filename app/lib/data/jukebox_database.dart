@@ -145,6 +145,17 @@ class JukeboxDatabase {
         beats_json TEXT NOT NULL
       );
     ''');
+
+    final verRes = _db.select(
+      "SELECT value FROM app_settings WHERE key = 'analysis_version' LIMIT 1;",
+    );
+    if (verRes.isEmpty || verRes.first['value'] != '2') {
+      _db.execute('DELETE FROM track_analysis;');
+      _db.execute('''
+        INSERT INTO app_settings (key, value) VALUES ('analysis_version', '2')
+        ON CONFLICT(key) DO UPDATE SET value = '2';
+      ''');
+    }
   }
 
   void upsertTrack(Track track) => upsertTracks([track]);

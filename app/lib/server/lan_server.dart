@@ -449,6 +449,8 @@ class LanServer {
           File(nextPath).existsSync();
       nextJson['artworkKey'] = _artworkVersionForPath(nextPath);
     }
+    final stageLyrics =
+        (snap.currentLyrics?.showInStageView ?? false) ? snap.currentLyrics : null;
     return jsonEncode({
       'type': 'state',
       'currentTrack': currentJson,
@@ -463,8 +465,8 @@ class LanServer {
       'guestUrl': lanUrl,
       'isBlending': snap.isBlending,
       'blendProgress': orchestrator.blendProgressNotifier.value,
-      'lyrics': snap.currentLyrics?.lines.map((l) => l.toJson()).toList() ?? [],
-      'plainLyrics': snap.currentLyrics?.plainText ?? '',
+      'lyrics': stageLyrics?.lines.map((l) => l.toJson()).toList() ?? [],
+      'plainLyrics': stageLyrics?.plainText ?? '',
     });
   }
 

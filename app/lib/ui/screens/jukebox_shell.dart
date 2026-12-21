@@ -556,7 +556,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
         snap.nextTrack ?? (snap.queue.isNotEmpty ? snap.queue.first.track : null);
     final dur = snap.durationMs > 0 ? snap.durationMs : 1;
 
-    final hasResolvedLyrics = snap.currentLyrics?.hasLyrics ?? false;
+    final hasResolvedLyrics = snap.currentLyrics?.showInStageView ?? false;
     final autoHiddenNoLyrics = track != null &&
         snap.currentLyrics != null &&
         !hasResolvedLyrics;
@@ -1444,7 +1444,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
   Widget _buildStageMode(JukeboxPalette pal, PlaybackSnapshot snap) {
     final track = snap.currentTrack;
     final dur = snap.durationMs > 0 ? snap.durationMs : 1;
-    final hasResolvedLyrics = snap.currentLyrics?.hasLyrics ?? false;
+    final hasResolvedLyrics = snap.currentLyrics?.showInStageView ?? false;
     final autoHiddenNoLyrics = track != null &&
         snap.currentLyrics != null &&
         !hasResolvedLyrics;
@@ -1484,6 +1484,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                     onPanStart: (_) => WindowControls.startDrag(),
                     onDoubleTap: _toggleMaximize,
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _buildArtworkBox(pal, track, 74),
                         const SizedBox(width: 16),
@@ -1567,27 +1568,27 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                 },
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 6,
+                                    horizontal: 12,
+                                    vertical: 10,
                                   ),
                                   decoration: BoxDecoration(
                                     color: pal.surface.withValues(alpha: 0.90),
-                                    borderRadius: BorderRadius.circular(10),
+                                    borderRadius: BorderRadius.circular(12),
                                     border: Border.all(color: pal.border),
                                   ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Container(
-                                        padding: const EdgeInsets.all(3),
+                                        padding: const EdgeInsets.all(6),
                                         decoration: BoxDecoration(
                                           color: Colors.white,
                                           borderRadius:
-                                              BorderRadius.circular(6),
+                                              BorderRadius.circular(8),
                                         ),
                                         child: QrImageView(
                                           data: widget.lanServer.lanUrl,
-                                          size: 52,
+                                          size: 96,
                                           padding: EdgeInsets.zero,
                                           backgroundColor: Colors.white,
                                           eyeStyle: const QrEyeStyle(
@@ -1602,7 +1603,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
+                                      const SizedBox(width: 12),
                                       Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
@@ -1612,18 +1613,18 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                             'SCAN TO JOIN',
                                             style: TextStyle(
                                               fontFamily: 'monospace',
-                                              fontSize: 9.5,
+                                              fontSize: 11,
                                               fontWeight: FontWeight.w700,
-                                              letterSpacing: 0.7,
+                                              letterSpacing: 0.8,
                                               color: pal.accent,
                                             ),
                                           ),
-                                          const SizedBox(height: 2),
+                                          const SizedBox(height: 4),
                                           Text(
                                             widget.lanServer.lanUrl,
                                             style: TextStyle(
                                               fontFamily: 'monospace',
-                                              fontSize: 11,
+                                              fontSize: 12.5,
                                               fontWeight: FontWeight.w600,
                                               color: pal.textPrimary,
                                             ),
@@ -1638,11 +1639,28 @@ class _JukeboxShellState extends State<JukeboxShell> {
                           ),
                           const SizedBox(width: 10),
                         ],
-                        OutlinedButton.icon(
-                          onPressed: () =>
-                              widget.orchestrator.setStageMode(false),
-                          icon: const Icon(Icons.fullscreen_exit, size: 18),
-                          label: const Text('Exit Stage (Esc)'),
+                        Tooltip(
+                          message: 'Exit Stage Mode (Esc)',
+                          child: SizedBox(
+                            width: 38,
+                            height: 38,
+                            child: OutlinedButton(
+                              onPressed: () =>
+                                  widget.orchestrator.setStageMode(false),
+                              style: OutlinedButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                side: BorderSide(color: pal.border),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.fullscreen_exit,
+                                size: 20,
+                                color: pal.textPrimary,
+                              ),
+                            ),
+                          ),
                         ),
                         if (WindowControls.isSupported) ...[
                           const SizedBox(width: 8),
