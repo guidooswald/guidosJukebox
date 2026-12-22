@@ -259,6 +259,48 @@ Future<Track?> _extractTrackFromFile(
   );
 }
 
+class _PurgeUnplayableWorkerRequest {
+  const _PurgeUnplayableWorkerRequest({
+    required this.sendPort,
+    required this.tracks,
+  });
+
+  final SendPort sendPort;
+  final List<({String id, String filePath})> tracks;
+}
+
+Future<void> _purgeUnplayableWorkerEntry(
+  _PurgeUnplayableWorkerRequest request,
+) async {
+  _lowerCurrentThreadPriorityOnWindows();
+
+  final total = request.tracks.length;
+  final unplayableIds = <String>[];
+  var checked = 0;
+
+  for (final entry in request.tracks) {
+    if (!AudioFileValidator.isPlayableAudioFile(File(entry.filePath))) {
+      unplayableIds.add(entry.id);
+    }
+    checked++;
+    if (checked % 200 == 0) {
+      request.sendPort.send({
+        'type': 'progress',
+        'checked': checked,
+        'total': total,
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+  }
+
+  request.sendPort.send({
+    'type': 'done',
+    'checked': total,
+    'total': total,
+    'unplayableIds': unplayableIds,
+  });
+}
+
 /// Recursively scans music folders on a low-priority background Isolate,
 /// extracts metadata & cover artwork, and indexes into SQLite without stalling audio or UI.
 class LibraryScanner {
@@ -395,6 +437,96 @@ class LibraryScanner {
         ),
         onError: errorPort.sendPort,
         debugName: 'jukebox_library_scanner',
+      );
+    } catch (e, st) {
+      cleanup();
+      completer.completeError(e, st);
+    }
+
+    return completer.future;
+  }
+
+  /// Validates all indexed tracks on disk in a low-priority background isolate
+  /// and removes missing or unplayable rows from SQLite without blocking the UI.
+  Future<List<String>> purgeUnplayableTracksInBackground({
+    void Function(int checked, int total)? onProgress,
+  }) async {
+    final allTracks = database.getAllTrackIdAndPaths();
+    if (allTracks.isEmpty) {
+      onProgress?.call(0, 0);
+      return const <String>[];
+    }
+
+    final receivePort = ReceivePort();
+    final errorPort = ReceivePort();
+    final completer = Completer<List<String>>();
+
+    StreamSubscription<dynamic>? sub;
+    StreamSubscription<dynamic>? errSub;
+
+    void cleanup() {
+      sub?.cancel();
+      errSub?.cancel();
+      receivePort.close();
+      errorPort.close();
+    }
+
+    errSub = errorPort.listen((dynamic errorPayload) {
+      if (!completer.isCompleted) {
+        cleanup();
+        if (errorPayload is List && errorPayload.isNotEmpty) {
+          completer.completeError(
+            StateError('Background cleanup failed: ${errorPayload.first}'),
+          );
+        } else {
+          completer.completeError(
+            StateError('Background cleanup failed: $errorPayload'),
+          );
+        }
+      }
+    });
+
+    sub = receivePort.listen((dynamic message) {
+      if (message is! Map<Object?, Object?>) return;
+      final type = message['type'] as String?;
+      if (type == 'progress') {
+        final checked = (message['checked'] as int?) ?? 0;
+        final total = (message['total'] as int?) ?? allTracks.length;
+        onProgress?.call(checked, total);
+      } else if (type == 'done') {
+        try {
+          final unplayableIds = (message['unplayableIds'] as List<dynamic>?)
+                  ?.whereType<String>()
+                  .toList() ??
+              const <String>[];
+          if (unplayableIds.isNotEmpty) {
+            database.deleteTracksByIds(unplayableIds);
+          }
+          final checked = (message['checked'] as int?) ?? allTracks.length;
+          final total = (message['total'] as int?) ?? allTracks.length;
+          onProgress?.call(checked, total);
+          cleanup();
+          if (!completer.isCompleted) {
+            completer.complete(unplayableIds);
+          }
+        } catch (e, st) {
+          cleanup();
+          if (!completer.isCompleted) {
+            completer.completeError(e, st);
+          }
+        }
+      }
+    });
+
+    try {
+      await Isolate.spawn<_PurgeUnplayableWorkerRequest>(
+        _purgeUnplayableWorkerEntry,
+        _PurgeUnplayableWorkerRequest(
+          sendPort: receivePort.sendPort,
+          tracks: allTracks,
+        ),
+        onError: errorPort.sendPort,
+        debugName: 'jukebox_unplayable_purge',
       );
     } catch (e, st) {
       cleanup();

@@ -850,6 +850,15 @@ class JukeboxDatabase {
     }
   }
 
+  /// Fast, zero-disk-I/O cleanup removing rows with unsupported or ignored paths
+  /// (e.g., macOS `._*` sidecars, hidden dotfiles, non-audio extensions).
+  /// Safe to call on startup without touching removable drives or blocking the UI.
+  int purgeInvalidTrackPaths() {
+    return purgeUnplayableTracks(
+      validator: AudioFileValidator.isSupportedFilePath,
+    );
+  }
+
   /// Removes any tracks that fail [validator] (or [AudioFileValidator.isPlayableAudioFile]).
   int purgeUnplayableTracks({bool Function(String filePath)? validator}) {
     final check = validator ??

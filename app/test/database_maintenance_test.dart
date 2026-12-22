@@ -288,6 +288,50 @@ void main() {
       expect(withLyrics, {'t1'});
     });
 
+    test('purgeInvalidTrackPaths removes junk paths without touching disk', () {
+      db.upsertTracks([
+        const Track(
+          id: 'bad_appledouble',
+          filePath: r'Z:\unplugged\._ghost.mp3',
+          title: 'Ghost',
+          artist: 'Unknown',
+          album: '',
+          genre: '',
+          durationMs: 1000,
+          addedAtMs: 10,
+        ),
+        const Track(
+          id: 'bad_ext',
+          filePath: r'Z:\unplugged\readme.txt',
+          title: 'Readme',
+          artist: 'Unknown',
+          album: '',
+          genre: '',
+          durationMs: 1000,
+          addedAtMs: 11,
+        ),
+        const Track(
+          id: 'valid_unplugged',
+          filePath: r'Z:\unplugged\real_song.mp3',
+          title: 'Real Song',
+          artist: 'Artist X',
+          album: '',
+          genre: 'Rock',
+          durationMs: 180000,
+          addedAtMs: 12,
+        ),
+      ]);
+
+      final removed = db.purgeInvalidTrackPaths();
+      expect(removed, 2);
+      expect(db.getTrackById('bad_appledouble'), isNull);
+      expect(db.getTrackById('bad_ext'), isNull);
+      // Existing fixtures (t1, t2) and valid unplugged track stay intact.
+      expect(db.getTrackById('valid_unplugged'), isNotNull);
+      expect(db.getTrackById('t1'), isNotNull);
+      expect(db.getTrackById('t2'), isNotNull);
+    });
+
     test('Stage Web UI renders 3 upcoming lyric lines', () {
       expect(EmbeddedWebPages.stageHtml, contains('id="lNext1"'));
       expect(EmbeddedWebPages.stageHtml, contains('id="lNext2"'));

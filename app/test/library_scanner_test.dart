@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:guidos_jukebox/core/models/track.dart';
 import 'package:guidos_jukebox/data/jukebox_database.dart';
 import 'package:guidos_jukebox/data/library_scanner.dart';
 import 'package:path/path.dart' as p;
@@ -82,6 +83,83 @@ void main() {
       File(p.join(musicDir.path, 'Artist B - Song Two.wav')).deleteSync();
       final afterDelete = await scanner.scanFolders([musicDir.path]);
       expect(afterDelete, 1);
+    } finally {
+      db.close();
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    }
+  });
+
+  test(
+      'LibraryScanner.purgeUnplayableTracksInBackground removes missing and corrupt files',
+      () async {
+    final tempDir = Directory.systemTemp.createTempSync('jukebox_purge_test_');
+    final musicDir = Directory(p.join(tempDir.path, 'music'))..createSync();
+    final artDir = Directory(p.join(tempDir.path, 'art'))..createSync();
+    final db = await JukeboxDatabase.open(p.join(tempDir.path, 'jukebox.db'));
+
+    try {
+      final goodFile = File(p.join(musicDir.path, 'valid.wav'));
+      _writeTinyWav(goodFile);
+
+      final corruptFile = File(p.join(musicDir.path, 'corrupt.mp3'))
+        ..writeAsBytesSync(
+          Uint8List(512)
+            ..setAll(0, [0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00]),
+        );
+      final missingPath = p.join(musicDir.path, 'missing.mp3');
+
+      db.upsertTracks([
+        Track(
+          id: 'good',
+          filePath: goodFile.path,
+          title: 'Good',
+          artist: 'A',
+          album: '',
+          genre: '',
+          durationMs: 1000,
+          addedAtMs: 1,
+        ),
+        Track(
+          id: 'corrupt',
+          filePath: corruptFile.path,
+          title: 'Corrupt',
+          artist: 'B',
+          album: '',
+          genre: '',
+          durationMs: 1000,
+          addedAtMs: 2,
+        ),
+        Track(
+          id: 'missing',
+          filePath: missingPath,
+          title: 'Missing',
+          artist: 'C',
+          album: '',
+          genre: '',
+          durationMs: 1000,
+          addedAtMs: 3,
+        ),
+      ]);
+
+      final scanner = LibraryScanner(
+        database: db,
+        artworkDirectory: artDir,
+      );
+
+      final progressCalls = <(int, int)>[];
+      final removedIds = await scanner.purgeUnplayableTracksInBackground(
+        onProgress: (checked, total) => progressCalls.add((checked, total)),
+      );
+
+      expect(removedIds.toSet(), {'corrupt', 'missing'});
+      expect(db.countTracks(), 1);
+      expect(db.getTrackById('good'), isNotNull);
+      expect(db.getTrackById('corrupt'), isNull);
+      expect(db.getTrackById('missing'), isNull);
+      expect(progressCalls, isNotEmpty);
+      expect(progressCalls.last, (3, 3));
     } finally {
       db.close();
       if (tempDir.existsSync()) {

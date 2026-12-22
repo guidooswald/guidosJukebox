@@ -67,8 +67,21 @@ class _DatabaseMaintenanceDialogState extends State<DatabaseMaintenanceDialog> {
     });
     await Future<void>.delayed(Duration.zero);
     try {
-      final removed = widget.database.purgeUnplayableTracks();
-      widget.orchestrator.notifyLibraryMutated();
+      final removedIds = await widget.scanner.purgeUnplayableTracksInBackground(
+        onProgress: (checked, total) {
+          if (!mounted) return;
+          setState(() {
+            _statusMessage =
+                'Checking ${_formatCount(checked)} / ${_formatCount(total)} indexed file(s)...';
+          });
+        },
+      );
+      if (removedIds.isNotEmpty) {
+        widget.orchestrator.onTracksRemoved(removedIds);
+      } else {
+        widget.orchestrator.notifyLibraryMutated();
+      }
+      final removed = removedIds.length;
       _setStatus(
         removed == 0
             ? 'All indexed tracks are playable and available on disk.'

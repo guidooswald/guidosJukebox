@@ -29,7 +29,7 @@ Future<void> main() async {
   final database = await JukeboxDatabase.open(
     p.join(dataRoot.path, 'jukebox.db'),
   );
-  database.purgeUnplayableTracks();
+  database.purgeInvalidTrackPaths();
   final artworkDir = Directory(p.join(dataRoot.path, 'artwork'));
   final scanner = LibraryScanner(
     database: database,
@@ -56,7 +56,11 @@ Future<void> main() async {
     artworkResolver: artworkResolver,
     trackAnalyzer: trackAnalyzer,
   );
-  await orchestrator.initialize();
+  try {
+    await orchestrator.initialize();
+  } catch (e, st) {
+    debugPrint('Orchestrator initialization failed: $e\n$st');
+  }
 
   final lanServer = LanServer(
     database: database,
@@ -64,7 +68,11 @@ Future<void> main() async {
     orchestrator: orchestrator,
     uploadsDirectory: Directory(p.join(dataRoot.path, 'session_uploads')),
   );
-  await lanServer.start();
+  try {
+    await lanServer.start();
+  } catch (e, st) {
+    debugPrint('LAN server start failed: $e\n$st');
+  }
 
   runApp(
     GuidosJukeboxApp(
