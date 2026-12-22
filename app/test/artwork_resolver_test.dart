@@ -200,6 +200,12 @@ void main() {
             200,
           );
         }
+        if (req.url.host == 'api.deezer.com') {
+          return http.Response(jsonEncode({'data': <dynamic>[]}), 200);
+        }
+        if (req.url.host == 'www.theaudiodb.com') {
+          return http.Response(jsonEncode({'album': null}), 200);
+        }
         imageDownloads++;
         return http.Response('', 404);
       });
@@ -663,7 +669,11 @@ void main() {
       // 3. No fallback queries when backends return HTTP 503.
       final seenTerms = <String>[];
       final errClient = MockClient((req) async {
-        seenTerms.add('${req.url.host}:${req.url.queryParameters['term'] ?? req.url.queryParameters['query']}');
+        final q = req.url.queryParameters['term'] ??
+            req.url.queryParameters['q'] ??
+            req.url.queryParameters['query'] ??
+            req.url.queryParameters['s'];
+        seenTerms.add('${req.url.host}:$q');
         return http.Response('unavailable', 503);
       });
       final errRes = await ArtworkResolver(
@@ -674,8 +684,19 @@ void main() {
       expect(errRes.candidates, isEmpty);
       expect(errRes.notice, isNull);
       expect(errRes.error, contains('503'));
-      // Only combined iTunes song query + combined MusicBrainz query (no title-only/artist-only retries).
-      expect(seenTerms.length, 2);
+      // Only combined queries (no title-only or artist-only fallback retries on 503).
+      expect(
+        seenTerms.every(
+          (t) =>
+              t.contains('Daft Punk One More Time') ||
+              (t.startsWith('musicbrainz.org:') &&
+                  t.contains('Daft Punk') &&
+                  t.contains('One More Time')) ||
+              t == 'www.theaudiodb.com:Daft Punk',
+        ),
+        isTrue,
+        reason: 'Unexpected fallback query on 503: $seenTerms',
+      );
     });
 
     test('resolveArtwork recovers cover art via title-only and artist-only fallbacks',
@@ -807,6 +828,196 @@ void main() {
         strictMatch: true,
       );
       expect(strictRejectResolved, isNull);
+    });
+
+    test(
+        'iTunes DE storefront fallback recovers German catalog tracks when US returns empty',
+        () async {
+      final track = makeTrack(
+        't_de_song',
+        title: 'Bleibt alles anders',
+        artist: 'Herbert Grönemeyer',
+        album: 'Bleibt alles anders',
+      );
+      db.upsertTracks([track]);
+
+      final fakeImage = Uint8List.fromList(List<int>.filled(800, 77));
+      final client = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          if (req.url.queryParameters['country'] == 'DE') {
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'artistName': 'Herbert Grönemeyer',
+                    'trackName': 'Bleibt alles anders',
+                    'collectionName': 'Bleibt alles anders',
+                    'artworkUrl100': 'https://cdn.example.com/de_100x100bb.jpg',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response(jsonEncode({'results': <dynamic>[]}), 200);
+        }
+        if (req.url.host == 'cdn.example.com') {
+          return http.Response.bytes(
+            fakeImage,
+            200,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
+        return http.Response(jsonEncode({}), 200);
+      });
+
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      );
+
+      final searchRes = await resolver.searchOnlineCandidates(
+        artist: 'Herbert Grönemeyer',
+        title: 'Bleibt alles anders',
+        album: 'Bleibt alles anders',
+      );
+      expect(searchRes.error, isNull);
+      expect(searchRes.candidates.first.source, 'iTunes (DE)');
+      expect(
+        searchRes.candidates.first.fullUrl,
+        'https://cdn.example.com/de_600x600bb.jpg',
+      );
+
+      final autoPath = await resolver.resolveArtwork(
+        track,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: true,
+      );
+      expect(autoPath, isNotNull);
+      expect(ArtworkResolver.isStrictOnlineArtworkPath(autoPath), isTrue);
+    });
+
+    test(
+        'searchOnlineCandidates includes Deezer and TheAudioDB covers and skips blank Deezer placeholders',
+        () async {
+      final client = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          return http.Response(jsonEncode({'results': <dynamic>[]}), 200);
+        }
+        if (req.url.host == 'api.deezer.com') {
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'title': 'Placeholder Track',
+                  'artist': {'name': 'Ghost'},
+                  'album': {
+                    'title': 'Empty',
+                    'cover_xl':
+                        'https://cdn-images.dzcdn.net/images/cover//1000x1000.jpg',
+                  },
+                },
+                {
+                  'title': 'Bleibt alles anders',
+                  'artist': {'name': 'Herbert Grönemeyer'},
+                  'album': {
+                    'title': 'Bleibt alles anders',
+                    'cover_medium': 'https://dzcdn.example.com/med.jpg',
+                    'cover_xl': 'https://dzcdn.example.com/xl.jpg',
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.host == 'www.theaudiodb.com') {
+          return http.Response(
+            jsonEncode({
+              'album': [
+                {
+                  'strArtist': 'Herbert Grönemeyer',
+                  'strAlbum': 'Bleibt alles anders',
+                  'strAlbumThumb': 'https://tadb.example.com/thumb.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'recordings': <dynamic>[]}), 200);
+      });
+
+      final res = await ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      ).searchOnlineCandidates(
+        artist: 'Herbert Grönemeyer',
+        title: 'Bleibt alles anders',
+        album: 'Bleibt alles anders',
+      );
+
+      expect(res.error, isNull);
+      expect(res.candidates.map((c) => c.source).toSet(),
+          {'Deezer', 'TheAudioDB'});
+      expect(
+        res.candidates.any((c) => c.fullUrl.contains('/images/cover//')),
+        isFalse,
+      );
+    });
+
+    test(
+        'useEmbeddedArtwork pins embedded cover so forceOnline preserves it and describeArtworkSource reports Embedded (Pinned)',
+        () async {
+      final onlineFile = File(p.join(artDir.path, 't1_online_strict.jpg'))
+        ..writeAsBytesSync(Uint8List.fromList(List<int>.filled(700, 99)));
+      final track = makeTrack('t1', artworkPath: onlineFile.path);
+      db.upsertTracks([track]);
+
+      var httpCalls = 0;
+      final client = MockClient((_) async {
+        httpCalls++;
+        return http.Response('', 500);
+      });
+
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      );
+
+      expect(resolver.hasEmbeddedArtwork(track), isTrue);
+      expect(
+        ArtworkResolver.describeArtworkSource(onlineFile.path),
+        'Online (Strict)',
+      );
+
+      final pinRes = await resolver.useEmbeddedArtwork(track);
+      expect(pinRes.error, isNull);
+      expect(pinRes.path, isNotNull);
+      expect(
+        p.basename(pinRes.path!),
+        startsWith('t1_manual_embedded_'),
+      );
+      expect(ArtworkResolver.isManualArtworkPath(pinRes.path), isTrue);
+      expect(
+        ArtworkResolver.describeArtworkSource(pinRes.path),
+        'Embedded (Pinned)',
+      );
+      expect(db.getTrackById('t1')?.artworkPath, pinRes.path);
+
+      final pinnedTrack = db.getTrackById('t1')!;
+      final resolved = await resolver.resolveArtwork(
+        pinnedTrack,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: true,
+      );
+      expect(resolved, pinRes.path);
+      expect(httpCalls, 0);
     });
   });
 }

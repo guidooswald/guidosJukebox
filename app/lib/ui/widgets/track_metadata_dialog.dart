@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../../audio/dual_deck_orchestrator.dart';
 import '../../core/models/track.dart';
 import '../../data/jukebox_database.dart';
+import '../../domain/artwork_resolver.dart';
 import '../../domain/duplicate_finder.dart';
 import '../core/jukebox_themes.dart';
 import '../core/turntable_icon_painter.dart';
@@ -41,6 +42,8 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
   bool _copiedPath = false;
   String? _statusMessage;
   bool _statusIsError = false;
+  bool _hasEmbeddedArtwork = false;
+  bool _applyingEmbeddedArt = false;
   List<DuplicateTrackInfo> _duplicates = const [];
 
   @override
@@ -86,6 +89,20 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
     }
 
     _duplicates = widget.database.getDuplicatesForTrack(track.id);
+    if (widget.orchestrator != null) {
+      _hasEmbeddedArtwork =
+          widget.orchestrator!.artworkResolver.hasEmbeddedArtwork(track);
+    } else {
+      try {
+        final file = File(track.filePath);
+        _hasEmbeddedArtwork = file.existsSync() &&
+            readMetadata(file, getImage: true)
+                .pictures
+                .any((pic) => pic.bytes.length >= 128);
+      } catch (_) {
+        _hasEmbeddedArtwork = false;
+      }
+    }
   }
 
   Future<void> _copyPath() async {
@@ -174,6 +191,37 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
     );
   }
 
+  Future<void> _useEmbeddedArtwork() async {
+    final orchestrator = widget.orchestrator;
+    if (orchestrator == null || _applyingEmbeddedArt) return;
+    setState(() {
+      _applyingEmbeddedArt = true;
+      _statusMessage = null;
+      _statusIsError = false;
+    });
+
+    final res = await orchestrator.artworkResolver.useEmbeddedArtwork(_track);
+    if (!mounted) return;
+    if (res.path == null) {
+      setState(() {
+        _applyingEmbeddedArt = false;
+        _statusIsError = true;
+        _statusMessage =
+            res.error ?? 'No embedded artwork found in this audio file.';
+      });
+      return;
+    }
+
+    orchestrator.applyTrackArtwork(_track.id, res.path!);
+    setState(() {
+      _applyingEmbeddedArt = false;
+      _track = _track.copyWith(artworkPath: res.path!);
+      _hasEmbeddedArtwork = true;
+      _statusIsError = false;
+      _statusMessage = 'Applied embedded artwork from audio file (pinned).';
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
@@ -220,6 +268,7 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
       ('Modified', modifiedText),
       ('ReplayGain', replayGainText),
       ('Source', sourceText),
+      ('Artwork', ArtworkResolver.describeArtworkSource(track.artworkPath)),
       ('Lyrics', _lyricsStatus),
     ];
 
@@ -437,30 +486,54 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
               ),
               const SizedBox(height: 16),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  FilledButton.icon(
-                    onPressed: _revealInExplorer,
-                    icon: const Icon(Icons.folder_open, size: 16),
-                    label: const Text('Show in File Explorer'),
-                  ),
-                  if (widget.orchestrator != null) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: _openArtworkSearch,
-                      icon: const Icon(Icons.image_search_outlined, size: 16),
-                      label: const Text('Search Artwork'),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: _revealInExplorer,
+                          icon: const Icon(Icons.folder_open, size: 16),
+                          label: const Text('Show in File Explorer'),
+                        ),
+                        if (widget.orchestrator != null) ...[
+                          OutlinedButton.icon(
+                            onPressed: _openArtworkSearch,
+                            icon: const Icon(
+                              Icons.image_search_outlined,
+                              size: 16,
+                            ),
+                            label: const Text('Search Artwork'),
+                          ),
+                          Tooltip(
+                            message: _hasEmbeddedArtwork
+                                ? 'Restore and pin the cover embedded in this audio file'
+                                : 'No embedded cover image in this audio file',
+                            child: OutlinedButton.icon(
+                              onPressed:
+                                  (_hasEmbeddedArtwork && !_applyingEmbeddedArt)
+                                      ? _useEmbeddedArtwork
+                                      : null,
+                              icon: const Icon(Icons.album_outlined, size: 16),
+                              label: const Text('Use Embedded Artwork'),
+                            ),
+                          ),
+                        ],
+                        OutlinedButton.icon(
+                          onPressed: _copyPath,
+                          icon: Icon(
+                            _copiedPath ? Icons.check : Icons.copy,
+                            size: 16,
+                          ),
+                          label: Text(_copiedPath ? 'Copied' : 'Copy Path'),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                   const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: _copyPath,
-                    icon: Icon(
-                      _copiedPath ? Icons.check : Icons.copy,
-                      size: 16,
-                    ),
-                    label: Text(_copiedPath ? 'Copied' : 'Copy Path'),
-                  ),
-                  const Spacer(),
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
                     child: const Text('Close'),

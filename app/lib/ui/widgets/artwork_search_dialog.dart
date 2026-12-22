@@ -143,7 +143,7 @@ class _ArtworkSearchDialogState extends State<ArtworkSearchDialog> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Edit artist, title, or album before searching iTunes & Cover Art Archive. Manually chosen covers are preserved automatically.',
+                'Edit artist, title, or album before searching iTunes (Global & DE), Deezer, TheAudioDB & Cover Art Archive. Manually chosen covers are preserved automatically.',
                 style: TextStyle(color: pal.textSecondary, fontSize: 12.5),
               ),
               const SizedBox(height: 14),

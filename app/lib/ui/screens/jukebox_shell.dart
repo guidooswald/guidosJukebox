@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +23,7 @@ import '../widgets/audio_visualizer.dart';
 import '../widgets/host_pin_dialog.dart';
 import '../widgets/lyrics_panel.dart';
 import '../widgets/lyrics_search_dialog.dart';
+import '../widgets/pane_resize_handle.dart';
 import '../widgets/qr_join_dialog.dart';
 import '../widgets/smart_marquee_text.dart';
 import '../widgets/song_mix_timeline.dart';
@@ -71,14 +73,49 @@ class _JukeboxShellState extends State<JukeboxShell> {
   bool _userHidLyrics = false;
   bool _isMaximized = false;
 
+  static const double _defaultLeftPaneFraction = 0.60;
+  static const double _defaultVisualizerHeight = 145.0;
+  static const double _defaultLargeCoverHeight = 192.0;
+  static const double _defaultLargeCoverWidthFraction = 0.42;
+
+  double _leftPaneFraction = _defaultLeftPaneFraction;
+  double _visualizerHeight = _defaultVisualizerHeight;
+  double _largeCoverHeight = _defaultLargeCoverHeight;
+  double _largeCoverWidthFraction = _defaultLargeCoverWidthFraction;
+
   @override
   void initState() {
     super.initState();
+    _loadPaneSizes();
     _refreshFilterCounts();
     _refreshSearch();
     _syncMaximizedState();
     widget.orchestrator.libraryVersionNotifier.addListener(_onLibraryChanged);
     widget.orchestrator.noticeNotifier.addListener(_onOrchestratorNotice);
+  }
+
+  void _loadPaneSizes() {
+    final leftRatio =
+        double.tryParse(widget.database.getSetting('kiosk_left_pane_ratio') ?? '');
+    if (leftRatio != null) {
+      _leftPaneFraction = leftRatio.clamp(0.35, 0.78);
+    }
+    final visH =
+        double.tryParse(widget.database.getSetting('kiosk_visualizer_height') ?? '');
+    if (visH != null) {
+      _visualizerHeight = visH.clamp(72.0, 420.0);
+    }
+    final coverH =
+        double.tryParse(widget.database.getSetting('kiosk_large_cover_height') ?? '');
+    if (coverH != null) {
+      _largeCoverHeight = coverH.clamp(156.0, 420.0);
+    }
+    final coverW = double.tryParse(
+      widget.database.getSetting('kiosk_large_cover_width_ratio') ?? '',
+    );
+    if (coverW != null) {
+      _largeCoverWidthFraction = coverW.clamp(0.22, 0.64);
+    }
   }
 
   void _onLibraryChanged() {
@@ -419,19 +456,59 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.all(16),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            flex: 6,
-                            child: _buildNowPlayingPane(pal, snap),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            flex: 4,
-                            child: _buildRightPanel(pal, snap),
-                          ),
-                        ],
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          const handleSize = PaneResizeHandle.hitThickness;
+                          final usable =
+                              math.max(1.0, constraints.maxWidth - handleSize);
+                          final minLeft = math.min(420.0, usable * 0.45);
+                          final maxLeft = math.max(
+                            minLeft,
+                            usable - math.min(280.0, usable * 0.35),
+                          );
+                          final leftWidth =
+                              (_leftPaneFraction * usable).clamp(minLeft, maxLeft);
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SizedBox(
+                                width: leftWidth,
+                                child: _buildNowPlayingPane(pal, snap),
+                              ),
+                              PaneResizeHandle(
+                                axis: Axis.vertical,
+                                tooltip:
+                                    'Drag to resize panes • Double-click to reset',
+                                onDragDelta: (dx) {
+                                  setState(() {
+                                    _leftPaneFraction =
+                                        ((leftWidth + dx).clamp(minLeft, maxLeft)) /
+                                            usable;
+                                  });
+                                },
+                                onDragEnd: () {
+                                  widget.database.setSetting(
+                                    'kiosk_left_pane_ratio',
+                                    _leftPaneFraction.toStringAsFixed(4),
+                                  );
+                                },
+                                onDoubleTap: () {
+                                  setState(
+                                    () => _leftPaneFraction =
+                                        _defaultLeftPaneFraction,
+                                  );
+                                  widget.database.setSetting(
+                                    'kiosk_left_pane_ratio',
+                                    _defaultLeftPaneFraction.toStringAsFixed(4),
+                                  );
+                                },
+                              ),
+                              Expanded(
+                                child: _buildRightPanel(pal, snap),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -687,21 +764,58 @@ class _JukeboxShellState extends State<JukeboxShell> {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final coverSize = constraints.maxHeight
-                      .clamp(120.0, constraints.maxWidth * 0.44);
+                  const handleSize = PaneResizeHandle.hitThickness;
+                  final usable =
+                      math.max(1.0, constraints.maxWidth - handleSize);
+                  final minCol = math.min(140.0, usable * 0.30);
+                  final maxCol = math.max(minCol, usable * 0.64);
+                  final coverColWidth =
+                      (_largeCoverWidthFraction * usable).clamp(minCol, maxCol);
+                  final maxCoverSide = math.max(96.0, constraints.maxHeight);
+                  final coverSize =
+                      math.min(coverColWidth, maxCoverSide).clamp(96.0, maxCoverSide);
                   return Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Align(
-                        alignment: Alignment.center,
-                        child: _buildClickableArtwork(
-                          pal,
-                          track,
-                          coverSize,
-                          expanded: true,
+                      SizedBox(
+                        width: coverColWidth,
+                        child: Center(
+                          child: _buildClickableArtwork(
+                            pal,
+                            track,
+                            coverSize,
+                            expanded: true,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 16),
+                      PaneResizeHandle(
+                        axis: Axis.vertical,
+                        tooltip:
+                            'Drag to resize cover & visualizer • Double-click to reset',
+                        onDragDelta: (dx) {
+                          setState(() {
+                            _largeCoverWidthFraction =
+                                ((coverColWidth + dx).clamp(minCol, maxCol)) /
+                                    usable;
+                          });
+                        },
+                        onDragEnd: () {
+                          widget.database.setSetting(
+                            'kiosk_large_cover_width_ratio',
+                            _largeCoverWidthFraction.toStringAsFixed(4),
+                          );
+                        },
+                        onDoubleTap: () {
+                          setState(
+                            () => _largeCoverWidthFraction =
+                                _defaultLargeCoverWidthFraction,
+                          );
+                          widget.database.setSetting(
+                            'kiosk_large_cover_width_ratio',
+                            _defaultLargeCoverWidthFraction.toStringAsFixed(4),
+                          );
+                        },
+                      ),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -797,221 +911,321 @@ class _JukeboxShellState extends State<JukeboxShell> {
               ),
             ),
           ] else ...[
-            if (_largeCoverMode) ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildClickableArtwork(pal, track, 192, expanded: true),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: SizedBox(
-                      height: 192,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onSecondaryTap: track != null
-                                      ? () => _showTrackMetadata(track)
-                                      : null,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      _buildDeckBadgeRow(pal, snap),
-                                      const SizedBox(height: 8),
-                                      SmartMarqueeText(
-                                        track?.title ?? 'No track playing',
-                                        style: TextStyle(
-                                          color: pal.textPrimary,
-                                          fontSize: 21,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: -0.4,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      SmartMarqueeText(
-                                        track?.displaySubtitle ??
-                                            'Click "Scan Music" or "Add Folder" to load tracks',
-                                        style: TextStyle(
-                                          color: pal.textSecondary,
-                                          fontSize: 13.5,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, area) {
+                  final lyricsHeaderAndBox = <Widget>[
+                    Row(
+                      children: [
+                        Text(
+                          'SONG LYRICS',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.7,
+                            color: pal.textMuted,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (track != null) ...[
+                          OutlinedButton.icon(
+                            onPressed: () =>
+                                _openLyricsSearch(track, snap.durationMs),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              minimumSize: const Size(0, 26),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            icon: const Icon(Icons.search, size: 13),
+                            label: const Text(
+                              'Search Lyrics',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        if (snap.currentLyrics != null)
+                          _pill(
+                            pal,
+                            snap.currentLyrics!.sourceLabel,
+                            highlighted: snap.currentLyrics!.hasLyrics,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: pal.canvas,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: pal.border),
+                        ),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ValueListenableBuilder<int>(
+                              valueListenable:
+                                  widget.orchestrator.positionNotifier,
+                              builder: (context, posMs, _) =>
+                                  ValueListenableBuilder<int>(
+                                valueListenable:
+                                    widget.orchestrator.lyricsOffsetNotifier,
+                                builder: (context, offsetMs, _) => LyricsPanel(
+                                  lyrics: snap.currentLyrics,
+                                  positionMs: posMs,
+                                  durationMs: snap.durationMs,
+                                  offsetMs: offsetMs,
                                 ),
                               ),
-                              const SizedBox(width: 12),
-                              _buildNextTrackMiniCard(
-                                pal,
-                                nextUpTrack,
-                                height: 80,
+                            ),
+                            if (snap.currentLyrics?.isSynced ?? false)
+                              Positioned(
+                                top: 8,
+                                right: 8,
+                                child: _buildLyricsSyncOverlay(pal),
                               ),
-                            ],
-                          ),
-                          const Spacer(),
-                          _buildVisualizerHeader(
-                            pal,
-                            snap,
-                            compact: true,
-                            showLyrics: showLyrics,
-                            autoHiddenNoLyrics: autoHiddenNoLyrics,
-                          ),
-                          const SizedBox(height: 6),
-                          AudioVisualizer(
-                            frameListenable:
-                                widget.orchestrator.audioEngine.frameNotifier,
-                            preset: snap.activePreset,
-                            colorScheme: snap.activeColorScheme,
-                            isPlaying: snap.isPlaying,
-                            onTap:
-                                widget.orchestrator.cycleVisualizerColorScheme,
-                            height: 76,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ] else ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  _buildClickableArtwork(pal, track, 88, expanded: false),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onSecondaryTap: track != null
-                          ? () => _showTrackMetadata(track)
-                          : null,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildDeckBadgeRow(pal, snap),
-                          const SizedBox(height: 8),
-                          SmartMarqueeText(
-                            track?.title ?? 'No track playing',
-                            style: TextStyle(
-                              color: pal.textPrimary,
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.4,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          SmartMarqueeText(
-                            track?.displaySubtitle ??
-                                'Click "Scan Music" or "Add Folder" to load tracks',
-                            style: TextStyle(
-                              color: pal.textSecondary,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  _buildNextTrackMiniCard(pal, nextUpTrack, height: 84),
-                ],
-              ),
-              const SizedBox(height: 16),
-              _buildVisualizerHeader(
-                pal,
-                snap,
-                showLyrics: showLyrics,
-                autoHiddenNoLyrics: autoHiddenNoLyrics,
-              ),
-              const SizedBox(height: 10),
-              AudioVisualizer(
-                frameListenable: widget.orchestrator.audioEngine.frameNotifier,
-                preset: snap.activePreset,
-                colorScheme: snap.activeColorScheme,
-                isPlaying: snap.isPlaying,
-                onTap: widget.orchestrator.cycleVisualizerColorScheme,
-                height: 145,
-              ),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Text(
-                  'SONG LYRICS',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.7,
-                    color: pal.textMuted,
-                  ),
-                ),
-                const Spacer(),
-                if (track != null) ...[
-                  OutlinedButton.icon(
-                    onPressed: () => _openLyricsSearch(track, snap.durationMs),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 3,
-                      ),
-                      minimumSize: const Size(0, 26),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    icon: const Icon(Icons.search, size: 13),
-                    label: const Text(
-                      'Search Lyrics',
-                      style: TextStyle(fontSize: 11),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                if (snap.currentLyrics != null)
-                  _pill(
-                    pal,
-                    snap.currentLyrics!.sourceLabel,
-                    highlighted: snap.currentLyrics!.hasLyrics,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: pal.canvas,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: pal.border),
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ValueListenableBuilder<int>(
-                      valueListenable: widget.orchestrator.positionNotifier,
-                      builder: (context, posMs, _) =>
-                          ValueListenableBuilder<int>(
-                        valueListenable:
-                            widget.orchestrator.lyricsOffsetNotifier,
-                        builder: (context, offsetMs, _) => LyricsPanel(
-                          lyrics: snap.currentLyrics,
-                          positionMs: posMs,
-                          durationMs: snap.durationMs,
-                          offsetMs: offsetMs,
+                          ],
                         ),
                       ),
                     ),
-                    if (snap.currentLyrics?.isSynced ?? false)
-                      Positioned(
-                        top: 8,
-                        right: 8,
-                        child: _buildLyricsSyncOverlay(pal),
+                  ];
+
+                  if (_largeCoverMode) {
+                    final maxTopH = math.max(176.0, area.maxHeight - 150.0);
+                    final topH = _largeCoverHeight.clamp(156.0, maxTopH);
+                    final coverSize = math
+                        .min(topH, area.maxWidth * 0.42)
+                        .clamp(120.0, topH);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          height: topH,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              _buildClickableArtwork(
+                                pal,
+                                track,
+                                coverSize,
+                                expanded: true,
+                              ),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(
+                                          child: GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onSecondaryTap: track != null
+                                                ? () =>
+                                                    _showTrackMetadata(track)
+                                                : null,
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                _buildDeckBadgeRow(pal, snap),
+                                                const SizedBox(height: 8),
+                                                SmartMarqueeText(
+                                                  track?.title ??
+                                                      'No track playing',
+                                                  style: TextStyle(
+                                                    color: pal.textPrimary,
+                                                    fontSize: 21,
+                                                    fontWeight: FontWeight.w700,
+                                                    letterSpacing: -0.4,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 3),
+                                                SmartMarqueeText(
+                                                  track?.displaySubtitle ??
+                                                      'Click "Scan Music" or "Add Folder" to load tracks',
+                                                  style: TextStyle(
+                                                    color: pal.textSecondary,
+                                                    fontSize: 13.5,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        _buildNextTrackMiniCard(
+                                          pal,
+                                          nextUpTrack,
+                                          height: 80,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    _buildVisualizerHeader(
+                                      pal,
+                                      snap,
+                                      compact: true,
+                                      showLyrics: showLyrics,
+                                      autoHiddenNoLyrics: autoHiddenNoLyrics,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Expanded(
+                                      child: AudioVisualizer(
+                                        frameListenable: widget.orchestrator
+                                            .audioEngine.frameNotifier,
+                                        preset: snap.activePreset,
+                                        colorScheme: snap.activeColorScheme,
+                                        isPlaying: snap.isPlaying,
+                                        onTap: widget.orchestrator
+                                            .cycleVisualizerColorScheme,
+                                        expandHeight: true,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        PaneResizeHandle(
+                          axis: Axis.horizontal,
+                          tooltip:
+                              'Drag to resize cover & lyrics • Double-click to reset',
+                          onDragDelta: (dy) {
+                            setState(() {
+                              _largeCoverHeight =
+                                  (topH + dy).clamp(156.0, maxTopH);
+                            });
+                          },
+                          onDragEnd: () {
+                            widget.database.setSetting(
+                              'kiosk_large_cover_height',
+                              _largeCoverHeight.toStringAsFixed(1),
+                            );
+                          },
+                          onDoubleTap: () {
+                            setState(
+                              () =>
+                                  _largeCoverHeight = _defaultLargeCoverHeight,
+                            );
+                            widget.database.setSetting(
+                              'kiosk_large_cover_height',
+                              _defaultLargeCoverHeight.toStringAsFixed(1),
+                            );
+                          },
+                        ),
+                        ...lyricsHeaderAndBox,
+                      ],
+                    );
+                  }
+
+                  final remH = math.max(220.0, area.maxHeight - 165.0);
+                  final maxVisH = math.max(96.0, remH - 120.0);
+                  final visH = _visualizerHeight.clamp(72.0, maxVisH);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          _buildClickableArtwork(
+                            pal,
+                            track,
+                            88,
+                            expanded: false,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onSecondaryTap: track != null
+                                  ? () => _showTrackMetadata(track)
+                                  : null,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _buildDeckBadgeRow(pal, snap),
+                                  const SizedBox(height: 8),
+                                  SmartMarqueeText(
+                                    track?.title ?? 'No track playing',
+                                    style: TextStyle(
+                                      color: pal.textPrimary,
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.4,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  SmartMarqueeText(
+                                    track?.displaySubtitle ??
+                                        'Click "Scan Music" or "Add Folder" to load tracks',
+                                    style: TextStyle(
+                                      color: pal.textSecondary,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          _buildNextTrackMiniCard(pal, nextUpTrack, height: 84),
+                        ],
                       ),
-                  ],
-                ),
+                      const SizedBox(height: 16),
+                      _buildVisualizerHeader(
+                        pal,
+                        snap,
+                        showLyrics: showLyrics,
+                        autoHiddenNoLyrics: autoHiddenNoLyrics,
+                      ),
+                      const SizedBox(height: 10),
+                      AudioVisualizer(
+                        frameListenable:
+                            widget.orchestrator.audioEngine.frameNotifier,
+                        preset: snap.activePreset,
+                        colorScheme: snap.activeColorScheme,
+                        isPlaying: snap.isPlaying,
+                        onTap: widget.orchestrator.cycleVisualizerColorScheme,
+                        height: visH,
+                      ),
+                      PaneResizeHandle(
+                        axis: Axis.horizontal,
+                        tooltip:
+                            'Drag to resize visualizer & lyrics • Double-click to reset',
+                        onDragDelta: (dy) {
+                          setState(() {
+                            _visualizerHeight =
+                                (visH + dy).clamp(72.0, maxVisH);
+                          });
+                        },
+                        onDragEnd: () {
+                          widget.database.setSetting(
+                            'kiosk_visualizer_height',
+                            _visualizerHeight.toStringAsFixed(1),
+                          );
+                        },
+                        onDoubleTap: () {
+                          setState(
+                            () => _visualizerHeight = _defaultVisualizerHeight,
+                          );
+                          widget.database.setSetting(
+                            'kiosk_visualizer_height',
+                            _defaultVisualizerHeight.toStringAsFixed(1),
+                          );
+                        },
+                      ),
+                      ...lyricsHeaderAndBox,
+                    ],
+                  );
+                },
               ),
             ),
           ],

@@ -337,5 +337,12 @@ void main() {
       expect(EmbeddedWebPages.stageHtml, contains('id="lNext2"'));
       expect(EmbeddedWebPages.stageHtml, contains('id="lNext3"'));
     });
+
+    test('Guest Web UI includes reload button, 60s auto-reload, and visibility resync', () {
+      expect(EmbeddedWebPages.guestHtml, contains('id="reloadBtn"'));
+      expect(EmbeddedWebPages.guestHtml, contains('async function reloadAll('));
+      expect(EmbeddedWebPages.guestHtml, contains('const AUTO_RELOAD_MS = 60000;'));
+      expect(EmbeddedWebPages.guestHtml, contains('visibilitychange'));
+    });
   });
 }

@@ -46,6 +46,32 @@ class EmbeddedWebPages {
       gap: 10px;
     }
     header h1 { margin: 0; font-size: 16px; letter-spacing: -0.02em; }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .reload-btn {
+      background: var(--raised);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .reload-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .reload-btn:disabled { opacity: 0.55; cursor: wait; }
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .reload-btn.spinning svg { animation: spin 0.7s linear infinite; }
     .guest-chip {
       background: var(--raised);
       border: 1px solid var(--border);
@@ -175,7 +201,16 @@ class EmbeddedWebPages {
   <div class="top-dock">
     <header>
       <h1>Guido's Jukebox</h1>
-      <button class="guest-chip" id="guestBtn">Guest</button>
+      <div class="header-actions">
+        <button class="reload-btn" id="reloadBtn" type="button" title="Reload now playing, queue &amp; library" aria-label="Reload">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+          <span>Reload</span>
+        </button>
+        <button class="guest-chip" id="guestBtn">Guest</button>
+      </div>
     </header>
     <div class="dock-inner">
       <section class="card np-wrap">
@@ -402,15 +437,17 @@ class EmbeddedWebPages {
       }
     }
 
-    async function refreshState() {
+    async function refreshState(forceArtworkBust = false) {
       const res = await fetch('/api/queue?guestId=' + encodeURIComponent(guestId));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
       const np = data.currentTrack;
       document.getElementById('npTitle').textContent = np ? np.title : 'Nothing playing yet';
       document.getElementById('npSub').textContent = np ? (np.artist + (data.requestedBy ? ' • ' + data.requestedBy : '')) : 'Pick a song to start';
       const art = document.getElementById('npArt');
       if (np && np.hasArtwork) {
-        art.src = '/api/artwork/' + encodeURIComponent(np.id) + '?v=' + encodeURIComponent(np.artworkKey || '');
+        const key = forceArtworkBust ? (String(np.artworkKey || '') + '_' + Date.now()) : (np.artworkKey || '');
+        art.src = '/api/artwork/' + encodeURIComponent(np.id) + '?v=' + encodeURIComponent(key);
         art.style.visibility = 'visible';
       } else {
         art.style.visibility = 'hidden';
@@ -544,15 +581,73 @@ class EmbeddedWebPages {
       return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
+    const AUTO_RELOAD_MS = 60000;
+    let activeWs = null;
+    let wsReconnectTimer = null;
+    let autoReloadTimer = null;
+
     function connectWs() {
+      if (activeWs && (activeWs.readyState === WebSocket.OPEN || activeWs.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+      clearTimeout(wsReconnectTimer);
       const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
       const ws = new WebSocket(proto + location.host + '/ws/guest');
-      ws.onmessage = () => refreshState();
-      ws.onclose = () => setTimeout(connectWs, 2500);
+      activeWs = ws;
+      ws.onmessage = () => refreshState().catch(() => {});
+      ws.onclose = () => {
+        if (activeWs === ws) activeWs = null;
+        clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = setTimeout(connectWs, 2500);
+      };
     }
 
-    refreshState();
+    function startAutoReload() {
+      clearInterval(autoReloadTimer);
+      autoReloadTimer = setInterval(() => reloadAll(false), AUTO_RELOAD_MS);
+    }
+
+    async function reloadAll(manual = false) {
+      const btn = document.getElementById('reloadBtn');
+      if (manual) {
+        btn.classList.add('spinning');
+        btn.disabled = true;
+        startAutoReload();
+      }
+      try {
+        if (!activeWs || (activeWs.readyState !== WebSocket.OPEN && activeWs.readyState !== WebSocket.CONNECTING)) {
+          connectWs();
+        }
+        await refreshState(manual);
+        const libraryVisible = !document.getElementById('view-library').classList.contains('hidden');
+        if (libraryVisible && !searchLoading && (manual || searchTracks.length <= SEARCH_PAGE_SIZE)) {
+          await runSearch(false);
+        }
+        if (manual) {
+          showToast('Updated');
+        }
+      } catch (_) {
+        if (manual) {
+          showToast('Could not reach jukebox — retrying...');
+        }
+      } finally {
+        if (manual) {
+          setTimeout(() => {
+            btn.classList.remove('spinning');
+            btn.disabled = false;
+          }, 300);
+        }
+      }
+    }
+
+    document.getElementById('reloadBtn').onclick = () => reloadAll(true);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reloadAll(false);
+    });
+
+    refreshState().catch(() => {});
     connectWs();
+    startAutoReload();
     if (!localStorage.getItem(guestNameSetKey)) {
       openNameModal(true);
     }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
@@ -191,11 +192,128 @@ class ArtworkResolver {
     'ž': 'z',
   };
 
-  /// Returns true when [path] points to a manually chosen online cover (`*_manual_*`).
+  /// Returns true when [path] points to a manually chosen cover (`*_manual_*`),
+  /// including pinned embedded covers (`*_manual_embedded_*`).
   static bool isManualArtworkPath(String? path) =>
       path != null &&
       path.isNotEmpty &&
       p.basenameWithoutExtension(path).contains('_manual_');
+
+  /// Returns a human-readable source label for the metadata dialog.
+  static String describeArtworkSource(String? path) {
+    if (path == null || path.isEmpty) return 'None';
+    final base = p.basenameWithoutExtension(path);
+    if (base.contains('_manual_embedded_')) return 'Embedded (Pinned)';
+    if (base.contains('_manual_')) return 'Online (Manual)';
+    if (base.endsWith('_online_strict')) return 'Online (Strict)';
+    if (base.endsWith('_online')) return 'Online';
+    return 'Embedded';
+  }
+
+  /// Returns true if an embedded artwork image exists either in the local
+  /// artwork cache (`<trackId>.jpg/.png`) or inside the audio file tags.
+  bool hasEmbeddedArtwork(Track track) {
+    if (_findEmbeddedArtworkFile(track.id) != null) return true;
+    try {
+      final file = File(track.filePath);
+      if (!file.existsSync()) return false;
+      final meta = readMetadata(file, getImage: true);
+      return meta.pictures.any((pic) => pic.bytes.length >= 128);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static bool _isPngBytes(List<int> bytes) =>
+      bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47;
+
+  /// Extracts/pins the track's embedded artwork as `${trackId}_manual_embedded_<ts>.<ext>`
+  /// so `Always Fetch Online Cover Art` preserves it.
+  Future<({String? path, String? error})> useEmbeddedArtwork(Track track) async {
+    try {
+      if (!artworkDirectory.existsSync()) {
+        artworkDirectory.createSync(recursive: true);
+      }
+
+      List<int>? imageBytes;
+      String? mime;
+
+      final audioFile = File(track.filePath);
+      if (audioFile.existsSync()) {
+        try {
+          final meta = readMetadata(audioFile, getImage: true);
+          for (final pic in meta.pictures) {
+            if (pic.bytes.length >= 128) {
+              imageBytes = pic.bytes;
+              mime = pic.mimetype;
+              break;
+            }
+          }
+        } catch (_) {
+          // Fall back to cached baseline embedded image below.
+        }
+      }
+
+      final cachedEmbedded = _findEmbeddedArtworkFile(track.id);
+      if (imageBytes == null && cachedEmbedded != null) {
+        final f = File(cachedEmbedded);
+        if (f.existsSync()) {
+          final bytes = await f.readAsBytes();
+          if (bytes.length >= 128) {
+            imageBytes = bytes;
+            mime = cachedEmbedded.toLowerCase().endsWith('.png')
+                ? 'image/png'
+                : 'image/jpeg';
+          }
+        }
+      }
+
+      if (imageBytes == null || imageBytes.length < 128) {
+        return (
+          path: null,
+          error: 'No embedded artwork found in this audio file.',
+        );
+      }
+
+      final isPng = (mime?.toLowerCase().contains('png') ?? false) ||
+          _isPngBytes(imageBytes);
+      final ext = isPng ? '.png' : '.jpg';
+
+      // Clean up prior manual/pinned covers for this track.
+      try {
+        for (final entity in artworkDirectory.listSync()) {
+          if (entity is File &&
+              p.basename(entity.path).startsWith('${track.id}_manual_')) {
+            entity.deleteSync();
+          }
+        }
+      } catch (_) {}
+
+      // Ensure baseline cached embedded file exists for future reuse.
+      if (cachedEmbedded == null) {
+        final baselineFile =
+            File(p.join(artworkDirectory.path, '${track.id}$ext'));
+        await baselineFile.writeAsBytes(imageBytes, flush: true);
+      }
+
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final pinnedFile = File(
+        p.join(artworkDirectory.path, '${track.id}_manual_embedded_$ts$ext'),
+      );
+      await pinnedFile.writeAsBytes(imageBytes, flush: true);
+      database.updateTrackArtwork(track.id, pinnedFile.path);
+      return (path: pinnedFile.path, error: null);
+    } catch (e) {
+      return (
+        path: null,
+        error: 'Failed to apply embedded artwork: $e',
+      );
+    }
+  }
 
   /// Returns true when [path] points to a strictly matched online cover (`*_online_strict.*`).
   static bool isStrictOnlineArtworkPath(String? path) =>
@@ -697,24 +815,34 @@ class ArtworkResolver {
       return null;
     }
 
-    // 1. iTunes Search API: clean song query (avoids duplicating artist-in-title).
+    // 1. iTunes Search API (US first for fast path; DE storefront fallback for regional catalogs).
     final pool = <({String fullUrl, _MatchEvaluation eval})>[];
     final seenUrls = <String>{};
     final queriedItunes = <String>{};
+    final queriedDeezer = <String>{};
     var itunesSucceeded = false;
+    var deezerSucceeded = false;
 
-    Future<void> collectItunes(String term, String entity, int limit) async {
+    Future<void> collectItunes(
+      String term,
+      String entity,
+      int limit, {
+      String? country,
+    }) async {
       final trimmed = term.trim();
       if (trimmed.isEmpty) return;
-      final qKey = '${entity.toLowerCase()}:${trimmed.toLowerCase()}';
+      final store = country?.toUpperCase() ?? 'US';
+      final qKey = '$store:${entity.toLowerCase()}:${trimmed.toLowerCase()}';
       if (!queriedItunes.add(qKey)) return;
 
       try {
-        final uri = Uri.https('itunes.apple.com', '/search', {
+        final params = <String, String>{
           'term': trimmed,
           'entity': entity,
           'limit': limit.toString(),
-        });
+          if (country != null && country.isNotEmpty) 'country': country,
+        };
+        final uri = Uri.https('itunes.apple.com', '/search', params);
         final resp = await _http
             .get(uri, headers: _headers)
             .timeout(const Duration(seconds: 5));
@@ -749,31 +877,166 @@ class ArtworkResolver {
       }
     }
 
+    Future<void> collectDeezer(String term, {bool album = false}) async {
+      final trimmed = term.trim();
+      if (trimmed.isEmpty) return;
+      final path = album ? '/search/album' : '/search';
+      final qKey = '$path:${trimmed.toLowerCase()}';
+      if (!queriedDeezer.add(qKey)) return;
+
+      try {
+        final uri = Uri.https('api.deezer.com', path, {
+          'q': trimmed,
+          'limit': '12',
+        });
+        final resp = await _http
+            .get(uri, headers: _headers)
+            .timeout(const Duration(seconds: 5));
+        if (resp.statusCode != 200) return;
+        final decoded = jsonDecode(resp.body);
+        if (decoded is! Map<String, dynamic>) return;
+        deezerSucceeded = true;
+
+        final data = (decoded['data'] as List<dynamic>?) ?? const [];
+        for (final raw in data) {
+          if (raw is! Map<String, dynamic>) continue;
+          final albumObj = album ? raw : (raw['album'] as Map<String, dynamic>?);
+          final fullUrl = (albumObj?['cover_xl'] as String?) ??
+              (albumObj?['cover_big'] as String?) ??
+              '';
+          if (fullUrl.isEmpty || fullUrl.contains('/images/cover//')) continue;
+          if (!seenUrls.add(fullUrl)) continue;
+
+          final artistObj = raw['artist'] as Map<String, dynamic>?;
+          final candArtist = (artistObj?['name'] as String?) ?? '';
+          final candTitle = (raw['title'] as String?) ?? '';
+          final candAlbum = (albumObj?['title'] as String?) ?? '';
+
+          final eval = _scoreArtworkCandidate(
+            local: local,
+            candArtist: candArtist,
+            candTitle: candTitle,
+            candAlbum: candAlbum,
+          );
+          if (eval.isNoise) continue;
+          if (strictMatch && !_passesStrictThreshold(local, eval)) continue;
+          pool.add((fullUrl: fullUrl, eval: eval));
+        }
+      } catch (_) {
+        // Offline or rate-limited; fail gracefully.
+      }
+    }
+
+    Future<void> collectAudioDb() async {
+      if (local.artist.isEmpty) return;
+      final params = <String, String>{
+        's': local.artist,
+        if (local.album.isNotEmpty && !_isGenericCompilationAlbum(local.album))
+          'a': local.album,
+      };
+      try {
+        final uri = Uri.https(
+          'www.theaudiodb.com',
+          '/api/v1/json/123/searchalbum.php',
+          params,
+        );
+        final resp = await _http
+            .get(uri, headers: _headers)
+            .timeout(const Duration(seconds: 5));
+        if (resp.statusCode != 200) return;
+        final decoded = jsonDecode(resp.body);
+        if (decoded is! Map<String, dynamic>) return;
+        final albums = (decoded['album'] as List<dynamic>?) ?? const [];
+        for (final raw in albums) {
+          if (raw is! Map<String, dynamic>) continue;
+          final fullUrl = (raw['strAlbumThumbHQ'] as String?) ??
+              (raw['strAlbumThumb'] as String?) ??
+              '';
+          if (fullUrl.isEmpty || !seenUrls.add(fullUrl)) continue;
+          final candArtist = (raw['strArtist'] as String?) ?? '';
+          final candAlbum = (raw['strAlbum'] as String?) ?? '';
+          final eval = _scoreArtworkCandidate(
+            local: local,
+            candArtist: candArtist,
+            candTitle: candAlbum,
+            candAlbum: candAlbum,
+          );
+          if (eval.isNoise) continue;
+          if (strictMatch && !_passesStrictThreshold(local, eval)) continue;
+          pool.add((fullUrl: fullUrl, eval: eval));
+        }
+      } catch (_) {
+        // Offline or rate-limited; fail gracefully.
+      }
+    }
+
     if (local.title.isNotEmpty) {
       final songTerm = '${local.artist} ${local.title}'.trim();
       await collectItunes(songTerm, 'song', 15);
     }
 
     // Only query album when album is specific and we don't already have a strong song match.
-    final hasStrongMatch = pool.any((e) => e.eval.score >= 6.8);
+    var hasStrongMatch = pool.any((e) => e.eval.score >= 6.8);
     if (!hasStrongMatch &&
         local.album.isNotEmpty &&
         !_isGenericCompilationAlbum(local.album)) {
       final albumTerm = '${local.artist} ${local.album}'.trim();
       await collectItunes(albumTerm, 'album', 8);
+      hasStrongMatch = pool.any((e) => e.eval.score >= 6.8);
     }
 
-    // Fallbacks when combined query yielded no usable match and iTunes responded OK.
+    // Regional German storefront + Deezer + TheAudioDB when US iTunes has no strong match.
+    if (!hasStrongMatch) {
+      if (local.title.isNotEmpty) {
+        final songTerm = '${local.artist} ${local.title}'.trim();
+        await collectItunes(songTerm, 'song', 15, country: 'DE');
+      }
+      hasStrongMatch = pool.any((e) => e.eval.score >= 6.8);
+      if (!hasStrongMatch &&
+          local.album.isNotEmpty &&
+          !_isGenericCompilationAlbum(local.album)) {
+        final albumTerm = '${local.artist} ${local.album}'.trim();
+        await collectItunes(albumTerm, 'album', 8, country: 'DE');
+      }
+      hasStrongMatch = pool.any((e) => e.eval.score >= 6.8);
+      if (!hasStrongMatch) {
+        final primaryTerm = '${local.artist} ${local.title}'.trim();
+        if (primaryTerm.isNotEmpty) {
+          await collectDeezer(primaryTerm);
+        }
+        if (!pool.any((e) => e.eval.score >= 6.8) &&
+            local.album.isNotEmpty &&
+            !_isGenericCompilationAlbum(local.album)) {
+          await collectDeezer('${local.artist} ${local.album}'.trim(), album: true);
+        }
+      }
+      if (!pool.any((e) => e.eval.score >= 6.8) && local.artist.isNotEmpty) {
+        await collectAudioDb();
+      }
+    }
+
+    // Fallbacks when combined query yielded no usable match and a backend responded OK.
     if (pool.isEmpty &&
-        itunesSucceeded &&
+        (itunesSucceeded || deezerSucceeded) &&
         local.artist.isNotEmpty &&
         local.title.isNotEmpty) {
-      await collectItunes(local.title, 'song', 12);
-      if (pool.isEmpty) {
+      if (itunesSucceeded) {
+        await collectItunes(local.title, 'song', 12);
+        if (pool.isEmpty) {
+          await collectItunes(local.title, 'song', 12, country: 'DE');
+        }
+      }
+      if (pool.isEmpty && deezerSucceeded) {
+        await collectDeezer(local.title);
+      }
+      if (pool.isEmpty && itunesSucceeded) {
         await collectItunes(local.artist, 'song', 12);
       }
-      if (pool.isEmpty) {
+      if (pool.isEmpty && itunesSucceeded) {
         await collectItunes(local.artist, 'album', 8);
+      }
+      if (pool.isEmpty && deezerSucceeded) {
+        await collectDeezer(local.artist, album: true);
       }
     } else if (pool.isEmpty &&
         local.title.isEmpty &&
@@ -781,6 +1044,9 @@ class ArtworkResolver {
       await collectItunes(local.artist, 'album', 8);
       if (pool.isEmpty) {
         await collectItunes(local.artist, 'song', 8);
+      }
+      if (pool.isEmpty) {
+        await collectDeezer(local.artist, album: true);
       }
     }
 
@@ -952,8 +1218,12 @@ class ArtworkResolver {
     final seenFullUrls = <String>{};
     final errors = <String>{};
     final queriedItunes = <String>{};
+    final queriedDeezer = <String>{};
+    final queriedAudioDb = <String>{};
     final queriedMb = <String>{};
     var itunesOk = false;
+    var deezerOk = false;
+    var audioDbOk = false;
     var mbOk = false;
 
     void addCandidate({
@@ -985,28 +1255,40 @@ class ArtworkResolver {
       ));
     }
 
-    Future<void> queryItunes(String term, String entity, int limit) async {
+    Future<void> queryItunes(
+      String term,
+      String entity,
+      int limit, {
+      String? country,
+    }) async {
       final trimmed = term.trim();
       if (trimmed.isEmpty) return;
-      final qKey = '${entity.toLowerCase()}:${trimmed.toLowerCase()}';
+      final store = country?.toUpperCase() ?? 'US';
+      final qKey = '$store:${entity.toLowerCase()}:${trimmed.toLowerCase()}';
       if (!queriedItunes.add(qKey)) return;
 
-      final uri = Uri.https('itunes.apple.com', '/search', {
+      final params = <String, String>{
         'term': trimmed,
         'entity': entity,
         'limit': limit.toString(),
-      });
+        if (country != null && country.isNotEmpty) 'country': country,
+      };
+      final uri = Uri.https('itunes.apple.com', '/search', params);
+      final sourceLabel =
+          (country != null && country.toUpperCase() == 'DE')
+              ? 'iTunes (DE)'
+              : 'iTunes';
       try {
         final resp = await _http
             .get(uri, headers: _headers)
             .timeout(const Duration(seconds: 8));
         if (resp.statusCode != 200) {
-          errors.add('iTunes search failed (HTTP ${resp.statusCode}).');
+          errors.add('$sourceLabel search failed (HTTP ${resp.statusCode}).');
           return;
         }
         final decoded = jsonDecode(resp.body);
         if (decoded is! Map<String, dynamic>) {
-          errors.add('Unexpected response format from iTunes.');
+          errors.add('Unexpected response format from $sourceLabel.');
           return;
         }
         itunesOk = true;
@@ -1030,17 +1312,139 @@ class ArtworkResolver {
             album: (raw['collectionName'] as String?)?.trim() ?? '',
             previewUrl: previewUrl,
             fullUrl: fullUrl,
-            source: 'iTunes',
+            source: sourceLabel,
           );
         }
       } on TimeoutException {
-        errors.add('iTunes search timed out. Check your internet connection.');
+        errors.add('$sourceLabel search timed out. Check your internet connection.');
       } on SocketException catch (e) {
-        errors.add('Network error reaching iTunes: ${e.message}');
+        errors.add('Network error reaching $sourceLabel: ${e.message}');
       } on http.ClientException catch (e) {
-        errors.add('Network error reaching iTunes: ${e.message}');
+        errors.add('Network error reaching $sourceLabel: ${e.message}');
       } catch (e) {
-        errors.add('iTunes search error: $e');
+        errors.add('$sourceLabel search error: $e');
+      }
+    }
+
+    Future<void> queryDeezer(String term, {bool album = false}) async {
+      final trimmed = term.trim();
+      if (trimmed.isEmpty) return;
+      final path = album ? '/search/album' : '/search';
+      final qKey = '$path:${trimmed.toLowerCase()}';
+      if (!queriedDeezer.add(qKey)) return;
+
+      final uri = Uri.https('api.deezer.com', path, {
+        'q': trimmed,
+        'limit': '12',
+      });
+      try {
+        final resp = await _http
+            .get(uri, headers: _headers)
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) {
+          errors.add('Deezer search failed (HTTP ${resp.statusCode}).');
+          return;
+        }
+        final decoded = jsonDecode(resp.body);
+        if (decoded is! Map<String, dynamic>) {
+          errors.add('Unexpected response format from Deezer.');
+          return;
+        }
+        deezerOk = true;
+        final data = (decoded['data'] as List<dynamic>?) ?? const [];
+        for (final raw in data) {
+          if (raw is! Map<String, dynamic>) continue;
+          final albumObj = album ? raw : (raw['album'] as Map<String, dynamic>?);
+          final fullUrl = (albumObj?['cover_xl'] as String?) ??
+              (albumObj?['cover_big'] as String?) ??
+              '';
+          if (fullUrl.isEmpty || fullUrl.contains('/images/cover//')) continue;
+          final previewUrl = (albumObj?['cover_medium'] as String?) ??
+              (albumObj?['cover_big'] as String?) ??
+              fullUrl;
+          final artistObj = raw['artist'] as Map<String, dynamic>?;
+          final candArtist = (artistObj?['name'] as String?)?.trim() ?? local.artist;
+          final candTitle = (raw['title'] as String?)?.trim() ?? local.title;
+          final candAlbum = (albumObj?['title'] as String?)?.trim() ?? '';
+          addCandidate(
+            title: candTitle,
+            artist: candArtist,
+            album: candAlbum,
+            previewUrl: previewUrl,
+            fullUrl: fullUrl,
+            source: 'Deezer',
+          );
+        }
+      } on TimeoutException {
+        errors.add('Deezer search timed out.');
+      } on SocketException catch (e) {
+        errors.add('Network error reaching Deezer: ${e.message}');
+      } on http.ClientException catch (e) {
+        errors.add('Network error reaching Deezer: ${e.message}');
+      } catch (e) {
+        errors.add('Deezer search error: $e');
+      }
+    }
+
+    Future<void> queryAudioDb(String artistName, {String albumName = ''}) async {
+      final a = artistName.trim();
+      if (a.isEmpty) return;
+      final alb = albumName.trim();
+      final qKey = '${a.toLowerCase()}|${alb.toLowerCase()}';
+      if (!queriedAudioDb.add(qKey)) return;
+
+      final params = <String, String>{
+        's': a,
+        if (alb.isNotEmpty) 'a': alb,
+      };
+      final uri = Uri.https(
+        'www.theaudiodb.com',
+        '/api/v1/json/123/searchalbum.php',
+        params,
+      );
+      try {
+        final resp = await _http
+            .get(uri, headers: _headers)
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) {
+          errors.add('TheAudioDB search failed (HTTP ${resp.statusCode}).');
+          return;
+        }
+        final decoded = jsonDecode(resp.body);
+        if (decoded is! Map<String, dynamic>) {
+          errors.add('Unexpected response format from TheAudioDB.');
+          return;
+        }
+        audioDbOk = true;
+        final albums = (decoded['album'] as List<dynamic>?) ?? const [];
+        for (final raw in albums) {
+          if (raw is! Map<String, dynamic>) continue;
+          final fullUrl = (raw['strAlbumThumbHQ'] as String?) ??
+              (raw['strAlbumThumb'] as String?) ??
+              '';
+          if (fullUrl.isEmpty) continue;
+          final previewUrl = fullUrl.endsWith('/preview')
+              ? fullUrl
+              : '$fullUrl/preview';
+          final candArtist = (raw['strArtist'] as String?)?.trim() ?? local.artist;
+          final candAlbum = (raw['strAlbum'] as String?)?.trim() ?? '';
+          addCandidate(
+            title: candAlbum.isNotEmpty ? candAlbum : local.title,
+            artist: candArtist,
+            album: candAlbum,
+            previewUrl: previewUrl,
+            fullUrl: fullUrl,
+            source: 'TheAudioDB',
+          );
+        }
+      } on TimeoutException {
+        errors.add('TheAudioDB search timed out.');
+      } on SocketException catch (e) {
+        errors.add('Network error reaching TheAudioDB: ${e.message}');
+      } on http.ClientException catch (e) {
+        errors.add('Network error reaching TheAudioDB: ${e.message}');
+      } catch (e) {
+        errors.add('TheAudioDB search error: $e');
       }
     }
 
@@ -1105,13 +1509,46 @@ class ArtworkResolver {
     }
 
     final primaryTerm = '${local.artist} ${local.title}'.trim();
+    final specificAlbum =
+        local.album.isNotEmpty && !_isGenericCompilationAlbum(local.album);
     if (primaryTerm.isNotEmpty) {
       await queryItunes(primaryTerm, 'song', 15);
     }
-    if (local.album.isNotEmpty &&
-        (primaryTerm.isEmpty || !_isGenericCompilationAlbum(local.album))) {
+    if (local.album.isNotEmpty && (primaryTerm.isEmpty || specificAlbum)) {
       final albumTerm = '${local.artist} ${local.album}'.trim();
       await queryItunes(albumTerm, 'album', primaryTerm.isEmpty ? 12 : 6);
+    }
+
+    final cleanCountAfterUs = scored.where((e) => !e.eval.isNoise).length;
+    final topScoreAfterUs = scored.isEmpty
+        ? 0.0
+        : scored.map((e) => e.eval.score).reduce(math.max);
+    if (cleanCountAfterUs < 4 || topScoreAfterUs < 7.5) {
+      if (primaryTerm.isNotEmpty) {
+        await queryItunes(primaryTerm, 'song', 15, country: 'DE');
+      }
+      if (local.album.isNotEmpty && (primaryTerm.isEmpty || specificAlbum)) {
+        await queryItunes(
+          '${local.artist} ${local.album}'.trim(),
+          'album',
+          8,
+          country: 'DE',
+        );
+      }
+    }
+
+    if (primaryTerm.isNotEmpty) {
+      await queryDeezer(primaryTerm);
+    }
+    if (local.album.isNotEmpty && (primaryTerm.isEmpty || specificAlbum)) {
+      await queryDeezer('${local.artist} ${local.album}'.trim(), album: true);
+    }
+
+    if (local.artist.isNotEmpty && scored.length < 6) {
+      await queryAudioDb(
+        local.artist,
+        albumName: specificAlbum ? local.album : '',
+      );
     }
 
     if (scored.length < 4) {
@@ -1126,10 +1563,16 @@ class ArtworkResolver {
 
     // Fallbacks when combined queries returned nothing and at least one backend answered HTTP 200.
     String? fallbackNotice;
-    if (scored.isEmpty && (itunesOk || mbOk)) {
+    if (scored.isEmpty && (itunesOk || deezerOk || audioDbOk || mbOk)) {
       if (local.title.isNotEmpty && local.artist.isNotEmpty) {
         if (itunesOk) {
           await queryItunes(local.title, 'song', 12);
+          if (scored.isEmpty) {
+            await queryItunes(local.title, 'song', 12, country: 'DE');
+          }
+        }
+        if (scored.isEmpty && deezerOk) {
+          await queryDeezer(local.title);
         }
         if (scored.isEmpty && mbOk) {
           await queryMusicBrainz('recording:"${local.title}"');
@@ -1146,8 +1589,17 @@ class ArtworkResolver {
         if (itunesOk) {
           await queryItunes(local.artist, 'album', 12);
           if (scored.length < 4) {
+            await queryItunes(local.artist, 'album', 12, country: 'DE');
+          }
+          if (scored.length < 4) {
             await queryItunes(local.artist, 'song', 10);
           }
+        }
+        if (scored.isEmpty && deezerOk) {
+          await queryDeezer(local.artist, album: true);
+        }
+        if (scored.isEmpty && audioDbOk) {
+          await queryAudioDb(local.artist);
         }
         if (scored.isEmpty && mbOk) {
           await queryMusicBrainz('artist:"${local.artist}"');
