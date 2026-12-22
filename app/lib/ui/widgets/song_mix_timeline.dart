@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../audio/blendover_curve.dart';
+import '../../audio/silence_detector.dart';
 import '../../core/models/playback_state.dart';
 import '../../core/models/track.dart';
 import '../../core/models/track_analysis.dart';
@@ -327,9 +328,13 @@ class SongMixTimeline extends StatefulWidget {
     required this.currentTrack,
     this.previousTrack,
     required this.nextTrack,
+    this.followingTrack,
     required this.currentAnalysis,
     this.previousAnalysis,
     required this.nextAnalysis,
+    this.followingAnalysis,
+    this.followingBlendoverPlan,
+    this.currentSilenceSpans = const [],
     this.previousEndedAtPosMs = 0,
     this.previousEndOffsetInCurrentMs = 0,
     this.previousBlendDurationMs = 0,
@@ -353,9 +358,13 @@ class SongMixTimeline extends StatefulWidget {
   final Track? currentTrack;
   final Track? previousTrack;
   final Track? nextTrack;
+  final Track? followingTrack;
   final TrackAnalysis? currentAnalysis;
   final TrackAnalysis? previousAnalysis;
   final TrackAnalysis? nextAnalysis;
+  final TrackAnalysis? followingAnalysis;
+  final BlendoverPlan? followingBlendoverPlan;
+  final List<SilenceSpan> currentSilenceSpans;
   final int previousEndedAtPosMs;
   final int previousEndOffsetInCurrentMs;
   final int previousBlendDurationMs;
@@ -389,10 +398,14 @@ class _SongMixTimelineState extends State<SongMixTimeline>
   _TrackWaveformGeometry? _previousGeom;
   _TrackWaveformGeometry? _currentGeom;
   _TrackWaveformGeometry? _nextGeom;
+  _TrackWaveformGeometry? _followingGeom;
   List<double> _adaptiveInCurve = const [0.0, 1.0];
+  List<double> _followingAdaptiveInCurve = const [0.0, 1.0];
   int _cachedEffectiveDurMs = 0;
   int _cachedTriggerMs = 0;
   int _cachedBlendMs = 0;
+  int _cachedFollowingTriggerInNextMs = 0;
+  int _cachedFollowingBlendMs = 0;
   int _cachedZoomTier = -1;
   bool? _lastIsDark;
   WaveformColorScheme? _lastColorScheme;
@@ -677,26 +690,62 @@ class _SongMixTimelineState extends State<SongMixTimeline>
       );
     }
 
-    // Next track geometry
+    // Next & optional Following (short-song <30s lookahead) track geometries
     final nextTrack = widget.nextTrack;
     final nextAnalysis = widget.nextAnalysis;
+    final followingTrack = widget.followingTrack;
+    final followingAnalysis = widget.followingAnalysis;
     if (nextTrack == null) {
       _nextGeom?.dispose();
       _nextGeom = null;
+      _followingGeom?.dispose();
+      _followingGeom = null;
+      _cachedFollowingTriggerInNextMs = 0;
+      _cachedFollowingBlendMs = 0;
     } else {
       final nextDur = (nextAnalysis?.durationMs ?? 0) > 0
           ? nextAnalysis!.durationMs
-          : math.max(30000, (effectiveDur * 0.75).round());
+          : (nextTrack.durationMs > 0
+              ? nextTrack.durationMs
+              : math.max(30000, (effectiveDur * 0.75).round()));
+      final hasFollowing = followingTrack != null;
+      final fPlan = widget.followingBlendoverPlan;
+      final fBlendMs = hasFollowing
+          ? (fPlan?.blendDurationMs ?? math.min(blendMs, (nextDur * 0.45).round()))
+          : 0;
+      final fTriggerInNextMs = hasFollowing
+          ? (fPlan?.triggerPositionMs ?? math.max(0, nextDur - fBlendMs))
+          : 0;
+      final fTimingChanged = fTriggerInNextMs != _cachedFollowingTriggerInNextMs ||
+          fBlendMs != _cachedFollowingBlendMs;
+      _cachedFollowingTriggerInNextMs = fTriggerInNextMs;
+      _cachedFollowingBlendMs = fBlendMs;
+
+      if (hasFollowing &&
+          (force ||
+              fTimingChanged ||
+              !identical(_nextGeom?.analysis, nextAnalysis))) {
+        _followingAdaptiveInCurve = BlendoverCurve.buildAdaptiveIncomingCurve(
+          steps: 32,
+          triggerMs: fTriggerInNextMs,
+          blendDurationMs: math.max(1, fBlendMs),
+          outgoingAnalysis: nextAnalysis,
+        );
+      }
+
       if (force ||
           tierChanged ||
           needAdaptiveCurve ||
+          fTimingChanged ||
           _nextGeom == null ||
           _nextGeom!.trackId != nextTrack.id ||
           !identical(_nextGeom!.analysis, nextAnalysis) ||
           _nextGeom!.durationMs != nextDur ||
-          _nextGeom!.triggerMs != triggerMs ||
-          _nextGeom!.blendMs != blendMs ||
-          _nextGeom!.hasOverlap != (blendMs > 0) ||
+          _nextGeom!.triggerMs != (hasFollowing ? fTriggerInNextMs : triggerMs) ||
+          _nextGeom!.blendMs != (hasFollowing ? fBlendMs : blendMs) ||
+          _nextGeom!.introBlendMs != (hasFollowing ? blendMs : 0) ||
+          _nextGeom!.hasOverlap != (hasFollowing ? (fBlendMs > 0) : (blendMs > 0)) ||
+          _nextGeom!.isOutgoing != hasFollowing ||
           _nextGeom!.isDark != dark ||
           _nextGeom!.colorScheme != scheme ||
           _nextGeom!.zoomTier != zoomTier) {
@@ -705,12 +754,13 @@ class _SongMixTimelineState extends State<SongMixTimeline>
           trackId: nextTrack.id,
           analysis: nextAnalysis,
           durationMs: nextDur,
-          triggerMs: triggerMs,
-          blendMs: blendMs,
-          introBlendMs: 0,
-          introAdaptiveCurve: const [0.0, 1.0],
-          hasOverlap: blendMs > 0,
-          isOutgoing: false,
+          triggerMs: hasFollowing ? fTriggerInNextMs : triggerMs,
+          blendMs: hasFollowing ? fBlendMs : blendMs,
+          introBlendMs: hasFollowing ? blendMs : 0,
+          introAdaptiveCurve:
+              hasFollowing ? _adaptiveInCurve : const [0.0, 1.0],
+          hasOverlap: hasFollowing ? (fBlendMs > 0) : (blendMs > 0),
+          isOutgoing: hasFollowing,
           isDark: dark,
           colorScheme: scheme,
           zoomTier: zoomTier,
@@ -720,6 +770,49 @@ class _SongMixTimelineState extends State<SongMixTimeline>
           instColor: instColor,
           adaptiveInCurve: _adaptiveInCurve,
         );
+      }
+
+      if (!hasFollowing) {
+        _followingGeom?.dispose();
+        _followingGeom = null;
+      } else {
+        final folDur = (followingAnalysis?.durationMs ?? 0) > 0
+            ? followingAnalysis!.durationMs
+            : (followingTrack.durationMs > 0
+                ? followingTrack.durationMs
+                : 120000);
+        if (force ||
+            tierChanged ||
+            fTimingChanged ||
+            _followingGeom == null ||
+            _followingGeom!.trackId != followingTrack.id ||
+            !identical(_followingGeom!.analysis, followingAnalysis) ||
+            _followingGeom!.durationMs != folDur ||
+            _followingGeom!.blendMs != fBlendMs ||
+            _followingGeom!.isDark != dark ||
+            _followingGeom!.colorScheme != scheme ||
+            _followingGeom!.zoomTier != zoomTier) {
+          _followingGeom?.dispose();
+          _followingGeom = _TrackWaveformGeometry.build(
+            trackId: followingTrack.id,
+            analysis: followingAnalysis,
+            durationMs: folDur,
+            triggerMs: fTriggerInNextMs,
+            blendMs: fBlendMs,
+            introBlendMs: 0,
+            introAdaptiveCurve: const [0.0, 1.0],
+            hasOverlap: fBlendMs > 0,
+            isOutgoing: false,
+            isDark: dark,
+            colorScheme: scheme,
+            zoomTier: zoomTier,
+            bucketMs: bucketMs,
+            bassColor: bassColor,
+            vocalColor: vocalColor,
+            instColor: instColor,
+            adaptiveInCurve: _followingAdaptiveInCurve,
+          );
+        }
       }
     }
   }
@@ -757,6 +850,7 @@ class _SongMixTimelineState extends State<SongMixTimeline>
     _previousGeom?.dispose();
     _currentGeom?.dispose();
     _nextGeom?.dispose();
+    _followingGeom?.dispose();
     super.dispose();
   }
 
@@ -850,9 +944,15 @@ class _SongMixTimelineState extends State<SongMixTimeline>
               previousGeom: _previousGeom,
               currentGeom: _currentGeom,
               nextGeom: _nextGeom,
+              followingGeom: _followingGeom,
+              followingTriggerInNextMs: _cachedFollowingTriggerInNextMs,
+              followingBlendMs: _cachedFollowingBlendMs,
+              followingAdaptiveInCurve: _followingAdaptiveInCurve,
+              currentSilenceSpans: widget.currentSilenceSpans,
               adaptiveInCurve: _adaptiveInCurve,
               hasCurrentTrack: widget.currentTrack != null,
               hasNextTrack: widget.nextTrack != null,
+              hasFollowingTrack: widget.followingTrack != null,
               isBlending: widget.isBlending,
             ),
           ),
@@ -1007,7 +1107,9 @@ class _SongMixTimelineState extends State<SongMixTimeline>
                                 border: Border.all(color: pal.border),
                               ),
                               child: Text(
-                                'NEXT → ${widget.nextTrack!.title}',
+                                widget.followingTrack != null
+                                    ? 'NEXT → ${widget.nextTrack!.title}  ▸  ${widget.followingTrack!.title}'
+                                    : 'NEXT → ${widget.nextTrack!.title}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -1118,9 +1220,15 @@ class _SongMixTimelinePainter extends CustomPainter {
     required this.previousGeom,
     required this.currentGeom,
     required this.nextGeom,
+    this.followingGeom,
+    this.followingTriggerInNextMs = 0,
+    this.followingBlendMs = 0,
+    this.followingAdaptiveInCurve = const [0.0, 1.0],
+    this.currentSilenceSpans = const [],
     required this.adaptiveInCurve,
     required this.hasCurrentTrack,
     required this.hasNextTrack,
+    this.hasFollowingTrack = false,
     required this.isBlending,
   });
 
@@ -1141,9 +1249,15 @@ class _SongMixTimelinePainter extends CustomPainter {
   final _TrackWaveformGeometry? previousGeom;
   final _TrackWaveformGeometry? currentGeom;
   final _TrackWaveformGeometry? nextGeom;
+  final _TrackWaveformGeometry? followingGeom;
+  final int followingTriggerInNextMs;
+  final int followingBlendMs;
+  final List<double> followingAdaptiveInCurve;
+  final List<SilenceSpan> currentSilenceSpans;
   final List<double> adaptiveInCurve;
   final bool hasCurrentTrack;
   final bool hasNextTrack;
+  final bool hasFollowingTrack;
   final bool isBlending;
 
   @override
@@ -1195,9 +1309,9 @@ class _SongMixTimelinePainter extends CustomPainter {
       );
     }
 
-    // 2. Upcoming / outgoing crossfade corridor
+    // 2. Upcoming / outgoing crossfade corridor (matches actual blendMs even when tail silence is trimmed)
     final mixStartX = playheadX + (triggerMs - smoothPosMs) * pxPerMs;
-    final mixEndX = playheadX + (durationMs - smoothPosMs) * pxPerMs;
+    final mixEndX = playheadX + (triggerMs + blendMs - smoothPosMs) * pxPerMs;
     if (hasNextTrack && blendMs > 0) {
       _drawMixCorridor(
         canvas,
@@ -1209,6 +1323,54 @@ class _SongMixTimelinePainter extends CustomPainter {
         trackHeight,
         highlighted: false,
       );
+    }
+
+    // 2b. Following track mix corridor (for short-song <30s lookahead)
+    final followingStartMs = triggerMs + followingTriggerInNextMs;
+    final fMixStartX = playheadX + (followingStartMs - smoothPosMs) * pxPerMs;
+    final fMixEndX =
+        playheadX + (followingStartMs + followingBlendMs - smoothPosMs) * pxPerMs;
+    if (followingGeom != null && hasFollowingTrack && followingBlendMs > 0) {
+      _drawMixCorridor(
+        canvas,
+        size,
+        fMixStartX,
+        fMixEndX,
+        trackTop,
+        trackBottom,
+        trackHeight,
+        highlighted: false,
+      );
+    }
+
+    // Subtle cut-silence span overlays on current track
+    if (currentSilenceSpans.isNotEmpty) {
+      for (final span in currentSilenceSpans) {
+        final sx = (playheadX + (span.startMs - smoothPosMs) * pxPerMs)
+            .clamp(0.0, size.width);
+        final ex = (playheadX + (span.endMs - smoothPosMs) * pxPerMs)
+            .clamp(0.0, size.width);
+        if (ex <= sx) continue;
+        canvas.drawRect(
+          Rect.fromLTWH(sx, trackTop, ex - sx, trackHeight),
+          Paint()..color = palette.danger.withValues(alpha: 0.14),
+        );
+        if (ex - sx >= 22) {
+          final tp = TextPainter(
+            text: TextSpan(
+              text: 'CUT',
+              style: TextStyle(
+                fontSize: 8,
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.w700,
+                color: palette.danger.withValues(alpha: 0.85),
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          tp.paint(canvas, Offset(sx + (ex - sx - tp.width) * 0.5, trackTop + 3));
+        }
+      }
     }
 
     // Two clipped passes blitting pre-rasterized zoom-tiered ui.Image waveforms:
@@ -1252,6 +1414,20 @@ class _SongMixTimelinePainter extends CustomPainter {
         bottom: trackBottom - 2,
         clipWidth: size.width,
         inCurve: adaptiveInCurve,
+      );
+    }
+    if (followingGeom != null &&
+        hasFollowingTrack &&
+        followingBlendMs > 0 &&
+        fMixEndX > fMixStartX) {
+      _drawCrossfadeCurves(
+        canvas: canvas,
+        startX: fMixStartX,
+        endX: fMixEndX,
+        top: trackTop + 2,
+        bottom: trackBottom - 2,
+        clipWidth: size.width,
+        inCurve: followingAdaptiveInCurve,
       );
     }
 
@@ -1374,6 +1550,23 @@ class _SongMixTimelinePainter extends CustomPainter {
           trackTop,
           trackHeight,
           nextGeom!.analysis != null ? alphaMul : alphaMul * 0.36,
+        );
+      }
+    }
+
+    if (followingGeom != null && hasFollowingTrack) {
+      final followingStartMs = triggerMs + followingTriggerInNextMs;
+      final dstLeft = playheadX + (followingStartMs - smoothPosMs) * pxPerMs;
+      final dstRight = dstLeft + followingGeom!.durationMs * pxPerMs;
+      if (dstRight > 0 && dstLeft < size.width) {
+        _blitImage(
+          canvas,
+          followingGeom!,
+          dstLeft,
+          dstRight,
+          trackTop,
+          trackHeight,
+          followingGeom!.analysis != null ? alphaMul : alphaMul * 0.36,
         );
       }
     }
@@ -1541,6 +1734,11 @@ class _SongMixTimelinePainter extends CustomPainter {
         old.previousGeom != previousGeom ||
         old.currentGeom != currentGeom ||
         old.nextGeom != nextGeom ||
+        old.followingGeom != followingGeom ||
+        old.followingTriggerInNextMs != followingTriggerInNextMs ||
+        old.followingBlendMs != followingBlendMs ||
+        old.followingAdaptiveInCurve != followingAdaptiveInCurve ||
+        old.currentSilenceSpans != currentSilenceSpans ||
         old.previousEndOffsetMs != previousEndOffsetMs ||
         old.previousBlendMs != previousBlendMs ||
         old.adaptiveInCurve != adaptiveInCurve ||
@@ -1551,6 +1749,7 @@ class _SongMixTimelinePainter extends CustomPainter {
         old.isBeatAware != isBeatAware ||
         old.hasCurrentTrack != hasCurrentTrack ||
         old.hasNextTrack != hasNextTrack ||
+        old.hasFollowingTrack != hasFollowingTrack ||
         old.palette != palette;
   }
 }

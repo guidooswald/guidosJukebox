@@ -357,6 +357,142 @@ class _JukeboxShellState extends State<JukeboxShell> {
     }
   }
 
+  Future<void> _handlePlayNowFromKiosk(Track track) async {
+    final queueCount = widget.orchestrator.snapshot.queue.length;
+    if (queueCount == 0) {
+      await widget.orchestrator.playTrackNow(
+        track,
+        requestedBy: 'Kiosk',
+        forceStandardCrossfade: true,
+      );
+      return;
+    }
+
+    var clearQueue = false;
+    final pal = context.palette;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: pal.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: pal.border),
+          ),
+          title: Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: pal.accent, size: 22),
+              const SizedBox(width: 8),
+              const Expanded(child: Text('Songs Waiting in Queue')),
+            ],
+          ),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '"${track.title}"',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: pal.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  track.displaySubtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: pal.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'There ${queueCount == 1 ? 'is 1 song' : 'are $queueCount songs'} waiting in the queue. By default, this track will be set as the next song so the queue stays intact.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.4,
+                    color: pal.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  decoration: BoxDecoration(
+                    color: pal.canvas,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: pal.border),
+                  ),
+                  child: CheckboxListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: clearQueue,
+                    onChanged: (v) =>
+                        setDialogState(() => clearQueue = v ?? false),
+                    title: Text(
+                      'Clear existing queue ($queueCount ${queueCount == 1 ? 'song' : 'songs'})',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: pal.textPrimary,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Only applies if you choose "Play Right Now"',
+                      style: TextStyle(fontSize: 11, color: pal.textMuted),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(ctx).pop('play_now'),
+              icon: const Icon(Icons.play_arrow, size: 16),
+              label: const Text('Play Right Now'),
+            ),
+            FilledButton.icon(
+              autofocus: true,
+              onPressed: () => Navigator.of(ctx).pop('set_next'),
+              icon: const Icon(Icons.queue_play_next, size: 16),
+              label: const Text('Set as Next Song'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted || action == null) return;
+    if (action == 'set_next') {
+      await widget.orchestrator.setTrackAsNext(
+        track,
+        guestId: 'kiosk',
+        guestName: 'Kiosk',
+      );
+      _showToast('Set "${track.title}" to play next (queue kept intact)');
+    } else if (action == 'play_now') {
+      await widget.orchestrator.playTrackNow(
+        track,
+        requestedBy: 'Kiosk',
+        clearQueue: clearQueue,
+        forceStandardCrossfade: true,
+      );
+      _showToast(
+        clearQueue
+            ? 'Crossfading to "${track.title}" (queue cleared)'
+            : 'Crossfading to "${track.title}" (queue kept intact)',
+      );
+    }
+  }
+
   void _showToast(
     String msg, {
     Duration duration = const Duration(seconds: 2),
@@ -1236,9 +1372,13 @@ class _JukeboxShellState extends State<JukeboxShell> {
             currentTrack: track,
             previousTrack: snap.previousTrack,
             nextTrack: nextUpTrack,
+            followingTrack: snap.followingTrack,
             currentAnalysis: snap.currentAnalysis,
             previousAnalysis: snap.previousAnalysis,
             nextAnalysis: snap.nextAnalysis,
+            followingAnalysis: snap.followingAnalysis,
+            followingBlendoverPlan: snap.followingBlendoverPlan,
+            currentSilenceSpans: snap.currentSilenceSpans,
             previousEndedAtPosMs: snap.previousEndedAtPosMs,
             previousEndOffsetInCurrentMs: snap.previousEndOffsetInCurrentMs,
             previousBlendDurationMs: snap.previousBlendDurationMs,
@@ -1701,10 +1841,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                           Icons.play_circle_outline,
                           color: pal.textSecondary,
                         ),
-                        onPressed: () => widget.orchestrator.playTrackNow(
-                          track,
-                          requestedBy: 'Kiosk',
-                        ),
+                        onPressed: () => _handlePlayNowFromKiosk(track),
                       ),
                       FilledButton(
                         onPressed: () => _enqueueFromKiosk(track),

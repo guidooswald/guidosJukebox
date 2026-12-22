@@ -62,11 +62,17 @@ class BlendoverCurve {
 
   /// Computes a beat-aware crossfade plan that avoids beat-on-beat clashes and
   /// dynamically adjusts crossfade time up to +100% (`baseBlendMs * 2`) max.
+  ///
+  /// When silence cutting trims trailing silence on the outgoing track or
+  /// leading silence on the incoming track, pass [effectiveOutgoingEndMs] and
+  /// [effectiveIncomingStartMs] so the blend triggers cleanly against audible audio.
   static BlendoverPlan computeBeatAwarePlan({
     required int outgoingDurationMs,
     required int baseBlendMs,
     required bool beatDetectionEnabled,
     int? fadeOutCueMs,
+    int? effectiveOutgoingEndMs,
+    int? effectiveIncomingStartMs,
     TrackAnalysis? outgoingAnalysis,
     TrackAnalysis? incomingAnalysis,
   }) {
@@ -79,14 +85,20 @@ class BlendoverCurve {
       );
     }
 
+    final effectiveDur = (effectiveOutgoingEndMs != null &&
+            effectiveOutgoingEndMs > 500 &&
+            effectiveOutgoingEndMs <= outgoingDurationMs)
+        ? effectiveOutgoingEndMs
+        : outgoingDurationMs;
+
     final safeBaseMs = math.max(500, baseBlendMs);
-    final maxAllowedByTrack = math.max(500, (outgoingDurationMs * 0.45).round());
+    final maxAllowedByTrack = math.max(500, (effectiveDur * 0.45).round());
     final standardBlendMs = math.min(safeBaseMs, maxAllowedByTrack);
 
     if (!beatDetectionEnabled ||
         (outgoingAnalysis == null && incomingAnalysis == null)) {
       final trigger = computeTriggerPositionMs(
-        durationMs: outgoingDurationMs,
+        durationMs: effectiveDur,
         blendDurationMs: standardBlendMs,
         fadeOutCueMs: fadeOutCueMs,
       );
@@ -101,13 +113,17 @@ class BlendoverCurve {
     final maxBlendMs = math.min(safeBaseMs * 2, maxAllowedByTrack);
     final minSafeFadeMs = math.min(1500, maxAllowedByTrack);
 
+    final outBeatEnd = outgoingAnalysis != null
+        ? math.min(outgoingAnalysis.beatEndMs, effectiveDur)
+        : effectiveDur;
     final outTail = (outgoingAnalysis != null
-            ? math.max(0, outgoingDurationMs - outgoingAnalysis.beatEndMs)
+            ? math.max(0, effectiveDur - outBeatEnd)
             : 0)
-        .clamp(0, (outgoingDurationMs * 0.40).round());
+        .clamp(0, (effectiveDur * 0.40).round());
 
+    final trimInStart = math.max(0, effectiveIncomingStartMs ?? 0);
     final inIntro = (incomingAnalysis != null
-            ? incomingAnalysis.beatStartMs
+            ? math.max(0, incomingAnalysis.beatStartMs - trimInStart)
             : 0)
         .clamp(
           0,
@@ -119,10 +135,10 @@ class BlendoverCurve {
     final corridorMs = outTail + inIntro;
     final effectiveBlendMs = corridorMs.clamp(minSafeFadeMs, maxBlendMs);
 
-    var triggerPositionMs = math.max(0, outgoingDurationMs - effectiveBlendMs);
+    var triggerPositionMs = math.max(0, effectiveDur - effectiveBlendMs);
     if (fadeOutCueMs != null &&
         fadeOutCueMs > 0 &&
-        fadeOutCueMs < outgoingDurationMs) {
+        fadeOutCueMs < effectiveDur) {
       triggerPositionMs = math.min(triggerPositionMs, fadeOutCueMs);
     }
 
@@ -130,8 +146,8 @@ class BlendoverCurve {
       triggerPositionMs: triggerPositionMs,
       blendDurationMs: effectiveBlendMs,
       isBeatAware: true,
-      outgoingBeatEndMs: outgoingAnalysis?.beatEndMs,
-      incomingBeatStartMs: incomingAnalysis?.beatStartMs,
+      outgoingBeatEndMs: outgoingAnalysis != null ? outBeatEnd : null,
+      incomingBeatStartMs: incomingAnalysis != null ? inIntro : null,
       summary: 'Beat-Safe ${(effectiveBlendMs / 1000).toStringAsFixed(1)}s',
     );
   }

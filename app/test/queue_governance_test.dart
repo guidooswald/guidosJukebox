@@ -335,5 +335,29 @@ void main() {
       engine.clearRecentPlays();
       expect(engine.cooldownRejectionMessage(track, nowMs: 21000), isNull);
     });
+
+    test('insertNext keeps queue intact without duplicates and clearQueueEntries preserves cooldowns', () {
+      final engine = QueueGovernanceEngine();
+      final t1 = _track('t1', 'First');
+      final t2 = _track('t2', 'Second');
+      final t3 = _track('t3', 'VIP Next');
+
+      engine.enqueue(track: t1, guestId: 'alice', guestName: 'Alice', nowMs: 100);
+      engine.enqueue(track: t2, guestId: 'bob', guestName: 'Bob', nowMs: 200);
+
+      // Insert brand-new song as slot #1; existing queue stays intact behind it.
+      engine.insertNext(track: t3, guestId: 'kiosk', guestName: 'Kiosk', nowMs: 300);
+      expect(engine.entries.map((e) => e.track.id).toList(), ['t3', 't1', 't2']);
+
+      // Moving an already-queued song to next does not duplicate it.
+      engine.insertNext(track: t2, guestId: 'kiosk', guestName: 'Kiosk', nowMs: 400);
+      expect(engine.entries.map((e) => e.track.id).toList(), ['t2', 't3', 't1']);
+
+      // clearQueueEntries wipes queue while preserving recent-play cooldowns.
+      engine.markTrackPlayed('t1', nowMs: 5000);
+      engine.clearQueueEntries();
+      expect(engine.entries, isEmpty);
+      expect(engine.remainingCooldownMs('t1', nowMs: 6000), isNotNull);
+    });
   });
 }

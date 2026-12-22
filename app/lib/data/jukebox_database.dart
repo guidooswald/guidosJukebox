@@ -156,18 +156,27 @@ class JukeboxDatabase {
         bass_bins BLOB NOT NULL,
         vocal_bins BLOB NOT NULL,
         instrument_bins BLOB NOT NULL,
+        rms_db_bins BLOB NOT NULL DEFAULT X'',
         beats_json TEXT NOT NULL
       );
     ''');
 
+    try {
+      _db.execute(
+        "ALTER TABLE track_analysis ADD COLUMN rms_db_bins BLOB NOT NULL DEFAULT X'';",
+      );
+    } catch (_) {
+      // Column already exists on newer databases.
+    }
+
     final verRes = _db.select(
       "SELECT value FROM app_settings WHERE key = 'analysis_version' LIMIT 1;",
     );
-    if (verRes.isEmpty || verRes.first['value'] != '2') {
+    if (verRes.isEmpty || verRes.first['value'] != '3') {
       _db.execute('DELETE FROM track_analysis;');
       _db.execute('''
-        INSERT INTO app_settings (key, value) VALUES ('analysis_version', '2')
-        ON CONFLICT(key) DO UPDATE SET value = '2';
+        INSERT INTO app_settings (key, value) VALUES ('analysis_version', '3')
+        ON CONFLICT(key) DO UPDATE SET value = '3';
       ''');
     }
 
@@ -1007,8 +1016,8 @@ class JukeboxDatabase {
       INSERT INTO track_analysis (
         track_id, file_mtime_ms, duration_ms, bin_duration_ms,
         bpm, beat_start_ms, beat_end_ms,
-        bass_bins, vocal_bins, instrument_bins, beats_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        bass_bins, vocal_bins, instrument_bins, rms_db_bins, beats_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(track_id) DO UPDATE SET
         file_mtime_ms = excluded.file_mtime_ms,
         duration_ms = excluded.duration_ms,
@@ -1019,6 +1028,7 @@ class JukeboxDatabase {
         bass_bins = excluded.bass_bins,
         vocal_bins = excluded.vocal_bins,
         instrument_bins = excluded.instrument_bins,
+        rms_db_bins = excluded.rms_db_bins,
         beats_json = excluded.beats_json;
     ''', [
       analysis.trackId,
@@ -1031,6 +1041,7 @@ class JukeboxDatabase {
       analysis.bassBins,
       analysis.vocalBins,
       analysis.instrumentBins,
+      analysis.rmsDbBins,
       jsonEncode(analysis.beatTimesMs),
     ]);
   }
@@ -1054,6 +1065,9 @@ class JukeboxDatabase {
       bassBins: Uint8List.fromList(row['bass_bins'] as List<int>),
       vocalBins: Uint8List.fromList(row['vocal_bins'] as List<int>),
       instrumentBins: Uint8List.fromList(row['instrument_bins'] as List<int>),
+      rmsDbBins: Uint8List.fromList(
+        (row['rms_db_bins'] as List<int>?) ?? const [],
+      ),
       beatTimesMs: beatsDecoded.map((e) => (e as num).toInt()).toList(),
     );
   }

@@ -1,4 +1,5 @@
 import '../../audio/blendover_curve.dart';
+import '../../audio/silence_detector.dart';
 import 'lyrics_data.dart';
 import 'queue_entry.dart';
 import 'track.dart';
@@ -56,6 +57,7 @@ class PlaybackSnapshot {
     this.previousBlendDurationMs = 0,
     this.introAdaptiveCurve,
     this.nextTrack,
+    this.followingTrack,
     this.positionMs = 0,
     this.durationMs = 0,
     this.isPlaying = false,
@@ -64,6 +66,10 @@ class PlaybackSnapshot {
     this.volume = 0.85,
     this.blendDurationSec = 8.0,
     this.beatDetectionEnabled = true,
+    this.silenceCutEnabled = true,
+    this.silenceMinDurationSec = 2.0,
+    this.silenceThresholdDb = -45.0,
+    this.currentSilenceSpans = const [],
     this.eqSweepEnabled = true,
     this.loudnessEnhancerEnabled = false,
     this.autoDjEnabled = true,
@@ -85,7 +91,9 @@ class PlaybackSnapshot {
     this.incomingLyrics,
     this.currentAnalysis,
     this.nextAnalysis,
+    this.followingAnalysis,
     this.blendoverPlan,
+    this.followingBlendoverPlan,
     this.queue = const [],
   });
 
@@ -99,6 +107,7 @@ class PlaybackSnapshot {
   final int previousBlendDurationMs;
   final List<double>? introAdaptiveCurve;
   final Track? nextTrack;
+  final Track? followingTrack;
   final int positionMs;
   final int durationMs;
   final bool isPlaying;
@@ -107,6 +116,10 @@ class PlaybackSnapshot {
   final double volume;
   final double blendDurationSec;
   final bool beatDetectionEnabled;
+  final bool silenceCutEnabled;
+  final double silenceMinDurationSec;
+  final double silenceThresholdDb;
+  final List<SilenceSpan> currentSilenceSpans;
   final bool eqSweepEnabled;
   final bool loudnessEnhancerEnabled;
   final bool autoDjEnabled;
@@ -128,7 +141,9 @@ class PlaybackSnapshot {
   final LyricsData? incomingLyrics;
   final TrackAnalysis? currentAnalysis;
   final TrackAnalysis? nextAnalysis;
+  final TrackAnalysis? followingAnalysis;
   final BlendoverPlan? blendoverPlan;
+  final BlendoverPlan? followingBlendoverPlan;
   final List<QueueEntry> queue;
 
   bool get canHostControl => !hostPinEnabled || hostPinUnlocked;
@@ -147,6 +162,8 @@ class PlaybackSnapshot {
     bool clearPreviousTrack = false,
     Track? nextTrack,
     bool clearNextTrack = false,
+    Track? followingTrack,
+    bool clearFollowingTrack = false,
     int? positionMs,
     int? durationMs,
     bool? isPlaying,
@@ -155,6 +172,10 @@ class PlaybackSnapshot {
     double? volume,
     double? blendDurationSec,
     bool? beatDetectionEnabled,
+    bool? silenceCutEnabled,
+    double? silenceMinDurationSec,
+    double? silenceThresholdDb,
+    List<SilenceSpan>? currentSilenceSpans,
     bool? eqSweepEnabled,
     bool? loudnessEnhancerEnabled,
     bool? autoDjEnabled,
@@ -181,8 +202,12 @@ class PlaybackSnapshot {
     bool clearCurrentAnalysis = false,
     TrackAnalysis? nextAnalysis,
     bool clearNextAnalysis = false,
+    TrackAnalysis? followingAnalysis,
+    bool clearFollowingAnalysis = false,
     BlendoverPlan? blendoverPlan,
     bool clearBlendoverPlan = false,
+    BlendoverPlan? followingBlendoverPlan,
+    bool clearFollowingBlendoverPlan = false,
     List<QueueEntry>? queue,
   }) {
     return PlaybackSnapshot(
@@ -211,6 +236,9 @@ class PlaybackSnapshot {
           ? null
           : (introAdaptiveCurve ?? this.introAdaptiveCurve),
       nextTrack: clearNextTrack ? null : (nextTrack ?? this.nextTrack),
+      followingTrack: clearFollowingTrack
+          ? null
+          : (followingTrack ?? this.followingTrack),
       positionMs: positionMs ?? this.positionMs,
       durationMs: durationMs ?? this.durationMs,
       isPlaying: isPlaying ?? this.isPlaying,
@@ -219,6 +247,11 @@ class PlaybackSnapshot {
       volume: volume ?? this.volume,
       blendDurationSec: blendDurationSec ?? this.blendDurationSec,
       beatDetectionEnabled: beatDetectionEnabled ?? this.beatDetectionEnabled,
+      silenceCutEnabled: silenceCutEnabled ?? this.silenceCutEnabled,
+      silenceMinDurationSec:
+          silenceMinDurationSec ?? this.silenceMinDurationSec,
+      silenceThresholdDb: silenceThresholdDb ?? this.silenceThresholdDb,
+      currentSilenceSpans: currentSilenceSpans ?? this.currentSilenceSpans,
       eqSweepEnabled: eqSweepEnabled ?? this.eqSweepEnabled,
       loudnessEnhancerEnabled:
           loudnessEnhancerEnabled ?? this.loudnessEnhancerEnabled,
@@ -251,8 +284,14 @@ class PlaybackSnapshot {
           : (currentAnalysis ?? this.currentAnalysis),
       nextAnalysis:
           clearNextAnalysis ? null : (nextAnalysis ?? this.nextAnalysis),
+      followingAnalysis: clearFollowingAnalysis
+          ? null
+          : (followingAnalysis ?? this.followingAnalysis),
       blendoverPlan:
           clearBlendoverPlan ? null : (blendoverPlan ?? this.blendoverPlan),
+      followingBlendoverPlan: clearFollowingBlendoverPlan
+          ? null
+          : (followingBlendoverPlan ?? this.followingBlendoverPlan),
       queue: queue ?? this.queue,
     );
   }

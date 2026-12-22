@@ -292,6 +292,46 @@ class QueueGovernanceEngine {
     return _entries.length != before;
   }
 
+  /// Inserts [track] as slot #1 (next song to play) while keeping all other queued
+  /// songs intact. If [track] is already queued, moves the existing entry to slot #1
+  /// without creating a duplicate.
+  QueueEntry insertNext({
+    required Track track,
+    required String guestId,
+    required String guestName,
+    int? nowMs,
+  }) {
+    final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    _entries.removeWhere((e) => e.isAutoDj);
+
+    final existingIdx = _entries.indexWhere((e) => e.track.id == track.id);
+    if (existingIdx >= 0) {
+      final existing = _entries.removeAt(existingIdx);
+      _entries.insert(0, existing);
+      return existing;
+    }
+
+    final entry = QueueEntry(
+      id: 'q_${_idCounter++}',
+      track: track,
+      guestId: guestId,
+      guestName: guestName,
+      roundIndex: _currentRound,
+      voteScore: 0,
+      voterIds: <String>{},
+      isAutoDj: false,
+      createdAtMs: timestamp,
+    );
+    _entries.insert(0, entry);
+    return entry;
+  }
+
+  /// Clears only the waiting queue entries while preserving recently-played cooldown history.
+  void clearQueueEntries() {
+    _entries.clear();
+    _currentRound = 1;
+  }
+
   /// Clears all queued entries and cooldown history (used during DB purge).
   void clear() {
     _entries.clear();

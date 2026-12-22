@@ -244,6 +244,7 @@ class TrackAnalyzer {
     final sideHighSumSq = Float64List(binCount);
     final midHighSumSq = Float64List(binCount);
     final midBandSumSq = Float64List(binCount);
+    final fullSumSq = Float64List(binCount);
     final binHits = Int32List(binCount);
 
     final hopBassSq = Float64List(hopCount);
@@ -269,14 +270,17 @@ class TrackAnalyzer {
     for (var i = 0; i < sampleCount; i++) {
       final double mid;
       final double side;
+      final double framePower;
       if (isStereo) {
         final l = data.getInt16(i * 4, Endian.little) * inv32768;
         final r = data.getInt16(i * 4 + 2, Endian.little) * inv32768;
         mid = 0.5 * (l + r);
         side = 0.5 * (l - r);
+        framePower = 0.5 * (l * l + r * r);
       } else {
         mid = data.getInt16(i * 2, Endian.little) * inv32768;
         side = 0.0;
+        framePower = mid * mid;
       }
       midBuf[i] = mid;
       sideBuf[i] = side;
@@ -293,6 +297,7 @@ class TrackAnalyzer {
       sideHighSumSq[binIdx] += sh * sh;
       midBandSumSq[binIdx] += mb * mb;
       midHighSumSq[binIdx] += mh * mh;
+      fullSumSq[binIdx] += framePower;
       binHits[binIdx]++;
 
       final hopIdx = i ~/ hopSamples;
@@ -308,12 +313,18 @@ class TrackAnalyzer {
     final sideHighRms = Float64List(binCount);
     final midBandRms = Float64List(binCount);
     final midHighRms = Float64List(binCount);
+    final rmsDbBins = Uint8List(binCount);
     for (var i = 0; i < binCount; i++) {
       final n = math.max(1, binHits[i]);
       bassRms[i] = math.sqrt(bassSumSq[i] / n);
       sideHighRms[i] = math.sqrt(sideHighSumSq[i] / n);
       midBandRms[i] = math.sqrt(midBandSumSq[i] / n);
       midHighRms[i] = math.sqrt(midHighSumSq[i] / n);
+      final fullRms = math.sqrt(fullSumSq[i] / n);
+      final db = fullRms <= 1e-5
+          ? TrackAnalysis.minDb
+          : (20.0 * math.log(fullRms) / math.ln10);
+      rmsDbBins[i] = TrackAnalysis.encodeDb(db);
     }
 
     // Multi-feature Singing Voice Detection via 512-pt Hann STFT at 50 ms hops.
@@ -409,6 +420,7 @@ class TrackAnalyzer {
       bassBins: bassBins,
       vocalBins: vocalActivity,
       instrumentBins: instrumentBins,
+      rmsDbBins: rmsDbBins,
       beatTimesMs: beatTimesMs,
     );
   }
@@ -805,12 +817,18 @@ class TrackAnalyzer {
     final bass = Uint8List(samples.length);
     final vocal = Uint8List(samples.length);
     final inst = Uint8List(samples.length);
+    final rmsDb = Uint8List(samples.length);
     for (var i = 0; i < samples.length; i++) {
       final n = (rms[i] / ref).clamp(0.0, 1.0);
       final v = (math.pow(n, 0.75) * 255.0).round().clamp(0, 255);
       bass[i] = v;
       vocal[i] = 0; // Do not fake vocal presence without spectral/stereo analysis.
       inst[i] = (v * 0.65).round().clamp(0, 255);
+      final amp = rms[i];
+      final db = amp <= 1e-5
+          ? TrackAnalysis.minDb
+          : (20.0 * math.log(amp) / math.ln10);
+      rmsDb[i] = TrackAnalysis.encodeDb(db);
     }
 
     const thresh = 0.28;
@@ -843,6 +861,7 @@ class TrackAnalyzer {
       bassBins: bass,
       vocalBins: vocal,
       instrumentBins: inst,
+      rmsDbBins: rmsDb,
       beatTimesMs: const [],
     );
   }

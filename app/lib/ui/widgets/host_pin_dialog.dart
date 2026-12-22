@@ -296,6 +296,96 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
+                      title: const Text('Cut Long Silence'),
+                      subtitle: Text(
+                        'Automatically trims leading/trailing silence and skips silent gaps longer than ${snap.silenceMinDurationSec.toStringAsFixed(1)}s',
+                      ),
+                      value: snap.silenceCutEnabled,
+                      onChanged: widget.orchestrator.setSilenceCutEnabled,
+                    ),
+                    if (snap.silenceCutEnabled)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 16, bottom: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Max Silence Duration',
+                                    style: TextStyle(
+                                      color: p.textSecondary,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${snap.silenceMinDurationSec.toStringAsFixed(1)}s',
+                                  style: TextStyle(
+                                    color: p.accent,
+                                    fontFamily: 'monospace',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Slider(
+                              value: snap.silenceMinDurationSec.clamp(0.5, 10.0),
+                              min: 0.5,
+                              max: 10.0,
+                              divisions: 19,
+                              label:
+                                  '${snap.silenceMinDurationSec.toStringAsFixed(1)}s',
+                              onChanged:
+                                  widget.orchestrator.setSilenceMinDurationSec,
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Silence Threshold',
+                                    style: TextStyle(
+                                      color: p.textSecondary,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${snap.silenceThresholdDb.round()} dB',
+                                  style: TextStyle(
+                                    color: p.accent,
+                                    fontFamily: 'monospace',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Slider(
+                              value: snap.silenceThresholdDb.clamp(-65.0, -20.0),
+                              min: -65.0,
+                              max: -20.0,
+                              divisions: 45,
+                              label: '${snap.silenceThresholdDb.round()} dB',
+                              onChanged:
+                                  widget.orchestrator.setSilenceThresholdDb,
+                            ),
+                            Text(
+                              'Lower dB = stricter (only very quiet audio counts as silence); higher dB = cuts quieter passages.',
+                              style: TextStyle(
+                                color: p.textMuted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
                       title: const Text('Subtle Bass EQ Sweep'),
                       subtitle: const Text(
                         'Gently rolls off outgoing bass during final overlap',

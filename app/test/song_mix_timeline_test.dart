@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guidos_jukebox/audio/blendover_curve.dart';
+import 'package:guidos_jukebox/audio/silence_detector.dart';
 import 'package:guidos_jukebox/core/models/track.dart';
 import 'package:guidos_jukebox/core/models/track_analysis.dart';
 import 'package:guidos_jukebox/ui/core/jukebox_themes.dart';
@@ -166,5 +167,84 @@ void main() {
     await tester.tap(find.text('20.0m'));
     await tester.pump();
     expect(find.text('5.0m'), findsOneWidget);
+  });
+
+  testWidgets('SongMixTimeline renders short-song following track lookahead and silence spans',
+      (tester) async {
+    final posNotifier = ValueNotifier<int>(2000);
+    final blendNotifier = ValueNotifier<double>(0.0);
+    addTearDown(posNotifier.dispose);
+    addTearDown(blendNotifier.dispose);
+
+    Track makeTrack(String id, String title, int durMs) => Track(
+          id: id,
+          filePath: 'C:/music/$id.mp3',
+          title: title,
+          artist: 'Artist',
+          album: 'Album',
+          genre: 'Pop',
+          durationMs: durMs,
+          addedAtMs: 1,
+        );
+
+    TrackAnalysis makeAnalysis(String id, int durMs) => TrackAnalysis(
+          trackId: id,
+          fileMtimeMs: 1,
+          durationMs: durMs,
+          bpm: 120,
+          beatStartMs: 1000,
+          beatEndMs: durMs - 1000,
+          bassBins: Uint8List.fromList(List<int>.filled(40, 170)),
+          vocalBins: Uint8List.fromList(List<int>.filled(40, 120)),
+          instrumentBins: Uint8List.fromList(List<int>.filled(40, 90)),
+          beatTimesMs: const [],
+        );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: JukeboxThemes.buildThemeData(JukeboxThemes.byId('obsidian')),
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 120,
+            child: SongMixTimeline(
+              positionListenable: posNotifier,
+              blendProgressListenable: blendNotifier,
+              currentTrack: makeTrack('short1', 'Jingle', 18000),
+              nextTrack: makeTrack('next1', 'Intro', 20000),
+              followingTrack: makeTrack('fol1', 'Main Anthem', 180000),
+              currentAnalysis: makeAnalysis('short1', 18000),
+              nextAnalysis: makeAnalysis('next1', 20000),
+              followingAnalysis: makeAnalysis('fol1', 180000),
+              blendoverPlan: const BlendoverPlan(
+                triggerPositionMs: 12000,
+                blendDurationMs: 6000,
+                isBeatAware: false,
+                summary: 'Standard 6.0s',
+              ),
+              followingBlendoverPlan: const BlendoverPlan(
+                triggerPositionMs: 14000,
+                blendDurationMs: 6000,
+                isBeatAware: false,
+                summary: 'Standard 6.0s',
+              ),
+              currentSilenceSpans: const [
+                SilenceSpan(
+                  startMs: 15000,
+                  endMs: 18000,
+                  kind: SilenceSpanKind.trailing,
+                ),
+              ],
+              durationMs: 18000,
+              isPlaying: false,
+              isBlending: false,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('NEXT → Intro  ▸  Main Anthem'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
