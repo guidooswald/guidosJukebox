@@ -71,7 +71,7 @@ Goal: Handle songs missing from the local library natively inside SoLoud and ref
 
 ---
 
-## Phase 4 — Guest Delight & Stage Entertainment
+## Phase 4 — Guest Delight & Stage Entertainment *(Implemented in `v0.1.0+32`)*
 
 Goal: Elevate the guest phone experience and TV Stage View while preserving the clean industrial Hi-Fi aesthetic.
 

@@ -218,6 +218,24 @@ class JukeboxDatabase {
         round_index INTEGER NOT NULL,
         vote_score INTEGER NOT NULL DEFAULT 0,
         voter_ids_json TEXT NOT NULL DEFAULT '[]',
+        created_at_ms INTEGER NOT NULL,
+        dedication TEXT
+      );
+    ''');
+    try {
+      _db.execute('ALTER TABLE session_queue ADD COLUMN dedication TEXT;');
+    } catch (_) {
+      // Column already exists on newer databases.
+    }
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS party_photos (
+        id TEXT PRIMARY KEY,
+        file_path TEXT NOT NULL,
+        caption TEXT NOT NULL DEFAULT '',
+        guest_id TEXT NOT NULL,
+        guest_name TEXT NOT NULL,
+        approved INTEGER NOT NULL DEFAULT 1,
         created_at_ms INTEGER NOT NULL
       );
     ''');
@@ -402,6 +420,8 @@ class JukeboxDatabase {
 
   List<Track> getAllTracks({
     String? genre,
+    String? artist,
+    String? album,
     String? directory,
     int limit = 2000,
     int offset = 0,
@@ -414,6 +434,14 @@ class JukeboxDatabase {
     if (genre != null && genre.trim().isNotEmpty) {
       whereClauses.add('LOWER(TRIM(t.genre)) = LOWER(?)');
       params.add(genre.trim());
+    }
+    if (artist != null && artist.trim().isNotEmpty) {
+      whereClauses.add('LOWER(TRIM(t.artist)) = LOWER(?)');
+      params.add(artist.trim());
+    }
+    if (album != null && album.trim().isNotEmpty) {
+      whereClauses.add('LOWER(TRIM(t.album)) = LOWER(?)');
+      params.add(album.trim());
     }
     if (directory != null && directory.trim().isNotEmpty) {
       final normDir = p.normalize(directory.trim());
@@ -555,6 +583,8 @@ class JukeboxDatabase {
   List<Track> searchTracks(
     String query, {
     String? genre,
+    String? artist,
+    String? album,
     String? directory,
     int limit = 120,
     int offset = 0,
@@ -565,6 +595,8 @@ class JukeboxDatabase {
     if (cleaned.isEmpty) {
       return getAllTracks(
         genre: genre,
+        artist: artist,
+        album: album,
         directory: directory,
         limit: limit,
         offset: offset,
@@ -582,6 +614,8 @@ class JukeboxDatabase {
     if (tokens.isEmpty) {
       return getAllTracks(
         genre: genre,
+        artist: artist,
+        album: album,
         directory: directory,
         limit: limit,
         offset: offset,
@@ -595,6 +629,14 @@ class JukeboxDatabase {
     if (genre != null && genre.trim().isNotEmpty) {
       extraClauses.add('LOWER(TRIM(t.genre)) = LOWER(?)');
       extraParams.add(genre.trim());
+    }
+    if (artist != null && artist.trim().isNotEmpty) {
+      extraClauses.add('LOWER(TRIM(t.artist)) = LOWER(?)');
+      extraParams.add(artist.trim());
+    }
+    if (album != null && album.trim().isNotEmpty) {
+      extraClauses.add('LOWER(TRIM(t.album)) = LOWER(?)');
+      extraParams.add(album.trim());
     }
     if (directory != null && directory.trim().isNotEmpty) {
       final normDir = p.normalize(directory.trim());
@@ -655,6 +697,8 @@ class JukeboxDatabase {
   int countSearchTracks(
     String query, {
     String? genre,
+    String? artist,
+    String? album,
     String? directory,
     bool excludeHiddenDuplicates = false,
     List<ExclusionRule> exclusions = const [],
@@ -665,6 +709,14 @@ class JukeboxDatabase {
     if (genre != null && genre.trim().isNotEmpty) {
       extraClauses.add('LOWER(TRIM(t.genre)) = LOWER(?)');
       extraParams.add(genre.trim());
+    }
+    if (artist != null && artist.trim().isNotEmpty) {
+      extraClauses.add('LOWER(TRIM(t.artist)) = LOWER(?)');
+      extraParams.add(artist.trim());
+    }
+    if (album != null && album.trim().isNotEmpty) {
+      extraClauses.add('LOWER(TRIM(t.album)) = LOWER(?)');
+      extraParams.add(album.trim());
     }
     if (directory != null && directory.trim().isNotEmpty) {
       final normDir = p.normalize(directory.trim());
@@ -733,6 +785,8 @@ class JukeboxDatabase {
   LibrarySearchPage searchTracksPage(
     String query, {
     String? genre,
+    String? artist,
+    String? album,
     String? directory,
     int limit = 200,
     int offset = 0,
@@ -744,6 +798,8 @@ class JukeboxDatabase {
     final raw = searchTracks(
       query,
       genre: genre,
+      artist: artist,
+      album: album,
       directory: directory,
       limit: safeLimit + 1,
       offset: safeOffset,
@@ -755,6 +811,8 @@ class JukeboxDatabase {
     final total = countSearchTracks(
       query,
       genre: genre,
+      artist: artist,
+      album: album,
       directory: directory,
       excludeHiddenDuplicates: excludeHiddenDuplicates,
       exclusions: exclusions,
@@ -764,6 +822,146 @@ class JukeboxDatabase {
       hasMore: hasMore,
       totalCount: total,
     );
+  }
+
+  /// Returns random eligible tracks for "Surprise Me" discovery.
+  List<Track> getRandomTracks({
+    int limit = 25,
+    bool excludeHiddenDuplicates = false,
+    List<ExclusionRule> exclusions = const [],
+  }) {
+    final whereClauses = <String>[];
+    final params = <Object?>[];
+    final joinSql = excludeHiddenDuplicates
+        ? 'LEFT JOIN track_duplicates td ON td.track_id = t.id'
+        : '';
+    if (excludeHiddenDuplicates) {
+      whereClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
+    }
+    _appendExclusionSql(exclusions, whereClauses, params);
+    final whereSql =
+        whereClauses.isEmpty ? '' : 'WHERE ${whereClauses.join(' AND ')}';
+    params.add(limit.clamp(1, 100));
+    final res = _db.select(
+      'SELECT t.* FROM tracks t $joinSql $whereSql ORDER BY RANDOM() LIMIT ?;',
+      params,
+    );
+    return res.map(_rowToTrack).toList();
+  }
+
+  /// Returns the most recently added tracks for guest discovery.
+  LibrarySearchPage getRecentlyAddedTracksPage({
+    int limit = 80,
+    int offset = 0,
+    bool excludeHiddenDuplicates = false,
+    List<ExclusionRule> exclusions = const [],
+  }) {
+    final safeLimit = limit.clamp(1, 200);
+    final safeOffset = offset < 0 ? 0 : offset;
+    final whereClauses = <String>[];
+    final params = <Object?>[];
+    final joinSql = excludeHiddenDuplicates
+        ? 'LEFT JOIN track_duplicates td ON td.track_id = t.id'
+        : '';
+    if (excludeHiddenDuplicates) {
+      whereClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
+    }
+    _appendExclusionSql(exclusions, whereClauses, params);
+    final whereSql =
+        whereClauses.isEmpty ? '' : 'WHERE ${whereClauses.join(' AND ')}';
+
+    final raw = _db.select(
+      'SELECT t.* FROM tracks t $joinSql $whereSql ORDER BY t.added_at_ms DESC, t.title COLLATE NOCASE ASC LIMIT ? OFFSET ?;',
+      [...params, safeLimit + 1, safeOffset],
+    ).map(_rowToTrack).toList();
+    final hasMore = raw.length > safeLimit;
+    final tracks = hasMore ? raw.sublist(0, safeLimit) : raw;
+    final total = (_db.select(
+      'SELECT COUNT(*) AS cnt FROM tracks t $joinSql $whereSql;',
+      params,
+    ).first['cnt'] as int?) ??
+        tracks.length;
+    return LibrarySearchPage(
+      tracks: tracks,
+      hasMore: hasMore,
+      totalCount: total,
+    );
+  }
+
+  /// Groups tracks by `artist`, `album`, or `folder` for Guest Web UI discovery browsing.
+  List<({String name, int count})> getBrowseGroups({
+    required String by,
+    String query = '',
+    int limit = 80,
+    bool excludeHiddenDuplicates = false,
+    List<ExclusionRule> exclusions = const [],
+  }) {
+    final cleanQ = query.trim().toLowerCase();
+    final safeLimit = limit.clamp(1, 200);
+    final joinSql = excludeHiddenDuplicates
+        ? 'LEFT JOIN track_duplicates td ON td.track_id = t.id'
+        : '';
+
+    if (by == 'folder') {
+      final whereClauses = <String>[];
+      final params = <Object?>[];
+      if (excludeHiddenDuplicates) {
+        whereClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
+      }
+      _appendExclusionSql(exclusions, whereClauses, params);
+      final whereSql =
+          whereClauses.isEmpty ? '' : 'WHERE ${whereClauses.join(' AND ')}';
+      final res = _db.select(
+        'SELECT t.file_path FROM tracks t $joinSql $whereSql;',
+        params,
+      );
+      final counts = <String, ({String label, int count})>{};
+      for (final row in res) {
+        final dir = p.normalize(p.dirname(row['file_path'] as String));
+        if (cleanQ.isNotEmpty && !dir.toLowerCase().contains(cleanQ)) continue;
+        final key = Platform.isWindows ? dir.toLowerCase() : dir;
+        final existing = counts[key];
+        if (existing == null) {
+          counts[key] = (label: dir, count: 1);
+        } else {
+          counts[key] = (label: existing.label, count: existing.count + 1);
+        }
+      }
+      final list = counts.values
+          .map((e) => (name: e.label, count: e.count))
+          .toList()
+        ..sort((a, b) {
+          final byCnt = b.count.compareTo(a.count);
+          return byCnt != 0
+              ? byCnt
+              : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+      return list.take(safeLimit).toList();
+    }
+
+    final col = by == 'album' ? 't.album' : 't.artist';
+    final whereClauses = <String>["TRIM($col) != ''"];
+    final params = <Object?>[];
+    if (excludeHiddenDuplicates) {
+      whereClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
+    }
+    if (cleanQ.isNotEmpty) {
+      whereClauses.add('LOWER($col) LIKE LOWER(?)');
+      params.add('%$cleanQ%');
+    }
+    _appendExclusionSql(exclusions, whereClauses, params);
+    final res = _db.select('''
+      SELECT TRIM($col) AS g, COUNT(*) AS cnt
+      FROM tracks t
+      $joinSql
+      WHERE ${whereClauses.join(' AND ')}
+      GROUP BY LOWER(TRIM($col))
+      ORDER BY cnt DESC, g COLLATE NOCASE ASC
+      LIMIT ?;
+    ''', [...params, safeLimit]);
+    return res
+        .map((r) => (name: r['g'] as String, count: r['cnt'] as int))
+        .toList();
   }
 
   /// Lightweight track metadata list used by [DuplicateFinder.scanAndPersist].
@@ -1744,8 +1942,8 @@ class JukeboxDatabase {
       final stmt = _db.prepare('''
         INSERT INTO session_queue (
           position, entry_id, track_id, guest_id, guest_name,
-          round_index, vote_score, voter_ids_json, created_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+          round_index, vote_score, voter_ids_json, created_at_ms, dedication
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       ''');
       var pos = 0;
       for (final e in entries) {
@@ -1760,6 +1958,7 @@ class JukeboxDatabase {
           e.voteScore,
           jsonEncode(e.voterIds.toList()),
           e.createdAtMs,
+          e.dedication,
         ]);
       }
       stmt.close();
@@ -1774,7 +1973,7 @@ class JukeboxDatabase {
   List<QueueEntry> loadSessionQueue() {
     final res = _db.select('''
       SELECT sq.entry_id, sq.guest_id, sq.guest_name, sq.round_index,
-             sq.vote_score, sq.voter_ids_json, sq.created_at_ms, t.*
+             sq.vote_score, sq.voter_ids_json, sq.created_at_ms, sq.dedication, t.*
       FROM session_queue sq
       INNER JOIN tracks t ON t.id = sq.track_id
       ORDER BY sq.position ASC;
@@ -1800,6 +1999,7 @@ class JukeboxDatabase {
           voterIds: voters,
           isAutoDj: false,
           createdAtMs: row['created_at_ms'] as int,
+          dedication: row['dedication'] as String?,
         ),
       );
     }
@@ -2052,6 +2252,68 @@ class JukeboxDatabase {
 
   void deleteWishListItem(int id) {
     _db.execute('DELETE FROM song_wishlist WHERE id = ?;', [id]);
+  }
+
+  void insertPartyPhoto(PartyPhoto photo) {
+    _db.execute('''
+      INSERT INTO party_photos (id, file_path, caption, guest_id, guest_name, approved, created_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?);
+    ''', [
+      photo.id,
+      photo.filePath,
+      photo.caption.trim(),
+      photo.guestId,
+      photo.guestName,
+      photo.approved ? 1 : 0,
+      photo.createdAtMs,
+    ]);
+  }
+
+  List<PartyPhoto> listPartyPhotos({bool approvedOnly = false, int limit = 60}) {
+    final where = approvedOnly ? 'WHERE approved = 1' : '';
+    final rows = _db.select(
+      'SELECT * FROM party_photos $where ORDER BY created_at_ms DESC LIMIT ?;',
+      [limit],
+    );
+    return rows
+        .map(
+          (r) => PartyPhoto(
+            id: r['id'] as String,
+            filePath: r['file_path'] as String,
+            caption: r['caption'] as String? ?? '',
+            guestId: r['guest_id'] as String? ?? '',
+            guestName: r['guest_name'] as String? ?? 'Guest',
+            approved: (r['approved'] as int? ?? 1) != 0,
+            createdAtMs: r['created_at_ms'] as int? ?? 0,
+          ),
+        )
+        .toList();
+  }
+
+  PartyPhoto? getPartyPhotoById(String id) {
+    final rows = _db.select(
+      'SELECT * FROM party_photos WHERE id = ? LIMIT 1;',
+      [id],
+    );
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return PartyPhoto(
+      id: r['id'] as String,
+      filePath: r['file_path'] as String,
+      caption: r['caption'] as String? ?? '',
+      guestId: r['guest_id'] as String? ?? '',
+      guestName: r['guest_name'] as String? ?? 'Guest',
+      approved: (r['approved'] as int? ?? 1) != 0,
+      createdAtMs: r['created_at_ms'] as int? ?? 0,
+    );
+  }
+
+  void approvePartyPhoto(String id) {
+    _db.execute('UPDATE party_photos SET approved = 1 WHERE id = ?;', [id]);
+  }
+
+  void deletePartyPhoto(String id) {
+    _db.execute('DELETE FROM party_photos WHERE id = ?;', [id]);
   }
 
   Track _rowToTrack(Row row) {

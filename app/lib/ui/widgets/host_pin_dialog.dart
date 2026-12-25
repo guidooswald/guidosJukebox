@@ -1090,6 +1090,61 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
+                      title: const Text('Live Guest Emoji Reactions on Stage'),
+                      subtitle: const Text(
+                        'Allow guests to send rate-limited emoji reactions that float across Stage View',
+                      ),
+                      value: snap.reactionsEnabled,
+                      onChanged: widget.orchestrator.setReactionsEnabled,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Party Photo Wall on Stage'),
+                      subtitle: const Text(
+                        'Softly display approved guest photos behind lyrics on the TV Stage View',
+                      ),
+                      value: snap.photoWallEnabled,
+                      onChanged: widget.orchestrator.setPhotoWallEnabled,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Soundboard Jingles',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final jingle in SoundboardJingleId.values)
+                                OutlinedButton.icon(
+                                  onPressed: () {
+                                    widget.orchestrator.playSoundboardJingle(
+                                      jingle,
+                                      brieflyDuck: true,
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.notifications_active_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text(jingle.label),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
                       title: const Text('Allow Guest Phone Uploads'),
                       subtitle: const Text(
                         'Accept MP3/FLAC/M4A/OGG/WAV over QR Web UI',

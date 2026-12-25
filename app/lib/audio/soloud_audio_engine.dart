@@ -64,6 +64,7 @@ class SoLoudAudioEngine {
     DeckSlot.deckA: _DeckHandle(),
     DeckSlot.deckB: _DeckHandle(),
   };
+  final Map<String, AudioSource> _sfxSources = {};
 
   final ValueNotifier<AudioFrame> frameNotifier =
       ValueNotifier<AudioFrame>(AudioFrame.empty());
@@ -368,10 +369,32 @@ class SoLoudAudioEngine {
     deck.source = null;
   }
 
+  /// Plays a short one-shot soundboard WAV/MP3 without interrupting Deck A or Deck B.
+  Future<bool> playOneShotFile(String filePath, {double volume = 0.85}) async {
+    if (!_initialized) return false;
+    try {
+      var source = _sfxSources[filePath];
+      if (source == null) {
+        source = await _soloud.loadFile(filePath, mode: LoadMode.memory);
+        _sfxSources[filePath] = source;
+      }
+      _soloud.play(source, volume: volume.clamp(0.0, 1.5));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> dispose() async {
     await _visSub?.cancel();
     await stopAndClearDeck(DeckSlot.deckA);
     await stopAndClearDeck(DeckSlot.deckB);
+    for (final s in _sfxSources.values) {
+      try {
+        await _soloud.disposeSource(s);
+      } catch (_) {}
+    }
+    _sfxSources.clear();
     frameNotifier.dispose();
     if (_initialized) {
       await _soloud.deinitAsync();

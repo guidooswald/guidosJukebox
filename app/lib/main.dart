@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'audio/dual_deck_orchestrator.dart';
 import 'audio/karaoke_processor.dart';
 import 'audio/soloud_audio_engine.dart';
+import 'audio/soundboard_engine.dart';
 import 'audio/track_analyzer.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'data/jukebox_database.dart';
@@ -56,6 +57,9 @@ Future<void> main() async {
   final karaokeProcessor = KaraokeProcessor(
     cacheDirectory: Directory(p.join(dataRoot.path, 'karaoke_cache')),
   );
+  final soundboardEngine = SoundboardEngine(
+    cacheDirectory: Directory(p.join(dataRoot.path, 'soundboard_cache')),
+  );
   final orchestrator = DualDeckOrchestrator(
     database: database,
     audioEngine: audioEngine,
@@ -66,6 +70,7 @@ Future<void> main() async {
     scanner: scanner,
     wishListFetcher: wishListFetcher,
     karaokeProcessor: karaokeProcessor,
+    soundboardEngine: soundboardEngine,
   );
   try {
     await orchestrator.initialize();
@@ -78,6 +83,7 @@ Future<void> main() async {
     scanner: scanner,
     orchestrator: orchestrator,
     uploadsDirectory: Directory(p.join(dataRoot.path, 'session_uploads')),
+    photosDirectory: Directory(p.join(dataRoot.path, 'party_photos')),
   );
   try {
     await lanServer.start();

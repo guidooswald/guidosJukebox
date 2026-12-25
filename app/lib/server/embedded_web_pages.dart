@@ -120,6 +120,68 @@ class EmbeddedWebPages {
       font-size: 12px; color: var(--muted); margin-top: 2px;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
+    .np-dedication {
+      font-size: 11.5px; color: var(--accent); margin-top: 2px; font-style: italic;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .reaction-bar {
+      display: flex; align-items: center; gap: 6px;
+      margin-top: 8px; padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .reaction-label {
+      font-size: 10.5px; color: var(--muted); font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.04em; margin-right: 2px;
+    }
+    .react-btn {
+      flex: 1; min-width: 0;
+      background: var(--raised); border: 1px solid var(--border);
+      border-radius: 8px; padding: 5px 4px; font-size: 16px; line-height: 1.1;
+      cursor: pointer; transition: transform 120ms ease, border-color 120ms ease;
+    }
+    .react-btn:hover, .react-btn:active { border-color: var(--accent); transform: scale(1.08); }
+    .disc-bar {
+      display: flex; align-items: center; gap: 6px;
+      overflow-x: auto; padding: 8px 0 2px;
+      scrollbar-width: none;
+    }
+    .disc-bar::-webkit-scrollbar { display: none; }
+    .disc-chip {
+      flex-shrink: 0;
+      background: var(--raised); border: 1px solid var(--border); color: var(--muted);
+      border-radius: 999px; padding: 5px 10px; font-size: 11.5px; font-weight: 600;
+      cursor: pointer; white-space: nowrap;
+    }
+    .disc-chip:hover { color: var(--text); border-color: var(--accent); }
+    .disc-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .row-dedication {
+      font-size: 11.5px; color: var(--accent); font-style: italic; margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .wait-badge {
+      display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px; font-weight: 600; color: var(--text);
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 5px; padding: 1px 6px; margin-left: 4px;
+    }
+    .section-head {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      margin-bottom: 10px;
+    }
+    .group-row {
+      width: 100%; text-align: left; cursor: pointer;
+      background: var(--raised); border: 1px solid var(--border); color: var(--text);
+      border-radius: 9px; padding: 10px 12px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .group-row:hover { border-color: var(--accent); }
+    .dedication-input {
+      width: 100%; background: var(--raised); border: 1px solid var(--border);
+      color: var(--text); padding: 8px 11px; border-radius: 8px; font-size: 12.5px;
+      margin-top: 8px;
+    }
     .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .tab {
       background: var(--surface); border: 1px solid var(--border); color: var(--muted);
@@ -370,14 +432,26 @@ class EmbeddedWebPages {
       </div>
     </header>
     <div class="dock-inner">
-      <section class="card np-wrap">
-        <img id="npArt" class="cover" alt="" />
-        <div style="min-width:0;flex:1;">
-          <div style="font-size:10.5px;color:var(--accent);font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Now Playing</div>
-          <div class="np-title" id="npTitle">Nothing playing yet</div>
-          <div class="np-sub" id="npSub">Pick a song below to start the party</div>
+      <section class="card" id="npCard">
+        <div class="np-wrap">
+          <img id="npArt" class="cover" alt="" />
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:10.5px;color:var(--accent);font-weight:700;text-transform:uppercase;letter-spacing:0.04em;">Now Playing</div>
+            <div class="np-title" id="npTitle">Nothing playing yet</div>
+            <div class="np-sub" id="npSub">Pick a song below to start the party</div>
+            <div class="np-dedication hidden" id="npDedication"></div>
+          </div>
+          <button class="btn hidden" id="skipVoteBtn" type="button" title="Vote to skip the current song" style="white-space:nowrap;">Skip</button>
         </div>
-        <button class="btn hidden" id="skipVoteBtn" type="button" title="Vote to skip the current song" style="white-space:nowrap;">Skip</button>
+        <div class="reaction-bar hidden" id="reactionBar" aria-label="Send live reaction to TV stage">
+          <span class="reaction-label">React</span>
+          <button type="button" class="react-btn" data-emoji="&#128293;" onclick="sendReaction('🔥')" aria-label="Fire reaction">&#128293;</button>
+          <button type="button" class="react-btn" data-emoji="&#10084;&#65039;" onclick="sendReaction('❤️')" aria-label="Heart reaction">&#10084;&#65039;</button>
+          <button type="button" class="react-btn" data-emoji="&#128588;" onclick="sendReaction('🙌')" aria-label="Hands up reaction">&#128588;</button>
+          <button type="button" class="react-btn" data-emoji="&#128131;" onclick="sendReaction('💃')" aria-label="Dance reaction">&#128131;</button>
+          <button type="button" class="react-btn" data-emoji="&#127881;" onclick="sendReaction('🎉')" aria-label="Party reaction">&#127881;</button>
+          <button type="button" class="react-btn" data-emoji="&#128079;" onclick="sendReaction('👏')" aria-label="Clap reaction">&#128079;</button>
+        </div>
       </section>
       <div class="tabs">
         <button class="tab active" data-view="queue">Up Next</button>
@@ -391,6 +465,11 @@ class EmbeddedWebPages {
     <div class="views-inner">
       <section id="view-queue" class="card">
         <div class="list" id="queueList"></div>
+      </section>
+
+      <section id="historyCard" class="card hidden" style="margin-top:12px;">
+        <div class="section-head">Recently Played</div>
+        <div class="list" id="historyList"></div>
       </section>
 
       <section id="view-library" class="card hidden">
@@ -409,23 +488,47 @@ class EmbeddedWebPages {
               <div id="genreOptions" class="genre-options"></div>
             </div>
           </div>
-          <div id="genreActiveBar" class="genre-active-bar hidden">
-            <span class="genre-chip">
+          <div class="disc-bar" id="discoveryBar" role="tablist" aria-label="Discovery shortcuts">
+            <button type="button" class="disc-chip active" data-disc="all">All</button>
+            <button type="button" class="disc-chip" data-disc="surprise">Surprise Me</button>
+            <button type="button" class="disc-chip" data-disc="recent">Recently Added</button>
+            <button type="button" class="disc-chip" data-disc="artist">Artists</button>
+            <button type="button" class="disc-chip" data-disc="album">Albums</button>
+            <button type="button" class="disc-chip" data-disc="folder">Folders</button>
+          </div>
+          <div id="genreActiveBar" class="genre-active-bar hidden" style="flex-wrap:wrap;gap:6px;">
+            <span class="genre-chip hidden" id="genreChipWrap">
               <span id="genreActiveLabel"></span>
               <button id="genreClearBtn" class="genre-clear-btn" type="button" title="Clear genre filter" aria-label="Clear genre filter">&times;</button>
             </span>
+            <span class="genre-chip hidden" id="browseChipWrap">
+              <span id="browseActiveLabel"></span>
+              <button id="browseClearBtn" class="genre-clear-btn" type="button" title="Clear browse filter" aria-label="Clear browse filter">&times;</button>
+            </span>
           </div>
+          <input id="dedicationInput" class="dedication-input" type="text" maxlength="100" placeholder="Optional dedication note (shown on TV stage)..." />
         </div>
         <div class="list" id="searchList"></div>
       </section>
 
       <section id="view-upload" class="card hidden">
+        <div class="section-head">Upload a Song</div>
         <p style="margin-top:0;font-size:13px;color:var(--muted);">
           Upload an audio file (MP3, FLAC, M4A, OGG, WAV &mdash; max 50 MB) straight into the jukebox queue.
         </p>
         <input id="fileInput" type="file" accept=".mp3,.flac,.m4a,.aac,.ogg,.opus,.wav,audio/*" style="width:100%;margin-bottom:12px;" />
         <button class="btn primary" id="uploadBtn" style="width:100%;padding:10px;">Upload &amp; Queue</button>
         <div id="uploadStatus" style="margin-top:10px;font-size:12px;color:var(--muted);"></div>
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;" />
+        <div class="section-head">Share a Party Photo to TV</div>
+        <p style="margin-top:0;font-size:13px;color:var(--muted);">
+          Post a photo (JPG, PNG, or WebP &mdash; max 10 MB) to appear softly on the Stage View Photo Wall.
+        </p>
+        <input id="photoInput" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" style="width:100%;margin-bottom:8px;" />
+        <input id="photoCaptionInput" class="search-input" type="text" maxlength="80" placeholder="Optional caption (e.g. Happy Birthday!)" style="margin-bottom:10px;" />
+        <button class="btn primary" id="photoUploadBtn" style="width:100%;padding:10px;">Share Photo to TV</button>
+        <div id="photoStatus" style="margin-top:10px;font-size:12px;color:var(--muted);"></div>
       </section>
     </div>
   </div>
@@ -539,17 +642,74 @@ class EmbeddedWebPages {
         ['queue', 'library', 'upload'].forEach(v => {
           document.getElementById('view-' + v).classList.toggle('hidden', v !== btn.dataset.view);
         });
+        document.getElementById('historyCard').classList.toggle('hidden', btn.dataset.view !== 'queue' || lastHistoryCount === 0);
         document.getElementById('viewsScroll').scrollTop = 0;
-        if (btn.dataset.view === 'library') {
+        if (btn.dataset.view === 'queue') {
+          refreshHistory().catch(() => {});
+        } else if (btn.dataset.view === 'library') {
           runSearch();
           if (!genresLoaded) loadGenres(false);
         }
       };
     });
 
+    function fmtWait(ms) {
+      if (typeof ms !== 'number' || ms < 45000) return 'Up next';
+      return '~' + Math.max(1, Math.round(ms / 60000)) + ' min';
+    }
+
+    function fmtTimeAgo(tsMs) {
+      const diffSec = Math.max(0, Math.floor((Date.now() - (tsMs || 0)) / 1000));
+      if (diffSec < 60) return 'just now';
+      const min = Math.floor(diffSec / 60);
+      if (min < 60) return min + 'm ago';
+      const hr = Math.floor(min / 60);
+      return hr + 'h ago';
+    }
+
+    let lastHistoryCount = 0;
+    async function refreshHistory() {
+      const res = await fetch('/api/history');
+      if (!res.ok) return;
+      const data = await res.json();
+      const entries = (data.entries || []).slice(0, 12);
+      lastHistoryCount = entries.length;
+      const card = document.getElementById('historyCard');
+      const queueActive = !document.getElementById('view-queue').classList.contains('hidden');
+      card.classList.toggle('hidden', !queueActive || entries.length === 0);
+      if (entries.length === 0) return;
+      document.getElementById('historyList').innerHTML = entries.map(e => `
+        <div class="row">
+          <div class="row-info">
+            <div class="row-title">${esc(e.title)}</div>
+            <div class="row-sub">${esc(e.artist)} • ${esc(e.guestName || 'Auto-DJ')} • ${fmtTimeAgo(e.startedAtMs)}</div>
+          </div>
+          ${e.wasSkipped ? '<span class="wait-badge">Skipped</span>' : ''}
+        </div>
+      `).join('');
+    }
+
+    window.sendReaction = async (emoji) => {
+      try {
+        const res = await fetch('/api/reactions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emoji, guestId, guestName })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || 'Could not send reaction');
+        } else {
+          showToast('Sent ' + emoji + ' to TV Stage!');
+        }
+      } catch (_) {
+        showToast('Could not send reaction');
+      }
+    };
+
     let lastQueueSig = '';
     function renderQueueAnimated(qList, queue) {
-      const sig = queue.map(e => `${e.id}:${e.voteScore}:${e.hasVoted ? 1 : 0}:${e.isOwn ? 1 : 0}:${e.canRemove ? 1 : 0}:${e.isLockedNext ? 1 : 0}:${e.guestName}`).join('|');
+      const sig = queue.map(e => `${e.id}:${e.voteScore}:${e.hasVoted ? 1 : 0}:${e.isOwn ? 1 : 0}:${e.canRemove ? 1 : 0}:${e.isLockedNext ? 1 : 0}:${e.guestName}:${e.dedication || ''}:${Math.round((e.estimatedWaitMs || 0) / 60000)}`).join('|');
       if (sig === lastQueueSig) return;
       lastQueueSig = sig;
 
@@ -572,7 +732,8 @@ class EmbeddedWebPages {
         <div class="row" data-id="${esc(e.id)}" data-idx="${i}">
           <div class="row-info">
             <div class="row-title">${i + 1}. ${esc(e.track.title)}</div>
-            <div class="row-sub">${esc(e.track.artist)} • ${esc(e.guestName)} (R${e.roundIndex})</div>
+            <div class="row-sub">${esc(e.track.artist)} • ${esc(e.guestName)} (R${e.roundIndex})<span class="wait-badge">${esc(fmtWait(e.estimatedWaitMs))}</span></div>
+            ${e.dedication ? `<div class="row-dedication">&ldquo;${esc(e.dedication)}&rdquo;</div>` : ''}
           </div>
           ${e.isLockedNext
             ? '<span class="lock-badge" title="Locked as next song — upvotes move songs up to #2 max">&#128274; Next</span>'
@@ -620,6 +781,7 @@ class EmbeddedWebPages {
       }
     }
 
+    let lastNpTrackId = '';
     async function refreshState(forceArtworkBust = false) {
       const res = await fetch('/api/queue?guestId=' + encodeURIComponent(guestId));
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -627,6 +789,14 @@ class EmbeddedWebPages {
       const np = data.currentTrack;
       document.getElementById('npTitle').textContent = np ? np.title : 'Nothing playing yet';
       document.getElementById('npSub').textContent = np ? (np.artist + (data.requestedBy ? ' • ' + data.requestedBy : '')) : 'Pick a song to start';
+      const dedEl = document.getElementById('npDedication');
+      if (np && data.currentDedication) {
+        dedEl.textContent = '\u201C' + data.currentDedication + '\u201D';
+        dedEl.classList.remove('hidden');
+      } else {
+        dedEl.classList.add('hidden');
+      }
+      document.getElementById('reactionBar').classList.toggle('hidden', !(np && data.reactionsEnabled !== false));
       const art = document.getElementById('npArt');
       if (np && np.hasArtwork) {
         const key = forceArtworkBust ? (String(np.artworkKey || '') + '_' + Date.now()) : (np.artworkKey || '');
@@ -650,9 +820,19 @@ class EmbeddedWebPages {
       }
 
       renderQueueAnimated(document.getElementById('queueList'), data.queue || []);
+      const npId = np ? np.id : '';
+      if (npId !== lastNpTrackId) {
+        lastNpTrackId = npId;
+        refreshHistory().catch(() => {});
+      }
     }
 
     let searchTracks = [];
+    let browseGroups = [];
+    let activeDiscoveryMode = 'all';
+    let selectedArtist = '';
+    let selectedAlbum = '';
+    let selectedDirectory = '';
     let searchHasMore = false;
     let searchTotal = 0;
     let searchLoading = false;
@@ -670,8 +850,12 @@ class EmbeddedWebPages {
     const genreQuickFilter = document.getElementById('genreQuickFilter');
     const genreOptions = document.getElementById('genreOptions');
     const genreActiveBar = document.getElementById('genreActiveBar');
+    const genreChipWrap = document.getElementById('genreChipWrap');
     const genreActiveLabel = document.getElementById('genreActiveLabel');
     const genreClearBtn = document.getElementById('genreClearBtn');
+    const browseChipWrap = document.getElementById('browseChipWrap');
+    const browseActiveLabel = document.getElementById('browseActiveLabel');
+    const browseClearBtn = document.getElementById('browseClearBtn');
 
     function closeGenrePopover() {
       genrePopover.classList.add('hidden');
@@ -688,13 +872,41 @@ class EmbeddedWebPages {
 
     function updateGenreUi() {
       const hasGenre = !!selectedGenre;
+      const browseLabel = selectedArtist
+        ? ('Artist: ' + selectedArtist)
+        : (selectedAlbum
+          ? ('Album: ' + selectedAlbum)
+          : (selectedDirectory ? ('Folder: ' + selectedDirectory.split(/[\\/]/).pop()) : ''));
+      const hasBrowse = !!browseLabel;
       genreFilterBtn.classList.toggle('active', hasGenre);
       genreFilterBtn.title = hasGenre
         ? ('Genre: ' + selectedGenre + ' — click to change')
         : 'Filter by genre';
-      genreActiveBar.classList.toggle('hidden', !hasGenre);
+      genreChipWrap.classList.toggle('hidden', !hasGenre);
       genreActiveLabel.textContent = hasGenre ? ('Genre: ' + selectedGenre) : '';
+      browseChipWrap.classList.toggle('hidden', !hasBrowse);
+      browseActiveLabel.textContent = browseLabel;
+      genreActiveBar.classList.toggle('hidden', !(hasGenre || hasBrowse));
     }
+
+    document.querySelectorAll('#discoveryBar .disc-chip').forEach(chip => {
+      chip.onclick = () => {
+        activeDiscoveryMode = chip.dataset.disc;
+        selectedArtist = '';
+        selectedAlbum = '';
+        selectedDirectory = '';
+        document.querySelectorAll('#discoveryBar .disc-chip').forEach(c => c.classList.toggle('active', c === chip));
+        updateGenreUi();
+        runSearch(false);
+      };
+    });
+    browseClearBtn.addEventListener('click', () => {
+      selectedArtist = '';
+      selectedAlbum = '';
+      selectedDirectory = '';
+      updateGenreUi();
+      runSearch(false);
+    });
 
     function renderGenreOptions() {
       if (genresLoading && !genresLoaded) {
@@ -780,7 +992,49 @@ class EmbeddedWebPages {
       }
     });
 
+    function isBrowseGroupMode() {
+      return (activeDiscoveryMode === 'artist' && !selectedArtist) ||
+        (activeDiscoveryMode === 'album' && !selectedAlbum) ||
+        (activeDiscoveryMode === 'folder' && !selectedDirectory);
+    }
+
+    function renderBrowseGroups() {
+      const list = document.getElementById('searchList');
+      if (browseGroups.length === 0) {
+        list.innerHTML = '<div style="font-size:13px;color:var(--muted);">No matching items found.</div>';
+        return;
+      }
+      list.innerHTML = browseGroups.map((g, idx) => {
+        const displayName = activeDiscoveryMode === 'folder'
+          ? (g.name.split(/[\\/]/).filter(Boolean).pop() || g.name)
+          : g.name;
+        return `
+          <button type="button" class="group-row" onclick="pickBrowseGroup(${idx})">
+            <div class="row-info" style="flex:1;">
+              <div class="row-title">${esc(displayName)}</div>
+              ${activeDiscoveryMode === 'folder' ? `<div class="row-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(g.name)}</div>` : ''}
+            </div>
+            <span class="wait-badge">${g.count}</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    window.pickBrowseGroup = (idx) => {
+      const g = browseGroups[idx];
+      if (!g) return;
+      if (activeDiscoveryMode === 'artist') selectedArtist = g.name;
+      else if (activeDiscoveryMode === 'album') selectedAlbum = g.name;
+      else if (activeDiscoveryMode === 'folder') selectedDirectory = g.name;
+      updateGenreUi();
+      runSearch(false);
+    };
+
     function renderSearchList() {
+      if (isBrowseGroupMode()) {
+        renderBrowseGroups();
+        return;
+      }
       const list = document.getElementById('searchList');
       const trimmedQ = searchQuery.trim();
       const wishHtml = (wishlistEnabled && trimmedQ.length >= 2)
@@ -811,7 +1065,9 @@ class EmbeddedWebPages {
       `).join('');
       const moreHtml = searchHasMore
         ? `<button class="btn show-more-btn" id="showMoreBtn" ${searchLoading ? 'disabled' : ''} onclick="loadMoreSearch()">${searchLoading ? 'Loading...' : `Show More (${searchTracks.length} of ${searchTotal})`}</button>`
-        : '';
+        : (activeDiscoveryMode === 'surprise'
+          ? `<button class="btn show-more-btn" onclick="runSearch(false)">Shuffle Again</button>`
+          : '');
       list.innerHTML = rowsHtml + moreHtml + wishHtml;
     }
 
@@ -836,8 +1092,24 @@ class EmbeddedWebPages {
     };
 
     async function runSearch(append = false) {
-      if (append && (searchLoading || !searchHasMore)) return;
+      if (append && (searchLoading || !searchHasMore || isBrowseGroupMode())) return;
       const q = document.getElementById('searchBox').value;
+      if (isBrowseGroupMode()) {
+        searchQuery = q;
+        searchLoading = true;
+        try {
+          const res = await fetch(
+            '/api/library/browse?by=' + encodeURIComponent(activeDiscoveryMode) +
+            '&q=' + encodeURIComponent(q) + '&limit=80'
+          );
+          const data = await res.json();
+          browseGroups = Array.isArray(data.groups) ? data.groups : [];
+        } finally {
+          searchLoading = false;
+          renderBrowseGroups();
+        }
+        return;
+      }
       if (!append) {
         searchQuery = q;
         searchTracks = [];
@@ -848,12 +1120,24 @@ class EmbeddedWebPages {
       searchLoading = true;
       if (append) renderSearchList();
       try {
-        const res = await fetch(
-          '/api/library/search?q=' + encodeURIComponent(searchQuery) +
-          (selectedGenre ? '&genre=' + encodeURIComponent(selectedGenre) : '') +
-          '&limit=' + SEARCH_PAGE_SIZE +
-          '&offset=' + offset
-        );
+        const params = new URLSearchParams();
+        if (activeDiscoveryMode === 'surprise') {
+          params.set('mode', 'surprise');
+          params.set('limit', '15');
+        } else if (activeDiscoveryMode === 'recent') {
+          params.set('mode', 'recent');
+          params.set('limit', String(SEARCH_PAGE_SIZE));
+          params.set('offset', String(offset));
+        } else {
+          params.set('q', searchQuery);
+          if (selectedGenre) params.set('genre', selectedGenre);
+          if (selectedArtist) params.set('artist', selectedArtist);
+          if (selectedAlbum) params.set('album', selectedAlbum);
+          if (selectedDirectory) params.set('directory', selectedDirectory);
+          params.set('limit', String(SEARCH_PAGE_SIZE));
+          params.set('offset', String(offset));
+        }
+        const res = await fetch('/api/library/search?' + params.toString());
         const data = await res.json();
         const incoming = data.tracks || [];
         if (append) {
@@ -872,12 +1156,15 @@ class EmbeddedWebPages {
     window.loadMoreSearch = () => runSearch(true);
 
     window.enqueue = async (trackId) => {
+      const dedInput = document.getElementById('dedicationInput');
+      const dedication = dedInput ? dedInput.value.trim().slice(0, 100) : '';
       const res = await fetch('/api/queue', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trackId, guestId, guestName })
+        body: JSON.stringify({ trackId, guestId, guestName, dedication: dedication || undefined })
       });
       const data = await res.json();
+      if (data.accepted && dedInput) dedInput.value = '';
       showToast(data.message || (data.accepted ? 'Added to queue!' : (data.error || 'Could not queue')));
       refreshState();
     };
@@ -958,6 +1245,40 @@ class EmbeddedWebPages {
       }
     };
 
+    document.getElementById('photoUploadBtn').onclick = async () => {
+      const input = document.getElementById('photoInput');
+      const captionEl = document.getElementById('photoCaptionInput');
+      const status = document.getElementById('photoStatus');
+      if (!input.files || !input.files[0]) {
+        status.textContent = 'Select a photo (JPG, PNG, or WebP) first.';
+        return;
+      }
+      const file = input.files[0];
+      status.textContent = 'Uploading ' + file.name + '...';
+      try {
+        const res = await fetch('/api/photos', {
+          method: 'POST',
+          headers: {
+            'X-File-Name': encodeURIComponent(file.name),
+            'X-Guest-Id': encodeURIComponent(guestId),
+            'X-Guest-Name': encodeURIComponent(guestName),
+            'X-Photo-Caption': encodeURIComponent(captionEl.value.trim().slice(0, 80))
+          },
+          body: file
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          status.textContent = data.message || 'Photo shared to the TV Stage!';
+          input.value = '';
+          captionEl.value = '';
+        } else {
+          status.textContent = data.error || 'Photo upload failed.';
+        }
+      } catch (_) {
+        status.textContent = 'Could not upload photo.';
+      }
+    };
+
     function esc(s) {
       return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
@@ -1030,6 +1351,7 @@ class EmbeddedWebPages {
     });
 
     refreshState().catch(() => {});
+    refreshHistory().catch(() => {});
     connectWs();
     startAutoReload();
     if (!localStorage.getItem(guestNameSetKey)) {
@@ -1064,10 +1386,50 @@ class EmbeddedWebPages {
     }
     canvas {
       position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh;
-      opacity: 0.72; pointer-events: none;
+      opacity: 0.72; pointer-events: none; z-index: 2;
+    }
+    .photo-wall-layer {
+      position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden;
+      opacity: 0; transition: opacity 900ms ease;
+    }
+    .photo-slot {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; opacity: 0;
+      transition: opacity 1600ms ease;
+      filter: saturate(0.84) brightness(0.72);
+    }
+    .photo-slot.active { opacity: 1; }
+    .reactions-layer {
+      position: fixed; inset: 0; z-index: 18; pointer-events: none; overflow: hidden;
+    }
+    .reaction-bubble {
+      position: absolute; bottom: 13%;
+      display: inline-flex; flex-direction: column; align-items: center; gap: 2px;
+      animation: floatReaction 3.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      will-change: transform, opacity;
+      filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+    }
+    .reaction-emoji { font-size: clamp(28px, 3.8vw, 48px); line-height: 1; }
+    .reaction-who {
+      font-size: 11px; font-weight: 700; color: #fff;
+      background: rgba(17, 18, 20, 0.72); border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 1px 6px; border-radius: 999px; white-space: nowrap;
+    }
+    @keyframes floatReaction {
+      0% { transform: translateY(0) translateX(0) scale(0.7); opacity: 0; }
+      12% { transform: translateY(-28px) translateX(6px) scale(1.06); opacity: 0.96; }
+      65% { opacity: 0.85; }
+      100% { transform: translateY(-64vh) translateX(var(--drift, 0px)) scale(0.95); opacity: 0; }
+    }
+    .dedication-pill {
+      padding: 4px 11px; border-radius: 999px;
+      background: rgba(240,90,40,0.16); border: 1px solid rgba(240,90,40,0.52);
+      font-size: clamp(11.5px, 1.1vw, 14px); font-style: italic; font-weight: 600;
+      color: #F6D5C8; max-width: 44vw;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .hud {
-      position: relative; z-index: 2;
+      position: relative; z-index: 3;
       width: 100%; height: 100%;
       display: flex; flex-direction: column; justify-content: space-between;
       padding: clamp(16px, 2.6vh, 32px) clamp(18px, 3vw, 44px);
@@ -1273,7 +1635,12 @@ class EmbeddedWebPages {
   </style>
 </head>
 <body>
+  <div id="photoWallLayer" class="photo-wall-layer" aria-hidden="true">
+    <img id="photoSlotA" class="photo-slot" alt="" />
+    <img id="photoSlotB" class="photo-slot" alt="" />
+  </div>
   <canvas id="c"></canvas>
+  <div id="reactionsLayer" class="reactions-layer" aria-hidden="true"></div>
   <div id="announcementBanner" class="announcement-banner" role="status" aria-live="polite">
     <div class="announcement-eyebrow">Announcement</div>
     <div class="announcement-text" id="announcementText"></div>
@@ -1287,6 +1654,7 @@ class EmbeddedWebPages {
           <div class="meta-row">
             <div class="artist" id="artist">Stage Display Ready</div>
             <span class="pill" id="reqBadge" style="display:none;"></span>
+            <span class="dedication-pill" id="dedicationPill" style="display:none;"></span>
           </div>
         </div>
       </div>
@@ -1354,6 +1722,100 @@ class EmbeddedWebPages {
     let currentDurMs = 0;
     let lastArtUrl = '';
     let announcementHideTimer = null;
+    let photoWallEnabled = false;
+    let photoList = [];
+    let photoSig = '';
+    let photoIndex = 0;
+    let photoSlotToggle = false;
+    let photoTimer = null;
+    let currentPhotoCredit = '';
+
+    function updatePhotoWallOpacity() {
+      const layer = document.getElementById('photoWallLayer');
+      const hasPhotos = photoWallEnabled && photoList.length > 0;
+      if (!hasPhotos) {
+        layer.style.opacity = '0';
+        return;
+      }
+      const showingLyrics = (lyrics.length > 0 || plainLines.length > 0);
+      layer.style.opacity = showingLyrics ? '0.22' : '0.40';
+    }
+
+    function updateStageStatusLine() {
+      const status = document.getElementById('stageStatus');
+      if (photoWallEnabled && photoList.length > 0 && currentPhotoCredit) {
+        status.textContent = "Photo: " + currentPhotoCredit;
+      } else {
+        status.textContent = "Guido's Jukebox • Stage View";
+      }
+    }
+
+    function showPhotoSlide(photo) {
+      const slotA = document.getElementById('photoSlotA');
+      const slotB = document.getElementById('photoSlotB');
+      const next = photoSlotToggle ? slotB : slotA;
+      const prev = photoSlotToggle ? slotA : slotB;
+      photoSlotToggle = !photoSlotToggle;
+      next.onload = () => {
+        next.classList.add('active');
+        prev.classList.remove('active');
+      };
+      next.src = photo.url;
+      currentPhotoCredit = (photo.caption ? (photo.caption + ' — ') : '') + (photo.guestName || 'Guest');
+      updateStageStatusLine();
+    }
+
+    function syncPhotoWall(enabled, photos) {
+      photoWallEnabled = !!enabled;
+      photoList = Array.isArray(photos) ? photos : [];
+      const nextSig = (photoWallEnabled ? '1' : '0') + '|' + photoList.map(p => p.id).join(',');
+      if (nextSig !== photoSig) {
+        photoSig = nextSig;
+        clearInterval(photoTimer);
+        photoTimer = null;
+        if (photoWallEnabled && photoList.length > 0) {
+          photoIndex = 0;
+          showPhotoSlide(photoList[0]);
+          if (photoList.length > 1) {
+            photoTimer = setInterval(() => {
+              if (!photoWallEnabled || photoList.length === 0) return;
+              photoIndex = (photoIndex + 1) % photoList.length;
+              showPhotoSlide(photoList[photoIndex]);
+            }, 14000);
+          }
+        } else {
+          document.getElementById('photoSlotA').classList.remove('active');
+          document.getElementById('photoSlotB').classList.remove('active');
+          currentPhotoCredit = '';
+          updateStageStatusLine();
+        }
+      }
+      updatePhotoWallOpacity();
+    }
+
+    function spawnReaction(emoji, guestName) {
+      const layer = document.getElementById('reactionsLayer');
+      if (!layer) return;
+      while (layer.children.length >= 14) {
+        layer.firstElementChild?.remove();
+      }
+      const el = document.createElement('div');
+      el.className = 'reaction-bubble';
+      el.style.left = (10 + Math.random() * 78).toFixed(1) + '%';
+      el.style.setProperty('--drift', ((Math.random() - 0.5) * 90).toFixed(0) + 'px');
+      const em = document.createElement('span');
+      em.className = 'reaction-emoji';
+      em.textContent = emoji;
+      el.appendChild(em);
+      if (guestName) {
+        const who = document.createElement('span');
+        who.className = 'reaction-who';
+        who.textContent = guestName;
+        el.appendChild(who);
+      }
+      el.addEventListener('animationend', () => el.remove());
+      layer.appendChild(el);
+    }
 
     function syncAnnouncement(message, expiresAtMs) {
       const banner = document.getElementById('announcementBanner');
@@ -1563,6 +2025,13 @@ class EmbeddedWebPages {
           } else {
             reqBadge.style.display = 'none';
           }
+          const dedPill = document.getElementById('dedicationPill');
+          if (np && msg.dedication) {
+            dedPill.textContent = '\u201C' + msg.dedication + '\u201D';
+            dedPill.style.display = 'inline-block';
+          } else {
+            dedPill.style.display = 'none';
+          }
           const qrGroup = document.getElementById('stageQrGroup');
           const qrCard = document.getElementById('stageQrCard');
           const wifiCard = document.getElementById('stageWifiQrCard');
@@ -1600,7 +2069,10 @@ class EmbeddedWebPages {
             .map(s => s.trim())
             .filter(Boolean);
           syncAnnouncement(msg.announcement, msg.announcementExpiresAtMs);
+          syncPhotoWall(msg.photoWallEnabled, msg.photos || []);
           updateLyricsView();
+        } else if (msg.type === 'reaction') {
+          spawnReaction(msg.emoji || '🔥', msg.guestName || '');
         }
       };
       ws.onclose = () => setTimeout(connect, 2500);
@@ -1813,6 +2285,25 @@ class EmbeddedWebPages {
         </div>
       </section>
 
+      <section class="card">
+        <div class="card-title">Soundboard Jingles</div>
+        <div class="ctrl-grid" style="grid-template-columns:repeat(2,1fr);" id="soundboardCard">
+          <button type="button" class="btn" data-jingle="chime">Chime</button>
+          <button type="button" class="btn" data-jingle="fanfare">Fanfare</button>
+          <button type="button" class="btn" data-jingle="drumroll">Drumroll</button>
+          <button type="button" class="btn" data-jingle="airhorn">Party Horn</button>
+        </div>
+        <label class="toggle-row" style="font-size:12.5px;color:var(--muted);">
+          <span>Duck music briefly during jingle</span>
+          <input id="sbDuckChk" type="checkbox" checked />
+        </label>
+      </section>
+
+      <section class="card hidden" id="photosCard">
+        <div class="card-title">Party Photo Wall</div>
+        <div id="photosList" class="q-list"></div>
+      </section>
+
       <section class="card hidden" id="wishListCard">
         <div class="card-title">Song Wish List</div>
         <div id="wishListBody" class="q-list"></div>
@@ -1853,6 +2344,14 @@ class EmbeddedWebPages {
         <label class="toggle-row">
           <span>Auto-Fetch Wish List (yt-dlp)</span>
           <input id="wishlistAutoChk" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>Live Guest Reactions (/stage)</span>
+          <input id="reactionsChk" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>Party Photo Wall on TV (/stage)</span>
+          <input id="photoWallChk" type="checkbox" />
         </label>
         <div>
           <div class="card-title" style="margin:6px 0;">Party Mood (Auto-DJ)</div>
@@ -1994,6 +2493,30 @@ class EmbeddedWebPages {
       document.getElementById('loudnessNormChk').checked = s.loudnessNormEnabled !== false;
       document.getElementById('wishlistChk').checked = s.wishlistEnabled !== false;
       document.getElementById('wishlistAutoChk').checked = !!s.wishlistAutoFetch;
+      document.getElementById('reactionsChk').checked = s.reactionsEnabled !== false;
+      document.getElementById('photoWallChk').checked = s.photoWallEnabled !== false;
+
+      const photosCard = document.getElementById('photosCard');
+      const photosList = document.getElementById('photosList');
+      const photos = s.partyPhotos || [];
+      if (photos.length > 0) {
+        photosCard.classList.remove('hidden');
+        photosList.innerHTML = photos.map(ph => `
+          <div class="q-row">
+            <img src="${esc(ph.url)}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:7px;border:1px solid var(--border);flex-shrink:0;" />
+            <div class="q-info">
+              <div class="q-title">${esc(ph.caption || 'Party photo')}</div>
+              <div class="q-sub">${esc(ph.guestName || 'Guest')} • <span style="color:${ph.approved ? 'var(--ok)' : 'var(--accent)'};font-weight:700;">${ph.approved ? 'LIVE' : 'PENDING'}</span></div>
+            </div>
+            <div class="q-actions">
+              ${!ph.approved ? `<button type="button" class="btn sm primary" data-pact="approve" data-pid="${esc(ph.id)}">Approve</button>` : ''}
+              <button type="button" class="btn sm danger" data-pact="del" data-pid="${esc(ph.id)}">&times;</button>
+            </div>
+          </div>
+        `).join('');
+      } else {
+        photosCard.classList.add('hidden');
+      }
 
       const wishCard = document.getElementById('wishListCard');
       const wishBody = document.getElementById('wishListBody');
@@ -2237,6 +2760,45 @@ class EmbeddedWebPages {
     document.getElementById('loudnessNormChk').onchange = (ev) => saveQuickSettings({ loudnessNormEnabled: ev.target.checked }).catch(() => {});
     document.getElementById('wishlistChk').onchange = (ev) => saveQuickSettings({ wishlistEnabled: ev.target.checked }).catch(() => {});
     document.getElementById('wishlistAutoChk').onchange = (ev) => saveQuickSettings({ wishlistAutoFetch: ev.target.checked }).catch(() => {});
+    document.getElementById('reactionsChk').onchange = (ev) => saveQuickSettings({ reactionsEnabled: ev.target.checked }).catch(() => {});
+    document.getElementById('photoWallChk').onchange = (ev) => saveQuickSettings({ photoWallEnabled: ev.target.checked }).catch(() => {});
+
+    document.getElementById('soundboardCard').addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button[data-jingle]');
+      if (!btn) return;
+      const jingleId = btn.dataset.jingle;
+      const duckAudio = document.getElementById('sbDuckChk').checked;
+      btn.disabled = true;
+      try {
+        const res = await hostFetch('/api/host/soundboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jingleId, duckAudio })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          renderState(data);
+          showToast(data.ok ? ('Played ' + btn.textContent) : 'Soundboard unavailable');
+        }
+      } catch (_) {
+        showToast('Could not play jingle');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('photosList').addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button[data-pact]');
+      if (!btn) return;
+      const pid = btn.dataset.pid;
+      if (btn.dataset.pact === 'approve') {
+        const res = await hostFetch('/api/host/photos/' + encodeURIComponent(pid) + '/approve', { method: 'POST' });
+        if (res.ok) { renderState(await res.json()); showToast('Photo approved for TV'); }
+      } else {
+        const res = await hostFetch('/api/host/photos/' + encodeURIComponent(pid), { method: 'DELETE' });
+        if (res.ok) { renderState(await res.json()); showToast('Photo removed'); }
+      }
+    });
 
     window._wishDrafts = {};
     window._wishCandidates = {};

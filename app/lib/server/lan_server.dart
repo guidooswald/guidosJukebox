@@ -11,6 +11,7 @@ import 'package:shelf_web_socket/shelf_web_socket.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../audio/dual_deck_orchestrator.dart';
+import '../core/models/party_curation.dart';
 import '../core/models/playback_state.dart';
 import '../core/models/track.dart';
 import '../core/qr_svg_builder.dart';
@@ -26,14 +27,20 @@ class LanServer {
     required this.scanner,
     required this.orchestrator,
     required this.uploadsDirectory,
-  });
+    Directory? photosDirectory,
+  }) : photosDirectory = photosDirectory ??
+            Directory(p.join(uploadsDirectory.parent.path, 'party_photos'));
 
   final JukeboxDatabase database;
   final LibraryScanner scanner;
   final DualDeckOrchestrator orchestrator;
   final Directory uploadsDirectory;
+  final Directory photosDirectory;
 
   static const int maxUploadBytes = 50 * 1024 * 1024; // 50 MB
+  static const int maxPhotoBytes = 10 * 1024 * 1024; // 10 MB
+
+  final Map<String, int> _lastReactionByGuestMs = {};
 
   HttpServer? _server;
   String _lanIp = '127.0.0.1';
@@ -248,22 +255,76 @@ class LanServer {
       });
     }
 
+    if (req.method == 'GET' && path == 'api/library/browse') {
+      final rawBy = (req.url.queryParameters['by'] ?? 'artist').trim().toLowerCase();
+      final by = (rawBy == 'album' || rawBy == 'folder') ? rawBy : 'artist';
+      final q = req.url.queryParameters['q'] ?? '';
+      final parsedLimit = int.tryParse(req.url.queryParameters['limit'] ?? '');
+      final limit = (parsedLimit ?? 80).clamp(1, 200);
+      final groups = database.getBrowseGroups(
+        by: by,
+        query: q,
+        limit: limit,
+        excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
+        exclusions: orchestrator.guestExclusions,
+      );
+      return _jsonOk({
+        'by': by,
+        'groups':
+            groups.map((g) => {'name': g.name, 'count': g.count}).toList(),
+      });
+    }
+
     if (req.method == 'GET' && path == 'api/library/search') {
+      final mode = (req.url.queryParameters['mode'] ?? '').trim().toLowerCase();
       final q = req.url.queryParameters['q'] ?? '';
       final rawGenre = req.url.queryParameters['genre']?.trim();
       final genre = (rawGenre == null || rawGenre.isEmpty) ? null : rawGenre;
+      final rawArtist = req.url.queryParameters['artist']?.trim();
+      final artist = (rawArtist == null || rawArtist.isEmpty) ? null : rawArtist;
+      final rawAlbum = req.url.queryParameters['album']?.trim();
+      final album = (rawAlbum == null || rawAlbum.isEmpty) ? null : rawAlbum;
+      final rawDir = req.url.queryParameters['directory']?.trim();
+      final directory = (rawDir == null || rawDir.isEmpty) ? null : rawDir;
       final parsedLimit = int.tryParse(req.url.queryParameters['limit'] ?? '');
       final parsedOffset = int.tryParse(req.url.queryParameters['offset'] ?? '');
       final limit = (parsedLimit ?? 80).clamp(1, 200);
       final offset = (parsedOffset ?? 0) < 0 ? 0 : (parsedOffset ?? 0);
-      final page = database.searchTracksPage(
-        q,
-        genre: genre,
-        limit: limit,
-        offset: offset,
-        excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
-        exclusions: orchestrator.guestExclusions,
-      );
+
+      if (mode == 'surprise') {
+        final tracks = database.getRandomTracks(
+          limit: limit.clamp(1, 40),
+          excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
+          exclusions: orchestrator.guestExclusions,
+        );
+        return _jsonOk({
+          'tracks': tracks.map((t) => t.toJson()).toList(),
+          'hasMore': false,
+          'total': tracks.length,
+          'offset': 0,
+          'limit': limit,
+          'mode': 'surprise',
+        });
+      }
+
+      final page = mode == 'recent'
+          ? database.getRecentlyAddedTracksPage(
+              limit: limit,
+              offset: offset,
+              excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
+              exclusions: orchestrator.guestExclusions,
+            )
+          : database.searchTracksPage(
+              q,
+              genre: genre,
+              artist: artist,
+              album: album,
+              directory: directory,
+              limit: limit,
+              offset: offset,
+              excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
+              exclusions: orchestrator.guestExclusions,
+            );
       return _jsonOk({
         'tracks': page.tracks.map((t) => t.toJson()).toList(),
         'hasMore': page.hasMore,
@@ -271,7 +332,88 @@ class LanServer {
         'offset': offset,
         'limit': limit,
         'genre': genre,
+        'artist': artist,
+        'album': album,
+        'directory': directory,
       });
+    }
+
+    if (req.method == 'GET' && path == 'api/history') {
+      final recap = orchestrator.getPartyRecapStats();
+      return _jsonOk({
+        'entries': recap.entries.take(25).map((e) => e.toJson()).toList(),
+      });
+    }
+
+    if (req.method == 'POST' && path == 'api/reactions') {
+      if (!orchestrator.snapshot.reactionsEnabled) {
+        return _jsonError(403, 'Live reactions are disabled by the host.');
+      }
+      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final emoji = (body['emoji'] as String?)?.trim() ?? '';
+      final guestId = (body['guestId'] as String?)?.trim() ?? 'lan_guest';
+      final guestName = (body['guestName'] as String?)?.trim() ?? 'Guest';
+      if (!StageReactionEvent.allowedEmojis.contains(emoji)) {
+        return _jsonError(400, 'Unsupported reaction emoji.');
+      }
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final lastMs = _lastReactionByGuestMs[guestId] ?? 0;
+      if (nowMs - lastMs < 2000) {
+        return _jsonError(429, 'Slow down! Wait a moment before reacting again.');
+      }
+      _lastReactionByGuestMs[guestId] = nowMs;
+      orchestrator.emitStageReaction(
+        StageReactionEvent(
+          emoji: emoji,
+          guestName: guestName.isEmpty ? 'Guest' : guestName,
+          timestampMs: nowMs,
+        ),
+      );
+      _sendToSockets(
+        _stageSockets,
+        jsonEncode({
+          'type': 'reaction',
+          'emoji': emoji,
+          'guestName': guestName.isEmpty ? 'Guest' : guestName,
+        }),
+      );
+      return _jsonOk({'ok': true, 'emoji': emoji});
+    }
+
+    if (req.method == 'GET' && path == 'api/photos') {
+      final approved = orchestrator.snapshot.partyPhotos
+          .where((p) => p.approved)
+          .map((p) => p.toJson())
+          .toList();
+      return _jsonOk({'photos': approved});
+    }
+
+    if (req.method == 'POST' && path == 'api/photos') {
+      return _handlePhotoUpload(req);
+    }
+
+    if (req.method == 'GET' &&
+        path.startsWith('api/photos/') &&
+        path.endsWith('/image')) {
+      final parts = path.split('/');
+      if (parts.length == 4) {
+        final photoId = Uri.decodeComponent(parts[2]);
+        final photo = database.getPartyPhotoById(photoId);
+        if (photo == null) return Response.notFound('Photo not found');
+        final file = File(photo.filePath);
+        if (!file.existsSync()) return Response.notFound('Photo missing');
+        final ext = p.extension(file.path).toLowerCase();
+        final contentType = ext == '.png'
+            ? 'image/png'
+            : (ext == '.webp' ? 'image/webp' : 'image/jpeg');
+        return Response.ok(
+          file.readAsBytesSync(),
+          headers: {
+            'Content-Type': contentType,
+            'Cache-Control': 'public, max-age=3600',
+          },
+        );
+      }
     }
 
     if (req.method == 'GET' && path == 'api/queue') {
@@ -284,9 +426,31 @@ class LanServer {
             artPath != null && artPath.isNotEmpty && File(artPath).existsSync();
         currentJson['artworkKey'] = _artworkVersionForPath(artPath);
       }
+      final blendMs = (snap.blendDurationSec * 1000).round();
+      var runningWaitMs = 0;
+      if (snap.currentTrack != null && snap.durationMs > 0) {
+        final pos = orchestrator.positionNotifier.value;
+        runningWaitMs = (snap.durationMs - pos - blendMs).clamp(0, snap.durationMs);
+      }
+      final queueJson = <Map<String, Object?>>[];
+      for (var i = 0; i < snap.queue.length; i++) {
+        final entry = snap.queue[i];
+        queueJson.add({
+          ...entry.toJson(viewerGuestId: viewerId),
+          'isLockedNext': i == 0 && !entry.isAutoDj,
+          'canRemove': viewerId != null &&
+              !entry.isAutoDj &&
+              entry.guestId == viewerId &&
+              !(i == 0 && !entry.isAutoDj),
+          'estimatedWaitMs': runningWaitMs,
+        });
+        final dur = entry.track.durationMs > 0 ? entry.track.durationMs : 210000;
+        runningWaitMs += (dur - blendMs).clamp(15000, dur);
+      }
       return _jsonOk({
         'currentTrack': currentJson,
         'requestedBy': snap.currentRequestedBy,
+        'currentDedication': snap.currentDedication,
         'isPlaying': snap.isPlaying,
         'voteToSkipThreshold': snap.voteToSkipThreshold,
         'skipVoteCount': snap.currentSkipVoteCount,
@@ -296,17 +460,9 @@ class LanServer {
         'requireUploadApproval': snap.requireUploadApproval,
         'wishlistEnabled': snap.wishlistEnabled,
         'karaokeEnabled': snap.karaokeEnabled,
-        'queue': [
-          for (var i = 0; i < snap.queue.length; i++)
-            {
-              ...snap.queue[i].toJson(viewerGuestId: viewerId),
-              'isLockedNext': i == 0 && !snap.queue[i].isAutoDj,
-              'canRemove': viewerId != null &&
-                  !snap.queue[i].isAutoDj &&
-                  snap.queue[i].guestId == viewerId &&
-                  !(i == 0 && !snap.queue[i].isAutoDj),
-            },
-        ],
+        'reactionsEnabled': snap.reactionsEnabled,
+        'photoWallEnabled': snap.photoWallEnabled,
+        'queue': queueJson,
       });
     }
 
@@ -368,6 +524,7 @@ class LanServer {
       final trackId = body['trackId'] as String?;
       final guestId = (body['guestId'] as String?) ?? 'lan_guest';
       final guestName = (body['guestName'] as String?)?.trim() ?? 'Guest';
+      final dedication = (body['dedication'] as String?)?.trim();
       if (trackId == null) {
         return _jsonError(400, 'Missing trackId');
       }
@@ -379,6 +536,7 @@ class LanServer {
         track: track,
         guestId: guestId,
         guestName: guestName.isEmpty ? 'Guest' : guestName,
+        dedication: dedication,
       );
       return _jsonOk({
         'accepted': res.accepted,
@@ -580,7 +738,52 @@ class LanServer {
         if (body['wishlistAutoFetch'] is bool) {
           orchestrator.setWishlistAutoFetch(body['wishlistAutoFetch'] as bool);
         }
+        if (body['reactionsEnabled'] is bool) {
+          orchestrator.setReactionsEnabled(body['reactionsEnabled'] as bool);
+        }
+        if (body['photoWallEnabled'] is bool) {
+          orchestrator.setPhotoWallEnabled(body['photoWallEnabled'] as bool);
+        }
         return _jsonOk(_buildHostStateMap());
+      }
+
+      if (req.method == 'POST' && path == 'api/host/soundboard') {
+        final body =
+            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final rawId = (body['jingleId'] as String?)?.trim() ?? '';
+        final duck = body['duckAudio'] != false;
+        SoundboardJingleId? match;
+        for (final j in SoundboardJingleId.values) {
+          if (j.name == rawId) {
+            match = j;
+            break;
+          }
+        }
+        if (match == null) {
+          return _jsonError(400, 'Unknown soundboard jingle: $rawId');
+        }
+        final ok = await orchestrator.playSoundboardJingle(
+          match,
+          brieflyDuck: duck,
+        );
+        return _jsonOk({'ok': ok, ..._buildHostStateMap()});
+      }
+
+      if (req.method == 'POST' &&
+          path.startsWith('api/host/photos/') &&
+          path.endsWith('/approve')) {
+        final parts = path.split('/');
+        if (parts.length == 5) {
+          final id = Uri.decodeComponent(parts[3]);
+          orchestrator.approvePartyPhoto(id);
+          return _jsonOk({'ok': true, ..._buildHostStateMap()});
+        }
+      }
+
+      if (req.method == 'DELETE' && path.startsWith('api/host/photos/')) {
+        final id = Uri.decodeComponent(path.substring('api/host/photos/'.length));
+        orchestrator.deletePartyPhoto(id);
+        return _jsonOk({'ok': true, ..._buildHostStateMap()});
       }
 
       if (req.method == 'POST' && path == 'api/host/wishlist/search') {
@@ -812,6 +1015,87 @@ class LanServer {
     });
   }
 
+  static bool _hasValidImageMagicBytes(Uint8List bytes, String ext) {
+    if (bytes.length < 12) return false;
+    if (ext == '.jpg' || ext == '.jpeg') {
+      return bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+    }
+    if (ext == '.png') {
+      return bytes[0] == 0x89 &&
+          bytes[1] == 0x50 &&
+          bytes[2] == 0x4E &&
+          bytes[3] == 0x47;
+    }
+    if (ext == '.webp') {
+      return bytes[0] == 0x52 &&
+          bytes[1] == 0x49 &&
+          bytes[2] == 0x46 &&
+          bytes[3] == 0x46 &&
+          bytes[8] == 0x57 &&
+          bytes[9] == 0x45 &&
+          bytes[10] == 0x42 &&
+          bytes[11] == 0x50;
+    }
+    return false;
+  }
+
+  Future<Response> _handlePhotoUpload(Request req) async {
+    if (!orchestrator.snapshot.photoWallEnabled) {
+      return _jsonError(403, 'Party Photo Wall is disabled by the host.');
+    }
+    final rawName = Uri.decodeComponent(
+      req.headers['x-file-name'] ?? 'photo.jpg',
+    );
+    final guestId = Uri.decodeComponent(
+      req.headers['x-guest-id'] ?? 'lan_guest',
+    );
+    final guestName = Uri.decodeComponent(
+      req.headers['x-guest-name'] ?? 'Guest',
+    );
+    final caption = Uri.decodeComponent(
+      req.headers['x-photo-caption'] ?? '',
+    );
+    final ext = p.extension(rawName).toLowerCase();
+    if (!const {'.jpg', '.jpeg', '.png', '.webp'}.contains(ext)) {
+      return _jsonError(400, 'Unsupported photo format ($ext). Use JPG, PNG, or WebP.');
+    }
+
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in req.read()) {
+      builder.add(chunk);
+      if (builder.length > maxPhotoBytes) {
+        return _jsonError(413, 'Photo exceeds 10 MB limit.');
+      }
+    }
+    final bytes = builder.takeBytes();
+    if (!_hasValidImageMagicBytes(bytes, ext)) {
+      return _jsonError(400, 'Invalid or corrupted image file.');
+    }
+
+    if (!photosDirectory.existsSync()) {
+      photosDirectory.createSync(recursive: true);
+    }
+    final targetName =
+        'photo_${DateTime.now().millisecondsSinceEpoch}_${_secureRandom.nextInt(9999)}$ext';
+    final targetFile = File(p.join(photosDirectory.path, targetName));
+    await targetFile.writeAsBytes(bytes, flush: true);
+
+    final photo = orchestrator.addPartyPhoto(
+      filePath: targetFile.path,
+      caption: caption,
+      guestId: guestId,
+      guestName: guestName,
+    );
+    return _jsonOk({
+      'ok': true,
+      'approved': photo.approved,
+      'photo': photo.toJson(),
+      'message': photo.approved
+          ? 'Photo shared to the TV Stage!'
+          : 'Photo uploaded — waiting for host approval.',
+    });
+  }
+
   void _broadcastGuestUpdate() {
     if (_guestSockets.isEmpty) return;
     _sendToSockets(_guestSockets, '{"type":"update"}');
@@ -921,6 +1205,9 @@ class LanServer {
       'karaokeProcessing': snap.karaokeProcessing,
       'wishlistEnabled': snap.wishlistEnabled,
       'wishlistAutoFetch': snap.wishlistAutoFetch,
+      'reactionsEnabled': snap.reactionsEnabled,
+      'photoWallEnabled': snap.photoWallEnabled,
+      'partyPhotos': snap.partyPhotos.map((p) => p.toJson()).toList(),
       'wishList': snap.wishList.map((w) => w.toJson()).toList(),
       'pendingUploads': snap.pendingUploads.map((u) => u.toJson()).toList(),
       'sessionPlayedCount': orchestrator.getPartyRecapStats().totalPlayed,
@@ -983,6 +1270,13 @@ class LanServer {
       'plainLyrics': stageLyrics?.plainText ?? '',
       'announcement': snap.activeStageAnnouncement,
       'announcementExpiresAtMs': snap.stageAnnouncementExpiresAtMs,
+      'dedication': snap.currentDedication,
+      'reactionsEnabled': snap.reactionsEnabled,
+      'photoWallEnabled': snap.photoWallEnabled,
+      'photos': snap.partyPhotos
+          .where((p) => p.approved)
+          .map((p) => p.toJson())
+          .toList(),
     });
   }
 
@@ -1046,7 +1340,7 @@ class LanServer {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers':
-        'Origin, Content-Type, Authorization, X-File-Name, X-Guest-Id, X-Guest-Name',
+        'Origin, Content-Type, Authorization, X-File-Name, X-Guest-Id, X-Guest-Name, X-Photo-Caption',
   };
 
   static Response _jsonOk(Map<String, Object?> data) => Response.ok(

@@ -394,3 +394,70 @@ class WishListItem {
         'createdAtMs': createdAtMs,
       };
 }
+
+/// Guest-uploaded photo displayed softly on the Stage View Photo Wall.
+class PartyPhoto {
+  const PartyPhoto({
+    required this.id,
+    required this.filePath,
+    this.caption = '',
+    required this.guestId,
+    required this.guestName,
+    this.approved = true,
+    required this.createdAtMs,
+  });
+
+  final String id;
+  final String filePath;
+  final String caption;
+  final String guestId;
+  final String guestName;
+  final bool approved;
+  final int createdAtMs;
+
+  PartyPhoto copyWith({bool? approved, String? caption}) => PartyPhoto(
+        id: id,
+        filePath: filePath,
+        caption: caption ?? this.caption,
+        guestId: guestId,
+        guestName: guestName,
+        approved: approved ?? this.approved,
+        createdAtMs: createdAtMs,
+      );
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'url': '/api/photos/$id/image',
+        'caption': caption,
+        'guestId': guestId,
+        'guestName': guestName,
+        'approved': approved,
+        'createdAtMs': createdAtMs,
+      };
+}
+
+/// Live emoji reaction emitted by guests and floated across `/stage`.
+class StageReactionEvent {
+  const StageReactionEvent({
+    required this.emoji,
+    required this.guestName,
+    required this.timestampMs,
+  });
+
+  final String emoji;
+  final String guestName;
+  final int timestampMs;
+
+  static const List<String> allowedEmojis = ['🔥', '❤️', '🙌', '💃', '🎉', '👏'];
+}
+
+/// Synthesized short soundboard jingles triggered from `/host` or Kiosk Settings.
+enum SoundboardJingleId {
+  chime('Chime'),
+  fanfare('Fanfare'),
+  drumroll('Drumroll'),
+  airhorn('Party Horn');
+
+  const SoundboardJingleId(this.label);
+  final String label;
+}

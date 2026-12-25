@@ -51,6 +51,10 @@ class PlaybackSnapshot {
     this.activeDeck = DeckSlot.deckA,
     this.currentTrack,
     this.currentRequestedBy,
+    this.currentDedication,
+    this.reactionsEnabled = true,
+    this.photoWallEnabled = true,
+    this.partyPhotos = const [],
     this.previousTrack,
     this.previousAnalysis,
     this.previousEndedAtPosMs = 0,
@@ -127,6 +131,10 @@ class PlaybackSnapshot {
   final DeckSlot activeDeck;
   final Track? currentTrack;
   final String? currentRequestedBy;
+  final String? currentDedication;
+  final bool reactionsEnabled;
+  final bool photoWallEnabled;
+  final List<PartyPhoto> partyPhotos;
   final Track? previousTrack;
   final TrackAnalysis? previousAnalysis;
   final int previousEndedAtPosMs;
@@ -206,6 +214,11 @@ class PlaybackSnapshot {
     Track? currentTrack,
     bool clearCurrentTrack = false,
     String? currentRequestedBy,
+    String? currentDedication,
+    bool clearCurrentDedication = false,
+    bool? reactionsEnabled,
+    bool? photoWallEnabled,
+    List<PartyPhoto>? partyPhotos,
     Track? previousTrack,
     TrackAnalysis? previousAnalysis,
     int? previousEndedAtPosMs,
@@ -300,6 +313,12 @@ class PlaybackSnapshot {
       currentRequestedBy: clearCurrentTrack
           ? null
           : (currentRequestedBy ?? this.currentRequestedBy),
+      currentDedication: (clearCurrentTrack || clearCurrentDedication)
+          ? null
+          : (currentDedication ?? this.currentDedication),
+      reactionsEnabled: reactionsEnabled ?? this.reactionsEnabled,
+      photoWallEnabled: photoWallEnabled ?? this.photoWallEnabled,
+      partyPhotos: partyPhotos ?? this.partyPhotos,
       previousTrack: clearPreviousTrack
           ? null
           : (previousTrack ?? this.previousTrack),

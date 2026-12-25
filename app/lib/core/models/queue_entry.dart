@@ -12,6 +12,7 @@ class QueueEntry {
     required this.voterIds,
     required this.isAutoDj,
     required this.createdAtMs,
+    this.dedication,
   });
 
   final String id;
@@ -23,6 +24,7 @@ class QueueEntry {
   final Set<String> voterIds;
   final bool isAutoDj;
   final int createdAtMs;
+  final String? dedication;
 
   QueueEntry copyWith({
     Track? track,
@@ -30,6 +32,7 @@ class QueueEntry {
     int? roundIndex,
     int? voteScore,
     Set<String>? voterIds,
+    String? dedication,
   }) {
     return QueueEntry(
       id: id,
@@ -41,6 +44,7 @@ class QueueEntry {
       voterIds: voterIds ?? this.voterIds,
       isAutoDj: isAutoDj,
       createdAtMs: createdAtMs,
+      dedication: dedication ?? this.dedication,
     );
   }
 
@@ -55,5 +59,6 @@ class QueueEntry {
         'isOwn': viewerGuestId != null && !isAutoDj && guestId == viewerGuestId,
         'isAutoDj': isAutoDj,
         'createdAtMs': createdAtMs,
+        'dedication': dedication,
       };
 }

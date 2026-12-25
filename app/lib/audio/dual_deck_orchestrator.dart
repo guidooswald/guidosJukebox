@@ -22,6 +22,7 @@ import 'blendover_curve.dart';
 import 'karaoke_processor.dart';
 import 'silence_detector.dart';
 import 'soloud_audio_engine.dart';
+import 'soundboard_engine.dart';
 import 'track_analyzer.dart';
 
 /// Coordinates Deck A <-> Deck B playback, dynamic equal-power blendovers, queue governance, and lyrics sync.
@@ -36,6 +37,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     this.scanner,
     this.wishListFetcher,
     this.karaokeProcessor,
+    this.soundboardEngine,
   });
 
   final JukeboxDatabase database;
@@ -47,6 +49,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
   final LibraryScanner? scanner;
   final WishListFetcher? wishListFetcher;
   final KaraokeProcessor? karaokeProcessor;
+  final SoundboardEngine? soundboardEngine;
 
   double _preGainForTrack(Track? track) =>
       (_snapshot.loudnessNormEnabled && track != null)
@@ -72,6 +75,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
   final ValueNotifier<int> lyricsOffsetNotifier = ValueNotifier<int>(0);
   final ValueNotifier<int> libraryVersionNotifier = ValueNotifier<int>(0);
   final ValueNotifier<String?> noticeNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<StageReactionEvent?> reactionNotifier =
+      ValueNotifier<StageReactionEvent?>(null);
+  Timer? _jingleDuckTimer;
+  Timer? _reactionClearTimer;
 
   Timer? _tickTimer;
   bool _preloadingNext = false;
@@ -296,6 +303,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final wishlistAuto = database.getSetting('wishlist_auto_fetch') == 'true';
     final ytDlpPath = database.getSetting('yt_dlp_path') ?? '';
     final wishList = database.listWishList();
+    final reactionsOn = database.getSetting('reactions_enabled') != 'false';
+    final photoWallOn = database.getSetting('photo_wall_enabled') != 'false';
+    final photos = database.listPartyPhotos();
 
     _snapshot = _snapshot.copyWith(
       volume: math.min(vol ?? 0.85, maxCeiling),
@@ -322,6 +332,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
       wishlistAutoFetch: wishlistAuto,
       ytDlpPath: ytDlpPath,
       wishList: wishList,
+      reactionsEnabled: reactionsOn,
+      photoWallEnabled: photoWallOn,
+      partyPhotos: photos,
       blendDurationSec: blendSec ?? 8.0,
       beatDetectionEnabled: beatDet != 'false',
       silenceCutEnabled: silenceCut != 'false',
@@ -412,6 +425,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     Track track, {
     String requestedBy = 'Kiosk',
     String? requestedByGuestId,
+    String? dedication,
     bool clearQueue = false,
     bool forceStandardCrossfade = false,
   }) async {
@@ -444,6 +458,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
         track,
         requestedBy: requestedBy,
         requestedByGuestId: requestedByGuestId,
+        dedication: dedication,
         isManualSkip: true,
         forceStandardCrossfade: forceStandardCrossfade,
       );
@@ -495,6 +510,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
       activeDeck: slot,
       currentTrack: track,
       currentRequestedBy: requestedBy,
+      currentDedication: (dedication != null && dedication.trim().isNotEmpty)
+          ? dedication.trim()
+          : null,
+      clearCurrentDedication: dedication == null || dedication.trim().isEmpty,
       positionMs: startCueMs,
       durationMs: effectiveDuration,
       isPlaying: true,
@@ -726,6 +745,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     required Track track,
     required String guestId,
     required String guestName,
+    String? dedication,
     bool bypassCooldown = false,
     bool bypassLimits = false,
   }) async {
@@ -766,6 +786,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
         track,
         requestedBy: guestName,
         requestedByGuestId: guestId,
+        dedication: dedication,
       );
       return EnqueueResult.accepted(
         QueueEntry(
@@ -778,6 +799,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
           voterIds: const {},
           isAutoDj: false,
           createdAtMs: DateTime.now().millisecondsSinceEpoch,
+          dedication: dedication?.trim().isEmpty == true
+              ? null
+              : dedication?.trim(),
         ),
       );
     }
@@ -786,6 +810,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       track: track,
       guestId: guestId,
       guestName: guestName,
+      dedication: dedication,
       bypassCooldown: bypassCooldown,
       bypassLimits: bypassLimits,
     );
@@ -1730,6 +1755,98 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _events.add('queue_updated');
   }
 
+  void setReactionsEnabled(bool enabled) {
+    database.setSetting('reactions_enabled', enabled.toString());
+    _snapshot = _snapshot.copyWith(reactionsEnabled: enabled);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void setPhotoWallEnabled(bool enabled) {
+    database.setSetting('photo_wall_enabled', enabled.toString());
+    _snapshot = _snapshot.copyWith(photoWallEnabled: enabled);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void emitStageReaction(StageReactionEvent event) {
+    reactionNotifier.value = event;
+    _reactionClearTimer?.cancel();
+    _reactionClearTimer = Timer(const Duration(milliseconds: 4500), () {
+      if (reactionNotifier.value?.timestampMs == event.timestampMs) {
+        reactionNotifier.value = null;
+      }
+    });
+  }
+
+  PartyPhoto addPartyPhoto({
+    required String filePath,
+    required String caption,
+    required String guestId,
+    required String guestName,
+  }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final photo = PartyPhoto(
+      id: 'ph_${now}_${guestId.hashCode.abs().toRadixString(36)}',
+      filePath: filePath,
+      caption: caption.trim().length > 100
+          ? caption.trim().substring(0, 100)
+          : caption.trim(),
+      guestId: guestId,
+      guestName: guestName.trim().isEmpty ? 'Guest' : guestName.trim(),
+      approved: !_snapshot.requireUploadApproval,
+      createdAtMs: now,
+    );
+    database.insertPartyPhoto(photo);
+    _snapshot = _snapshot.copyWith(partyPhotos: database.listPartyPhotos());
+    notifyListeners();
+    _events.add('state_sync');
+    return photo;
+  }
+
+  void approvePartyPhoto(String id) {
+    database.approvePartyPhoto(id);
+    _snapshot = _snapshot.copyWith(partyPhotos: database.listPartyPhotos());
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void deletePartyPhoto(String id) {
+    final existing = database.getPartyPhotoById(id);
+    if (existing != null) {
+      try {
+        final f = File(existing.filePath);
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
+    database.deletePartyPhoto(id);
+    _snapshot = _snapshot.copyWith(partyPhotos: database.listPartyPhotos());
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  Future<bool> playSoundboardJingle(
+    SoundboardJingleId id, {
+    bool brieflyDuck = true,
+  }) async {
+    if (soundboardEngine == null) return false;
+    try {
+      final file = await soundboardEngine!.ensureJingleFile(id);
+      if (brieflyDuck && !_snapshot.isSpeechDucked && _snapshot.isPlaying) {
+        _jingleDuckTimer?.cancel();
+        setSpeechDucked(true);
+        _jingleDuckTimer = Timer(const Duration(milliseconds: 2200), () {
+          if (_snapshot.isSpeechDucked) {
+            setSpeechDucked(false);
+          }
+        });
+      }
+      return await audioEngine.playOneShotFile(file.path, volume: 0.90);
+    } catch (_) {
+      return false;
+    }
+  }
+
   void clearStageAnnouncement() {
     _announcementTimer?.cancel();
     _announcementTimer = null;
@@ -2305,6 +2422,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
           nextEntry.track,
           requestedBy: requestedBy,
           requestedByGuestId: requestedByGuestId,
+          dedication: nextEntry.dedication,
         );
         if (_snapshot.currentTrack != null) return;
       } else {
@@ -2312,6 +2430,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
           nextEntry.track,
           requestedBy: requestedBy,
           requestedByGuestId: requestedByGuestId,
+          dedication: nextEntry.dedication,
           isManualSkip: manualSkip,
         );
         if (started) return;
@@ -2323,6 +2442,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     Track incoming, {
     required String requestedBy,
     String? requestedByGuestId,
+    String? dedication,
     bool isManualSkip = false,
     bool forceStandardCrossfade = false,
     bool recordBackHistory = true,
@@ -2497,6 +2617,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
       isPlaying: true,
       isBlending: true,
       blendProgress: 0.0,
+      currentDedication: (dedication != null && dedication.trim().isNotEmpty)
+          ? dedication.trim()
+          : null,
+      clearCurrentDedication: dedication == null || dedication.trim().isEmpty,
       currentLyrics: _incomingLyrics,
       clearIncomingLyrics: true,
       currentAnalysis: incomingAnalysis,
@@ -2999,6 +3123,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _duckRampTimer?.cancel();
     _pauseFadeTimer?.cancel();
     _announcementTimer?.cancel();
+    _jingleDuckTimer?.cancel();
     _persistSessionPlayback(force: true);
     _persistSessionQueue();
     unawaited(WindowControls.setKeepAwake(false));
@@ -3007,6 +3132,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     lyricsOffsetNotifier.dispose();
     libraryVersionNotifier.dispose();
     noticeNotifier.dispose();
+    _reactionClearTimer?.cancel();
+    _jingleDuckTimer?.cancel();
+    reactionNotifier.dispose();
     await _events.close();
     await audioEngine.dispose();
     super.dispose();

@@ -209,7 +209,7 @@ void main() {
       expect(html, contains('id="genreFilterBtn"'));
       expect(html, contains('id="genrePopover"'));
       expect(html, contains('/api/library/genres'));
-      expect(html, contains("'&genre=' + encodeURIComponent(selectedGenre)"));
+      expect(html, contains("params.set('genre', selectedGenre)"));
       expect(html, contains('.hidden { display: none !important; }'));
       expect(html, contains('data-genre='));
     });

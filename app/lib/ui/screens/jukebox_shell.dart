@@ -10,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../audio/dual_deck_orchestrator.dart';
 import '../../core/app_info.dart';
+import '../../core/models/party_curation.dart';
 import '../../core/models/playback_state.dart';
 import '../../core/models/track.dart';
 import '../../core/qr_svg_builder.dart';
@@ -2098,6 +2099,35 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                   fontSize: 15,
                                 ),
                               ),
+                              if (track != null &&
+                                  snap.currentDedication != null &&
+                                  snap.currentDedication!.trim().isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: pal.accent.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: pal.accent.withValues(alpha: 0.55),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '\u201C${snap.currentDedication!.trim()}\u201D',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: pal.textPrimary,
+                                      fontSize: 12.5,
+                                      fontStyle: FontStyle.italic,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -2533,6 +2563,59 @@ class _JukeboxShellState extends State<JukeboxShell> {
               ),
             ),
           ),
+          if (snap.reactionsEnabled)
+            Positioned(
+              left: 24,
+              bottom: 112,
+              child: IgnorePointer(
+                child: ValueListenableBuilder<StageReactionEvent?>(
+                  valueListenable: widget.orchestrator.reactionNotifier,
+                  builder: (context, ev, _) {
+                    if (ev == null) return const SizedBox.shrink();
+                    final ageMs =
+                        DateTime.now().millisecondsSinceEpoch - ev.timestampMs;
+                    if (ageMs > 4500) return const SizedBox.shrink();
+                    return AnimatedOpacity(
+                      opacity: ageMs > 3000 ? 0.0 : 1.0,
+                      duration: const Duration(milliseconds: 500),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pal.surface.withValues(alpha: 0.90),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: pal.accent.withValues(alpha: 0.65),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              ev.emoji,
+                              style: const TextStyle(fontSize: 22),
+                            ),
+                            if (ev.guestName.trim().isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              Text(
+                                ev.guestName,
+                                style: TextStyle(
+                                  color: pal.textPrimary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
           if (snap.activeStageAnnouncement != null &&
               snap.activeStageAnnouncement!.trim().isNotEmpty)
             Positioned(

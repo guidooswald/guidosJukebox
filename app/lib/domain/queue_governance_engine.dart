@@ -150,6 +150,7 @@ class QueueGovernanceEngine {
     required Track track,
     required String guestId,
     required String guestName,
+    String? dedication,
     bool bypassCooldown = false,
     bool bypassLimits = false,
     int? nowMs,
@@ -226,6 +227,11 @@ class QueueGovernanceEngine {
     }
     final assignedRound = max(_currentRound, guestLastRound + 1);
 
+    final rawDed = dedication?.trim() ?? '';
+    final cleanDed = rawDed.isEmpty
+        ? null
+        : (rawDed.length > 100 ? rawDed.substring(0, 100) : rawDed);
+
     final entry = QueueEntry(
       id: 'q_${_idCounter++}',
       track: track,
@@ -236,6 +242,7 @@ class QueueGovernanceEngine {
       voterIds: <String>{},
       isAutoDj: false,
       createdAtMs: timestamp,
+      dedication: cleanDed,
     );
 
     _entries.add(entry);
