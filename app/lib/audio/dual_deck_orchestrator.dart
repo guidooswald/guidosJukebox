@@ -14,6 +14,7 @@ import '../domain/artwork_resolver.dart';
 import '../domain/duplicate_finder.dart';
 import '../domain/lyrics_resolver.dart';
 import '../domain/queue_governance_engine.dart';
+import '../ui/core/window_controls.dart';
 import 'blendover_curve.dart';
 import 'silence_detector.dart';
 import 'soloud_audio_engine.dart';
@@ -75,16 +76,92 @@ class DualDeckOrchestrator extends ChangeNotifier {
   int _analysisGen = 0;
 
   String? _hostPinCode;
+  int _hostPinVersion = 0;
+  int get hostPinVersion => _hostPinVersion;
+
+  double _duckMultiplier = 1.0;
+  double _pauseFadeMultiplier = 1.0;
+  Timer? _duckRampTimer;
+  Timer? _pauseFadeTimer;
+  Timer? _announcementTimer;
+  bool _announcementAutoDucked = false;
+  int _lastSessionSaveMs = 0;
+
   final StreamController<String> _events = StreamController<String>.broadcast();
   Stream<String> get serverEvents => _events.stream;
+
+  void _applyEffectiveMasterVolume() {
+    final ceiling = _snapshot.maxVolumeCeiling.clamp(0.3, 1.0);
+    final effectiveBase = math.min(_snapshot.volume, ceiling);
+    final target =
+        (effectiveBase * _duckMultiplier * _pauseFadeMultiplier).clamp(0.0, 1.0);
+    audioEngine.setMasterVolume(target);
+  }
+
+  void _persistSessionQueue() {
+    try {
+      database.saveSessionQueue(queueEngine.entries);
+    } catch (_) {}
+  }
+
+  void _persistSessionPlayback({bool force = false}) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!force && nowMs - _lastSessionSaveMs < 5000) return;
+    _lastSessionSaveMs = nowMs;
+    try {
+      database.saveSessionPlayback(
+        trackId: _snapshot.currentTrack?.id,
+        requestedBy: _snapshot.currentRequestedBy,
+        positionMs: _snapshot.positionMs,
+      );
+    } catch (_) {}
+  }
+
+  void _restoreSessionFromDb() {
+    try {
+      final restoredQueue = database.loadSessionQueue();
+      if (restoredQueue.isNotEmpty) {
+        queueEngine.restoreEntries(restoredQueue);
+      }
+      final savedPlayback = database.loadSessionPlayback();
+      Track? restoredCurrent;
+      if (savedPlayback.trackId != null) {
+        final found = database.getTrackById(savedPlayback.trackId!);
+        if (found != null && found.filePath.isNotEmpty) {
+          restoredCurrent = found;
+        }
+      }
+      final int clampedPos = restoredCurrent != null
+          ? savedPlayback.positionMs
+              .clamp(0, math.max(0, restoredCurrent.durationMs))
+              .toInt()
+          : 0;
+      _snapshot = _snapshot.copyWith(
+        queue: queueEngine.entries,
+        currentTrack: restoredCurrent,
+        clearCurrentTrack: restoredCurrent == null,
+        currentRequestedBy: savedPlayback.requestedBy ?? 'Kiosk',
+        positionMs: clampedPos,
+        durationMs: restoredCurrent?.durationMs ?? 0,
+        isPlaying: false,
+      );
+      positionNotifier.value = clampedPos;
+      _syncNextTrackPreview(notify: false);
+    } catch (_) {}
+  }
 
   Future<void> initialize() async {
     await audioEngine.init();
     _loadSettingsFromDb();
-    audioEngine.setMasterVolume(_snapshot.volume);
+    final preferredDev = _snapshot.preferredAudioDeviceName;
+    if (preferredDev != null && preferredDev.isNotEmpty) {
+      await audioEngine.switchPlaybackDevice(deviceName: preferredDev);
+    }
+    _applyEffectiveMasterVolume();
     await audioEngine.setLoudnessEnhancerEnabled(
       _snapshot.loudnessEnhancerEnabled,
     );
+    _restoreSessionFromDb();
     _tickTimer = Timer.periodic(const Duration(milliseconds: 50), (_) => _onTick());
   }
 
@@ -132,9 +209,24 @@ class DualDeckOrchestrator extends ChangeNotifier {
     );
     final pin = database.getSetting('host_pin');
     _hostPinCode = (pin != null && pin.isNotEmpty) ? pin : null;
+    final rawCeiling =
+        double.tryParse(database.getSetting('max_volume_ceiling') ?? '');
+    final maxCeiling = (rawCeiling ?? 1.0).clamp(0.3, 1.0);
+    final rawAudioDev = database.getSetting('audio_output_device')?.trim();
+    final audioDev =
+        (rawAudioDev != null && rawAudioDev.isNotEmpty) ? rawAudioDev : null;
+    final wifiSsid = database.getSetting('wifi_ssid') ?? '';
+    final wifiPassword = database.getSetting('wifi_password') ?? '';
+    final wifiSecurity = database.getSetting('wifi_security') ?? 'WPA';
 
     _snapshot = _snapshot.copyWith(
-      volume: vol ?? 0.85,
+      volume: math.min(vol ?? 0.85, maxCeiling),
+      maxVolumeCeiling: maxCeiling,
+      preferredAudioDeviceName: audioDev,
+      clearPreferredAudioDeviceName: audioDev == null,
+      wifiSsid: wifiSsid,
+      wifiPassword: wifiPassword,
+      wifiSecurity: wifiSecurity.isEmpty ? 'WPA' : wifiSecurity,
       blendDurationSec: blendSec ?? 8.0,
       beatDetectionEnabled: beatDet != 'false',
       silenceCutEnabled: silenceCut != 'false',
@@ -178,6 +270,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _autoDjFollowingPreviewTrack = null;
     }
     _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+    _persistSessionQueue();
     _syncNextTrackPreview(notify: false);
     libraryVersionNotifier.value++;
     noticeNotifier.value = 'Removed unplayable track "${track.title}"';
@@ -209,6 +302,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     }
     if (changed) {
       _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _persistSessionQueue();
       notifyListeners();
       _events.add('queue_updated');
     }
@@ -234,6 +328,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
     if (clearQueue) {
       queueEngine.clearQueueEntries();
+      _persistSessionQueue();
       _autoDjPreviewTrack = null;
       _autoDjFollowingPreviewTrack = null;
       _clearPreload();
@@ -325,6 +420,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _loadLyricsOffsetForTrack(track.id);
     positionNotifier.value = startCueMs;
     blendProgressNotifier.value = 0.0;
+    _persistSessionPlayback(force: true);
+    _persistSessionQueue();
+    unawaited(WindowControls.setKeepAwake(true));
     _syncNextTrackPreview(notify: false);
     _recomputeSilenceAndPlans();
     notifyListeners();
@@ -370,6 +468,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _clearPreload();
     }
     _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+    _persistSessionQueue();
     _syncNextTrackPreview(notify: false);
     notifyListeners();
     _events.add('queue_updated');
@@ -575,6 +674,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     );
     if (result.accepted) {
       _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _persistSessionQueue();
       _syncNextTrackPreview(notify: false);
       notifyListeners();
       _events.add('queue_updated');
@@ -588,6 +688,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final ok = queueEngine.toggleVote(entryId: entryId, guestId: guestId);
     if (ok) {
       _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _persistSessionQueue();
       _syncNextTrackPreview(notify: false);
       notifyListeners();
       _events.add('queue_updated');
@@ -601,6 +702,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final ok = queueEngine.removeEntry(entryId);
     if (ok) {
       _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _persistSessionQueue();
       _syncNextTrackPreview(notify: false);
       notifyListeners();
       _events.add('queue_updated');
@@ -610,19 +712,146 @@ class DualDeckOrchestrator extends ChangeNotifier {
     return ok;
   }
 
+  /// Explicitly moves a queued entry (`up`, `down`, or `top`) for Host controls.
+  bool moveQueueEntry(String entryId, {required String direction}) {
+    final ok = queueEngine.moveEntry(entryId, direction: direction);
+    if (ok) {
+      _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _persistSessionQueue();
+      _clearPreload();
+      _syncNextTrackPreview(notify: false);
+      notifyListeners();
+      _events.add('queue_updated');
+      _prefetchUpcomingArtwork();
+      unawaited(_ensureAnalysisForCurrentAndNext());
+    }
+    return ok;
+  }
+
+  void _rampMultiplier({
+    required double from,
+    required double to,
+    required int durationMs,
+    required void Function(double value) onStep,
+    required void Function(Timer timer) storeTimer,
+    VoidCallback? onDone,
+  }) {
+    const stepMs = 20;
+    final steps = math.max(1, durationMs ~/ stepMs);
+    var currentStep = 0;
+    final timer = Timer.periodic(const Duration(milliseconds: stepMs), (t) {
+      currentStep++;
+      final progress = (currentStep / steps).clamp(0.0, 1.0);
+      final value = from + (to - from) * progress;
+      onStep(value);
+      _applyEffectiveMasterVolume();
+      if (currentStep >= steps) {
+        t.cancel();
+        onDone?.call();
+      }
+    });
+    storeTimer(timer);
+  }
+
   void togglePlayPause() {
     if (_snapshot.currentTrack == null) {
       unawaited(blendNext(manualSkip: true));
       return;
     }
     final nextPlaying = !_snapshot.isPlaying;
-    audioEngine.setPaused(_snapshot.activeDeck, !nextPlaying);
-    if (_transitionActive) {
-      audioEngine.setPaused(_incomingSlot, !nextPlaying);
+    _pauseFadeTimer?.cancel();
+
+    if (nextPlaying) {
+      final track = _snapshot.currentTrack!;
+      // Restored sessions start paused without loading SoLoud decks until Play is pressed.
+      if (!audioEngine.isHandleValid(_snapshot.activeDeck)) {
+        final resumePosMs = _snapshot.positionMs;
+        unawaited(() async {
+          if (!AudioFileValidator.isPlayableAudioFile(File(track.filePath))) {
+            _evictUnplayableTrack(track);
+            return;
+          }
+          try {
+            final loadedMs = await audioEngine.loadDeck(
+              _snapshot.activeDeck,
+              track.filePath,
+            );
+            final effDur = loadedMs > 0 ? loadedMs : track.durationMs;
+            final int startAt =
+                resumePosMs.clamp(0, math.max(0, effDur)).toInt();
+            _pauseFadeMultiplier = 0.0;
+            _applyEffectiveMasterVolume();
+            await audioEngine.playDeck(
+              _snapshot.activeDeck,
+              volume: BlendoverCurve.linearPreGainFromDb(track.replayGainDb),
+              startAtMs: startAt,
+            );
+            _snapshot = _snapshot.copyWith(
+              isPlaying: true,
+              durationMs: effDur,
+              positionMs: startAt,
+            );
+            positionNotifier.value = startAt;
+            _persistSessionPlayback(force: true);
+            unawaited(WindowControls.setKeepAwake(true));
+            notifyListeners();
+            _events.add('state_sync');
+            _rampMultiplier(
+              from: 0.0,
+              to: 1.0,
+              durationMs: 200,
+              onStep: (v) => _pauseFadeMultiplier = v,
+              storeTimer: (t) => _pauseFadeTimer = t,
+            );
+            unawaited(_ensureAnalysisForCurrentAndNext());
+          } catch (_) {
+            _evictUnplayableTrack(track);
+          }
+        }());
+        return;
+      }
+
+      _pauseFadeMultiplier = 0.0;
+      _applyEffectiveMasterVolume();
+      audioEngine.setPaused(_snapshot.activeDeck, false);
+      if (_transitionActive) {
+        audioEngine.setPaused(_incomingSlot, false);
+      }
+      _snapshot = _snapshot.copyWith(isPlaying: true);
+      unawaited(WindowControls.setKeepAwake(true));
+      _persistSessionPlayback(force: true);
+      notifyListeners();
+      _events.add('state_sync');
+      _rampMultiplier(
+        from: 0.0,
+        to: 1.0,
+        durationMs: 200,
+        onStep: (v) => _pauseFadeMultiplier = v,
+        storeTimer: (t) => _pauseFadeTimer = t,
+      );
+    } else {
+      _snapshot = _snapshot.copyWith(isPlaying: false);
+      unawaited(WindowControls.setKeepAwake(false));
+      _persistSessionPlayback(force: true);
+      notifyListeners();
+      _events.add('state_sync');
+      final startMult = _pauseFadeMultiplier;
+      _rampMultiplier(
+        from: startMult,
+        to: 0.0,
+        durationMs: 180,
+        onStep: (v) => _pauseFadeMultiplier = v,
+        storeTimer: (t) => _pauseFadeTimer = t,
+        onDone: () {
+          audioEngine.setPaused(_snapshot.activeDeck, true);
+          if (_transitionActive) {
+            audioEngine.setPaused(_incomingSlot, true);
+          }
+          _pauseFadeMultiplier = 1.0;
+          _applyEffectiveMasterVolume();
+        },
+      );
     }
-    _snapshot = _snapshot.copyWith(isPlaying: nextPlaying);
-    notifyListeners();
-    _events.add('state_sync');
   }
 
   Future<void> seekTo(int positionMs) async {
@@ -645,11 +874,149 @@ class DualDeckOrchestrator extends ChangeNotifier {
   }
 
   void setVolume(double volume) {
-    final v = volume.clamp(0.0, 1.0);
-    audioEngine.setMasterVolume(v);
+    final ceiling = _snapshot.maxVolumeCeiling.clamp(0.3, 1.0);
+    final v = volume.clamp(0.0, ceiling);
     database.setSetting('volume', v.toStringAsFixed(2));
     _snapshot = _snapshot.copyWith(volume: v);
+    _applyEffectiveMasterVolume();
     notifyListeners();
+  }
+
+  void setMaxVolumeCeiling(double ceiling) {
+    final c = ceiling.clamp(0.3, 1.0);
+    database.setSetting('max_volume_ceiling', c.toStringAsFixed(2));
+    final nextVol = math.min(_snapshot.volume, c);
+    if (nextVol != _snapshot.volume) {
+      database.setSetting('volume', nextVol.toStringAsFixed(2));
+    }
+    _snapshot = _snapshot.copyWith(
+      maxVolumeCeiling: c,
+      volume: nextVol,
+    );
+    _applyEffectiveMasterVolume();
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void setSpeechDucked(bool ducked) {
+    if (_snapshot.isSpeechDucked == ducked) return;
+    _snapshot = _snapshot.copyWith(isSpeechDucked: ducked);
+    _duckRampTimer?.cancel();
+    final targetMult = ducked ? 0.15 : 1.0;
+    final startMult = _duckMultiplier;
+    _rampMultiplier(
+      from: startMult,
+      to: targetMult,
+      durationMs: 320,
+      onStep: (v) => _duckMultiplier = v,
+      storeTimer: (t) => _duckRampTimer = t,
+    );
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void toggleSpeechDuck() => setSpeechDucked(!_snapshot.isSpeechDucked);
+
+  List<AudioOutputDevice> listAudioOutputDevices() =>
+      audioEngine.listPlaybackDevices();
+
+  Future<bool> selectAudioOutputDevice(String? deviceName) async {
+    final cleaned = deviceName?.trim() ?? '';
+    final ok = await audioEngine.switchPlaybackDevice(
+      deviceName: cleaned.isEmpty ? null : cleaned,
+    );
+    if (ok) {
+      database.setSetting('audio_output_device', cleaned);
+      _snapshot = _snapshot.copyWith(
+        preferredAudioDeviceName: cleaned.isEmpty ? null : cleaned,
+        clearPreferredAudioDeviceName: cleaned.isEmpty,
+      );
+      _applyEffectiveMasterVolume();
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  Future<bool> reconnectAudioOutputDevice() async {
+    final ok = await audioEngine.reconnectAudioDevice(
+      preferredDeviceName: _snapshot.preferredAudioDeviceName,
+    );
+    if (ok) {
+      _applyEffectiveMasterVolume();
+      noticeNotifier.value = 'Audio output reconnected';
+    } else {
+      noticeNotifier.value = 'Could not reconnect audio output';
+    }
+    notifyListeners();
+    return ok;
+  }
+
+  void setWifiConfig({
+    required String ssid,
+    required String password,
+    required String security,
+  }) {
+    final cleanSsid = ssid.trim();
+    final cleanSec = security.trim().toUpperCase() == 'NOPASS' ? 'NOPASS' : 'WPA';
+    final cleanPass = cleanSec == 'NOPASS' ? '' : password;
+    database.setSetting('wifi_ssid', cleanSsid);
+    database.setSetting('wifi_password', cleanPass);
+    database.setSetting('wifi_security', cleanSec);
+    _snapshot = _snapshot.copyWith(
+      wifiSsid: cleanSsid,
+      wifiPassword: cleanPass,
+      wifiSecurity: cleanSec,
+    );
+    notifyListeners();
+  }
+
+  void showStageAnnouncement(
+    String message, {
+    int durationSec = 12,
+    bool duckAudio = false,
+  }) {
+    final trimmed = message.trim();
+    if (trimmed.isEmpty) {
+      clearStageAnnouncement();
+      return;
+    }
+    final capped = trimmed.length > 160 ? trimmed.substring(0, 160) : trimmed;
+    final clampedSec = durationSec.clamp(3, 60);
+    final expiresAt =
+        DateTime.now().millisecondsSinceEpoch + clampedSec * 1000;
+
+    _announcementTimer?.cancel();
+    if (duckAudio && !_snapshot.isSpeechDucked) {
+      _announcementAutoDucked = true;
+      setSpeechDucked(true);
+    }
+    _snapshot = _snapshot.copyWith(
+      activeStageAnnouncement: capped,
+      stageAnnouncementExpiresAtMs: expiresAt,
+    );
+    notifyListeners();
+    _events.add('state_sync');
+
+    _announcementTimer = Timer(Duration(seconds: clampedSec), () {
+      clearStageAnnouncement();
+    });
+  }
+
+  void clearStageAnnouncement() {
+    _announcementTimer?.cancel();
+    _announcementTimer = null;
+    final hadAnnouncement = _snapshot.activeStageAnnouncement != null;
+    if (_announcementAutoDucked) {
+      _announcementAutoDucked = false;
+      if (_snapshot.isSpeechDucked) {
+        setSpeechDucked(false);
+      }
+    }
+    if (hadAnnouncement) {
+      _snapshot = _snapshot.copyWith(clearActiveStageAnnouncement: true);
+      notifyListeners();
+      _events.add('state_sync');
+    }
   }
 
   void setBlendDuration(double seconds) {
@@ -720,6 +1087,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       _autoDjFollowingPreviewTrack = null;
     }
     _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+    _persistSessionQueue();
     _syncNextTrackPreview(notify: false);
     libraryVersionNotifier.value++;
     notifyListeners();
@@ -733,6 +1101,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     await audioEngine.stopAndClearDeck(DeckSlot.deckA);
     await audioEngine.stopAndClearDeck(DeckSlot.deckB);
     queueEngine.clear();
+    _persistSessionQueue();
+    _persistSessionPlayback(force: true);
+    unawaited(WindowControls.setKeepAwake(false));
     _autoDjPreviewTrack = null;
     _autoDjFollowingPreviewTrack = null;
     _currentSilenceProfile = null;
@@ -890,6 +1261,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       }
     }
     _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+    _persistSessionQueue();
     _syncNextTrackPreview(notify: false);
     libraryVersionNotifier.value++;
     notifyListeners();
@@ -976,6 +1348,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
   void configureHostPin(String? newPin) {
     final cleaned = newPin?.trim() ?? '';
+    _hostPinVersion++;
     if (cleaned.isEmpty) {
       _hostPinCode = null;
       database.setSetting('host_pin', '');
@@ -993,6 +1366,12 @@ class DualDeckOrchestrator extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// Verifies [candidate] against the configured Host PIN without altering local unlock state.
+  bool verifyHostPin(String candidate) =>
+      _hostPinCode != null &&
+      _hostPinCode!.isNotEmpty &&
+      candidate == _hostPinCode;
 
   bool unlockHostPin(String candidate) {
     if (_hostPinCode == null || candidate == _hostPinCode) {
@@ -1067,6 +1446,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
           );
           positionNotifier.value = 0;
           blendProgressNotifier.value = 0.0;
+          _persistSessionQueue();
+          _persistSessionPlayback(force: true);
+          unawaited(WindowControls.setKeepAwake(false));
           notifyListeners();
           _events.add('state_sync');
         }
@@ -1090,6 +1472,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       }
 
       _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _persistSessionQueue();
       _events.add('queue_updated');
 
       final requestedBy = nextEntry.isAutoDj ? 'Auto-DJ' : nextEntry.guestName;
@@ -1294,6 +1677,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _loadLyricsOffsetForTrack(incoming.id);
     positionNotifier.value = startCueMs;
     blendProgressNotifier.value = 0.0;
+    _persistSessionQueue();
+    _persistSessionPlayback(force: true);
+    unawaited(WindowControls.setKeepAwake(true));
     _syncNextTrackPreview(notify: false);
     _recomputeSilenceAndPlans();
     notifyListeners();
@@ -1373,6 +1759,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     // Normal playback tick (updates lightweight ValueNotifier without full shell rebuild)
     _snapshot = _snapshot.copyWith(positionMs: posMs);
     positionNotifier.value = posMs;
+    _persistSessionPlayback();
 
     final plan = _snapshot.blendoverPlan ??
         BlendoverCurve.computeBeatAwarePlan(
@@ -1754,6 +2141,12 @@ class DualDeckOrchestrator extends ChangeNotifier {
   @override
   Future<void> dispose() async {
     _tickTimer?.cancel();
+    _duckRampTimer?.cancel();
+    _pauseFadeTimer?.cancel();
+    _announcementTimer?.cancel();
+    _persistSessionPlayback(force: true);
+    _persistSessionQueue();
+    unawaited(WindowControls.setKeepAwake(false));
     positionNotifier.dispose();
     blendProgressNotifier.dispose();
     lyricsOffsetNotifier.dispose();

@@ -764,8 +764,12 @@ class _JukeboxShellState extends State<JukeboxShell> {
                 builder: (_) => QrJoinDialog(
                   lanUrl: widget.lanServer.lanUrl,
                   stageUrl: widget.lanServer.stageUrl,
+                  hostUrl: widget.lanServer.hostUrl,
                   connectedGuests: widget.lanServer.connectedGuestCount,
                   uploadsEnabled: snap.guestUploadsEnabled,
+                  wifiSsid: snap.wifiSsid,
+                  wifiPassword: snap.wifiPassword,
+                  wifiSecurity: snap.wifiSecurity,
                 ),
               );
             },
@@ -787,6 +791,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                   orchestrator: widget.orchestrator,
                   database: widget.database,
                   scanner: widget.scanner,
+                  hostUrl: widget.lanServer.hostUrl,
                 ),
               );
             },
@@ -1454,13 +1459,57 @@ class _JukeboxShellState extends State<JukeboxShell> {
                 label: const Text('Blend Next'),
               ),
               const Spacer(),
+              Tooltip(
+                message: snap.isSpeechDucked
+                    ? 'Restore music volume'
+                    : 'Speech Duck — smoothly lower music to 15%',
+                child: snap.isSpeechDucked
+                    ? FilledButton.tonalIcon(
+                        onPressed: snap.canHostControl
+                            ? widget.orchestrator.toggleSpeechDuck
+                            : null,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: pal.accent.withValues(alpha: 0.2),
+                          foregroundColor: pal.accent,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(Icons.record_voice_over, size: 16),
+                        label: const Text('Ducked'),
+                      )
+                    : OutlinedButton.icon(
+                        onPressed: snap.canHostControl
+                            ? widget.orchestrator.toggleSpeechDuck
+                            : null,
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(
+                          Icons.record_voice_over_outlined,
+                          size: 16,
+                        ),
+                        label: const Text('Duck'),
+                      ),
+              ),
+              const SizedBox(width: 10),
               Icon(Icons.volume_up, size: 18, color: pal.textSecondary),
+              if (snap.maxVolumeCeiling < 0.995) ...[
+                const SizedBox(width: 4),
+                Text(
+                  'MAX ${(snap.maxVolumeCeiling * 100).round()}%',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.w700,
+                    color: pal.accent,
+                  ),
+                ),
+              ],
               SizedBox(
-                width: 140,
+                width: 132,
                 child: Slider(
-                  value: snap.volume,
+                  value: snap.volume.clamp(0.0, snap.maxVolumeCeiling),
                   min: 0,
-                  max: 1,
+                  max: snap.maxVolumeCeiling.clamp(0.3, 1.0),
                   onChanged: snap.canHostControl
                       ? widget.orchestrator.setVolume
                       : null,
@@ -2018,9 +2067,13 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                   builder: (_) => QrJoinDialog(
                                     lanUrl: widget.lanServer.lanUrl,
                                     stageUrl: widget.lanServer.stageUrl,
+                                    hostUrl: widget.lanServer.hostUrl,
                                     connectedGuests:
                                         widget.lanServer.connectedGuestCount,
                                     uploadsEnabled: snap.guestUploadsEnabled,
+                                    wifiSsid: snap.wifiSsid,
+                                    wifiPassword: snap.wifiPassword,
+                                    wifiSecurity: snap.wifiSecurity,
                                   ),
                                 ),
                                 onSecondaryTap: () async {
@@ -2427,9 +2480,56 @@ class _JukeboxShellState extends State<JukeboxShell> {
         color: pal.textSecondary,
         hoverBg: pal.danger,
         hoverColor: Colors.white,
-        onTap: WindowControls.close,
+        onTap: _confirmAndClose,
       ),
     ];
+  }
+
+  Future<void> _confirmAndClose() async {
+    if (!widget.orchestrator.snapshot.isPlaying) {
+      await WindowControls.close();
+      return;
+    }
+    final pal = widget.activePalette;
+    final shouldClose = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: pal.accent),
+            const SizedBox(width: 8),
+            Text(
+              'Music is Playing',
+              style: TextStyle(
+                color: pal.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          "Music is currently playing. Close Guido's Jukebox and stop the party?\n\nYour queue will be restored paused next time you open the app.",
+          style: TextStyle(color: pal.textSecondary, fontSize: 13.5),
+        ),
+        actions: [
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Keep Playing'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              'Close App',
+              style: TextStyle(color: pal.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (shouldClose == true) {
+      await WindowControls.close();
+    }
   }
 
   Widget _windowBtn({

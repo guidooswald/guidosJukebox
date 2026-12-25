@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/models/lyrics_data.dart';
+import '../core/models/queue_entry.dart';
 import '../core/models/track.dart';
 import '../core/models/track_analysis.dart';
 import '../domain/duplicate_finder.dart';
@@ -197,6 +198,20 @@ class JukeboxDatabase {
     _db.execute(
       'CREATE INDEX IF NOT EXISTS idx_track_duplicates_primary ON track_duplicates(is_primary);',
     );
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS session_queue (
+        position INTEGER PRIMARY KEY,
+        entry_id TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        guest_id TEXT NOT NULL,
+        guest_name TEXT NOT NULL,
+        round_index INTEGER NOT NULL,
+        vote_score INTEGER NOT NULL DEFAULT 0,
+        voter_ids_json TEXT NOT NULL DEFAULT '[]',
+        created_at_ms INTEGER NOT NULL
+      );
+    ''');
   }
 
   void upsertTrack(Track track) => upsertTracks([track]);
@@ -1549,6 +1564,100 @@ class JukeboxDatabase {
       _db.execute('PRAGMA wal_checkpoint(TRUNCATE);');
     }
     _db.execute('VACUUM;');
+  }
+
+  /// Persists all waiting non-Auto-DJ queue entries for restart/crash recovery.
+  void saveSessionQueue(List<QueueEntry> entries) {
+    _db.execute('BEGIN TRANSACTION;');
+    try {
+      _db.execute('DELETE FROM session_queue;');
+      final stmt = _db.prepare('''
+        INSERT INTO session_queue (
+          position, entry_id, track_id, guest_id, guest_name,
+          round_index, vote_score, voter_ids_json, created_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+      ''');
+      var pos = 0;
+      for (final e in entries) {
+        if (e.isAutoDj) continue;
+        stmt.execute([
+          pos++,
+          e.id,
+          e.track.id,
+          e.guestId,
+          e.guestName,
+          e.roundIndex,
+          e.voteScore,
+          jsonEncode(e.voterIds.toList()),
+          e.createdAtMs,
+        ]);
+      }
+      stmt.close();
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+  }
+
+  /// Restores persisted queue entries whose underlying tracks still exist in `tracks`.
+  List<QueueEntry> loadSessionQueue() {
+    final res = _db.select('''
+      SELECT sq.entry_id, sq.guest_id, sq.guest_name, sq.round_index,
+             sq.vote_score, sq.voter_ids_json, sq.created_at_ms, t.*
+      FROM session_queue sq
+      INNER JOIN tracks t ON t.id = sq.track_id
+      ORDER BY sq.position ASC;
+    ''');
+    final restored = <QueueEntry>[];
+    for (final row in res) {
+      Set<String> voters = <String>{};
+      final rawVoters = row['voter_ids_json'] as String? ?? '[]';
+      try {
+        final decoded = jsonDecode(rawVoters);
+        if (decoded is List) {
+          voters = decoded.whereType<String>().toSet();
+        }
+      } catch (_) {}
+      restored.add(
+        QueueEntry(
+          id: row['entry_id'] as String,
+          track: _rowToTrack(row),
+          guestId: row['guest_id'] as String,
+          guestName: row['guest_name'] as String,
+          roundIndex: row['round_index'] as int,
+          voteScore: row['vote_score'] as int,
+          voterIds: voters,
+          isAutoDj: false,
+          createdAtMs: row['created_at_ms'] as int,
+        ),
+      );
+    }
+    return restored;
+  }
+
+  /// Saves current playback track/position for safe paused restoration on restart.
+  void saveSessionPlayback({
+    String? trackId,
+    String? requestedBy,
+    int positionMs = 0,
+  }) {
+    setSetting('session_current_track_id', trackId ?? '');
+    setSetting('session_current_requested_by', requestedBy ?? '');
+    setSetting('session_current_pos_ms', '${positionMs < 0 ? 0 : positionMs}');
+  }
+
+  /// Loads the last saved playback track/position.
+  ({String? trackId, String? requestedBy, int positionMs})
+      loadSessionPlayback() {
+    final rawId = getSetting('session_current_track_id')?.trim() ?? '';
+    final rawReq = getSetting('session_current_requested_by')?.trim() ?? '';
+    final rawPos = int.tryParse(getSetting('session_current_pos_ms') ?? '') ?? 0;
+    return (
+      trackId: rawId.isEmpty ? null : rawId,
+      requestedBy: rawReq.isEmpty ? null : rawReq,
+      positionMs: rawPos < 0 ? 0 : rawPos,
+    );
   }
 
   Track _rowToTrack(Row row) {

@@ -1059,6 +1059,43 @@ class EmbeddedWebPages {
       font-size: clamp(12px, 1.15vw, 15px); font-weight: 600;
       color: var(--text); margin-top: 4px; white-space: nowrap;
     }
+    .announcement-banner {
+      position: fixed;
+      top: clamp(18px, 3vh, 36px);
+      left: 50%;
+      transform: translateX(-50%) translateY(-16px);
+      max-width: min(86vw, 920px);
+      padding: 16px 26px;
+      border-radius: 14px;
+      background: rgba(17, 18, 20, 0.94);
+      border: 2px solid var(--accent);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.58);
+      text-align: center;
+      z-index: 25;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 260ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .announcement-banner.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+    .announcement-eyebrow {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .announcement-text {
+      font-size: clamp(22px, 3vw, 40px);
+      font-weight: 700;
+      line-height: 1.2;
+      color: var(--text);
+      letter-spacing: -0.02em;
+    }
     .lyrics {
       flex: 1; min-height: 0;
       display: flex; flex-direction: column; justify-content: center; align-items: center;
@@ -1156,6 +1193,10 @@ class EmbeddedWebPages {
 </head>
 <body>
   <canvas id="c"></canvas>
+  <div id="announcementBanner" class="announcement-banner" role="status" aria-live="polite">
+    <div class="announcement-eyebrow">Announcement</div>
+    <div class="announcement-text" id="announcementText"></div>
+  </div>
   <div class="hud">
     <div class="top">
       <div class="np">
@@ -1222,6 +1263,25 @@ class EmbeddedWebPages {
     let lyricsOffsetMs = 0;
     let currentDurMs = 0;
     let lastArtUrl = '';
+    let announcementHideTimer = null;
+
+    function syncAnnouncement(message, expiresAtMs) {
+      const banner = document.getElementById('announcementBanner');
+      const textEl = document.getElementById('announcementText');
+      clearTimeout(announcementHideTimer);
+      if (message && String(message).trim()) {
+        textEl.textContent = String(message).trim();
+        banner.classList.add('visible');
+        if (typeof expiresAtMs === 'number' && expiresAtMs > 0) {
+          const remaining = Math.max(0, expiresAtMs - Date.now());
+          announcementHideTimer = setTimeout(() => {
+            banner.classList.remove('visible');
+          }, remaining + 250);
+        }
+      } else {
+        banner.classList.remove('visible');
+      }
+    }
 
     function syncStageArt(trackId, hasArtwork, artworkKey) {
       const art = document.getElementById('art');
@@ -1431,6 +1491,7 @@ class EmbeddedWebPages {
             .split(/\r?\n/)
             .map(s => s.trim())
             .filter(Boolean);
+          syncAnnouncement(msg.announcement, msg.announcementExpiresAtMs);
           updateLyricsView();
         }
       };
@@ -1438,6 +1499,471 @@ class EmbeddedWebPages {
     }
     renderUpNext([]);
     connect();
+  </script>
+</body>
+</html>''';
+
+  static const String hostHtml = r'''<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Guido's Jukebox — Host Console</title>
+  <style>
+    :root {
+      --bg: #111214;
+      --surface: #181A1D;
+      --raised: #212428;
+      --border: #2B2F36;
+      --text: #F2F3F5;
+      --muted: #9EA4AE;
+      --accent: #F05A28;
+      --ok: #34B37E;
+      --danger: #D9534F;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      min-height: 100vh; min-height: 100dvh;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    header h1 { margin: 0; font-size: 16px; letter-spacing: -0.02em; }
+    .hdr-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .pill {
+      padding: 4px 9px; border-radius: 999px;
+      background: var(--raised); border: 1px solid var(--border);
+      font-size: 11px; font-weight: 700; color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: nowrap;
+    }
+    .wrap {
+      max-width: 680px; margin: 0 auto;
+      padding: 14px 16px 40px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .card-title {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .np-title { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .np-sub { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ctrl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .btn {
+      background: var(--raised); border: 1px solid var(--border); color: var(--text);
+      padding: 10px 10px; border-radius: 9px; font-size: 13px; font-weight: 600;
+      cursor: pointer; text-align: center;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.active { background: rgba(240, 90, 40, 0.18); border-color: var(--accent); color: var(--accent); }
+    .btn.danger { color: var(--danger); border-color: rgba(217, 83, 79, 0.45); }
+    .btn.sm { padding: 6px 8px; font-size: 11.5px; border-radius: 7px; }
+    .slider-row { display: flex; align-items: center; gap: 10px; }
+    .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .slider-val {
+      width: 44px; text-align: right;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px; font-weight: 700; color: var(--text);
+    }
+    .input, select {
+      width: 100%; background: var(--raised); border: 1px solid var(--border);
+      color: var(--text); padding: 10px 12px; border-radius: 9px; font-size: 14px;
+    }
+    .preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      background: var(--raised); border: 1px solid var(--border); color: var(--text);
+      padding: 5px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--accent); }
+    .ann-active {
+      background: rgba(240, 90, 40, 0.14); border: 1px solid rgba(240, 90, 40, 0.5);
+      border-radius: 8px; padding: 8px 10px; font-size: 12.5px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .q-list { display: flex; flex-direction: column; gap: 8px; }
+    .q-row {
+      background: var(--raised); border: 1px solid var(--border);
+      border-radius: 9px; padding: 9px 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .q-info { min-width: 0; flex: 1; }
+    .q-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .q-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+    .q-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 4px 0; font-size: 13.5px;
+    }
+    .toggle-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+    .login-card { max-width: 380px; margin: 12vh auto 0; }
+    .err { color: var(--danger); font-size: 12.5px; min-height: 16px; }
+    .hidden { display: none !important; }
+    .toast {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      background: var(--raised); border: 1px solid var(--accent); color: var(--text);
+      padding: 9px 14px; border-radius: 9px; font-size: 12.5px; display: none; z-index: 50;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Host Console</h1>
+    <div class="hdr-right">
+      <span class="pill" id="guestCountPill">0 guests</span>
+      <button class="btn sm hidden" id="reloadBtn" type="button">Reload</button>
+      <button class="btn sm hidden" id="lockBtn" type="button">Lock</button>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <form class="card login-card" id="loginCard">
+      <div class="card-title">Host Authentication</div>
+      <div style="font-size:13.5px;color:var(--muted);line-height:1.45;">
+        Enter your Host PIN to control playback, speech ducking, queue order, and TV announcements.
+      </div>
+      <input id="pinInput" class="input" type="password" inputmode="numeric" placeholder="Host PIN" autocomplete="current-password" />
+      <div class="err" id="loginErr"></div>
+      <button type="submit" class="btn primary">Unlock Host Console</button>
+    </form>
+
+    <div id="consoleView" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+      <section class="card">
+        <div class="card-title">Now Playing</div>
+        <div>
+          <div class="np-title" id="npTitle">Nothing playing</div>
+          <div class="np-sub" id="npSub">Ready to start</div>
+        </div>
+        <div class="ctrl-grid">
+          <button class="btn primary" id="playPauseBtn" type="button">Play</button>
+          <button class="btn" id="skipBtn" type="button">Blend Skip</button>
+          <button class="btn" id="duckBtn" type="button">Duck 15%</button>
+        </div>
+        <div>
+          <div class="card-title" style="margin-bottom:6px;">Master Volume</div>
+          <div class="slider-row">
+            <input id="volSlider" type="range" min="0" max="100" step="1" value="85" />
+            <span class="slider-val" id="volLabel">85%</span>
+          </div>
+        </div>
+        <div>
+          <div class="card-title" style="margin-bottom:6px;">Safe Volume Ceiling</div>
+          <div class="slider-row">
+            <input id="ceilSlider" type="range" min="30" max="100" step="5" value="100" />
+            <span class="slider-val" id="ceilLabel">100%</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">TV Announcement (/stage)</div>
+        <input id="annInput" class="input" type="text" maxlength="160" placeholder="e.g. Food is ready in the kitchen!" />
+        <div class="preset-row">
+          <button type="button" class="chip" data-msg="Food is ready!">Food is ready!</button>
+          <button type="button" class="chip" data-msg="Cake time!">Cake time!</button>
+          <button type="button" class="chip" data-msg="Cheers everyone!">Cheers!</button>
+          <button type="button" class="chip" data-msg="Quick toast — eyes up!">Toast!</button>
+        </div>
+        <label class="toggle-row" style="font-size:12.5px;color:var(--muted);">
+          <span>Duck music while announcement is shown</span>
+          <input id="annDuckChk" type="checkbox" />
+        </label>
+        <div style="display:flex;gap:8px;">
+          <button id="annSendBtn" type="button" class="btn primary" style="flex:1;">Send to TV</button>
+          <button id="annClearBtn" type="button" class="btn">Clear</button>
+        </div>
+        <div id="annActiveBox" class="ann-active hidden">
+          <span id="annActiveText" style="min-width:0;overflow:hidden;text-overflow:ellipsis;"></span>
+          <button id="annClearInline" type="button" class="btn sm danger">Hide</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Up Next Queue</div>
+        <div id="queueList" class="q-list"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Quick Party Settings</div>
+        <label class="toggle-row">
+          <span>Auto-DJ Fallback</span>
+          <input id="autoDjChk" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>Allow Guest Phone Uploads</span>
+          <input id="uploadsChk" type="checkbox" />
+        </label>
+        <div>
+          <div class="card-title" style="margin:6px 0;">Auto-DJ Preferred Genre</div>
+          <select id="genreSelect">
+            <option value="">Any Genre (All Tracks)</option>
+          </select>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const tokenKey = 'gj_host_token';
+    let hostToken = localStorage.getItem(tokenKey) || '';
+    let volTimer = null;
+    let ceilTimer = null;
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(window._ht);
+      window._ht = setTimeout(() => el.style.display = 'none', 2600);
+    }
+
+    function setLoggedIn(loggedIn) {
+      document.getElementById('loginCard').classList.toggle('hidden', loggedIn);
+      document.getElementById('consoleView').classList.toggle('hidden', !loggedIn);
+      document.getElementById('reloadBtn').classList.toggle('hidden', !loggedIn);
+      document.getElementById('lockBtn').classList.toggle('hidden', !loggedIn);
+    }
+
+    async function hostFetch(url, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {}, {
+        'Authorization': 'Bearer ' + hostToken,
+      });
+      const res = await fetch(url, Object.assign({}, opts, { headers }));
+      if (res.status === 401) {
+        hostToken = '';
+        localStorage.removeItem(tokenKey);
+        setLoggedIn(false);
+        document.getElementById('loginErr').textContent = 'Session expired. Enter Host PIN again.';
+        throw new Error('Unauthorized');
+      }
+      return res;
+    }
+
+    function renderState(s) {
+      document.getElementById('guestCountPill').textContent = (s.connectedGuests || 0) + ' guests';
+      const np = s.currentTrack;
+      document.getElementById('npTitle').textContent = np ? np.title : 'Nothing playing';
+      document.getElementById('npSub').textContent = np
+        ? (np.artist + (s.requestedBy ? ' • ' + s.requestedBy : ''))
+        : 'Press Play or let a guest queue a song';
+
+      const playBtn = document.getElementById('playPauseBtn');
+      playBtn.textContent = s.isPlaying ? 'Pause' : 'Play';
+      playBtn.classList.toggle('primary', !s.isPlaying);
+
+      const duckBtn = document.getElementById('duckBtn');
+      duckBtn.textContent = s.isDucked ? 'Ducked (On)' : 'Duck 15%';
+      duckBtn.classList.toggle('active', !!s.isDucked);
+
+      const ceilPct = Math.round((s.maxVolumeCeiling ?? 1) * 100);
+      const volPct = Math.round((s.volume ?? 0.85) * 100);
+      const volSlider = document.getElementById('volSlider');
+      volSlider.max = String(ceilPct);
+      volSlider.value = String(Math.min(volPct, ceilPct));
+      document.getElementById('volLabel').textContent = Math.min(volPct, ceilPct) + '%';
+      document.getElementById('ceilSlider').value = String(ceilPct);
+      document.getElementById('ceilLabel').textContent = ceilPct + '%';
+
+      document.getElementById('autoDjChk').checked = !!s.autoDjEnabled;
+      document.getElementById('uploadsChk').checked = !!s.guestUploadsEnabled;
+
+      const genreSel = document.getElementById('genreSelect');
+      const curGenre = s.autoDjPreferredGenre || '';
+      const opts = ['<option value="">Any Genre (All Tracks)</option>'];
+      const seen = new Set(['']);
+      for (const g of (s.genres || [])) {
+        seen.add(g.genre.toLowerCase());
+        const sel = curGenre.toLowerCase() === g.genre.toLowerCase() ? ' selected' : '';
+        opts.push(`<option value="${esc(g.genre)}"${sel}>${esc(g.genre)} (${g.count})</option>`);
+      }
+      if (curGenre && !seen.has(curGenre.toLowerCase())) {
+        opts.push(`<option value="${esc(curGenre)}" selected>${esc(curGenre)}</option>`);
+      }
+      genreSel.innerHTML = opts.join('');
+
+      const annBox = document.getElementById('annActiveBox');
+      if (s.announcement) {
+        document.getElementById('annActiveText').textContent = 'Live: ' + s.announcement;
+        annBox.classList.remove('hidden');
+      } else {
+        annBox.classList.add('hidden');
+      }
+
+      const qList = document.getElementById('queueList');
+      const queue = s.queue || [];
+      if (queue.length === 0) {
+        qList.innerHTML = '<div style="font-size:13px;color:var(--muted);">Queue is empty (Auto-DJ will handle playback).</div>';
+      } else {
+        qList.innerHTML = queue.map((e, i) => `
+          <div class="q-row">
+            <div class="q-info">
+              <div class="q-title">${i + 1}. ${esc(e.track.title)}</div>
+              <div class="q-sub">${esc(e.track.artist)} • ${esc(e.guestName)} • &#9650;${e.voteScore}</div>
+            </div>
+            <div class="q-actions">
+              <button type="button" class="btn sm" data-act="up" data-id="${esc(e.id)}" ${i === 0 ? 'disabled' : ''} title="Move up">&uarr;</button>
+              <button type="button" class="btn sm" data-act="down" data-id="${esc(e.id)}" ${i === queue.length - 1 ? 'disabled' : ''} title="Move down">&darr;</button>
+              <button type="button" class="btn sm" data-act="top" data-id="${esc(e.id)}" ${i === 0 ? 'disabled' : ''} title="Play next">Top</button>
+              <button type="button" class="btn sm danger" data-act="del" data-id="${esc(e.id)}" title="Remove">&times;</button>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+
+    async function refreshHostState() {
+      if (!hostToken) return;
+      const res = await hostFetch('/api/host/state');
+      if (res.ok) renderState(await res.json());
+    }
+
+    document.getElementById('loginCard').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const pin = document.getElementById('pinInput').value.trim();
+      const errEl = document.getElementById('loginErr');
+      errEl.textContent = '';
+      try {
+        const res = await fetch('/api/host/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.token) {
+          errEl.textContent = data.error || 'Could not sign in.';
+          return;
+        }
+        hostToken = data.token;
+        localStorage.setItem(tokenKey, hostToken);
+        document.getElementById('pinInput').value = '';
+        setLoggedIn(true);
+        await refreshHostState();
+      } catch (_) {
+        errEl.textContent = 'Could not reach jukebox.';
+      }
+    });
+
+    document.getElementById('lockBtn').onclick = () => {
+      hostToken = '';
+      localStorage.removeItem(tokenKey);
+      setLoggedIn(false);
+    };
+    document.getElementById('reloadBtn').onclick = () => refreshHostState().then(() => showToast('Updated')).catch(() => {});
+
+    async function sendPlayback(payload) {
+      const res = await hostFetch('/api/host/playback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) renderState(await res.json());
+    }
+
+    document.getElementById('playPauseBtn').onclick = () => sendPlayback({ action: 'play_pause' }).catch(() => {});
+    document.getElementById('skipBtn').onclick = () => sendPlayback({ action: 'skip' }).catch(() => {});
+    document.getElementById('duckBtn').onclick = () => sendPlayback({ action: 'duck' }).catch(() => {});
+
+    document.getElementById('volSlider').addEventListener('input', (ev) => {
+      const pct = Number(ev.target.value);
+      document.getElementById('volLabel').textContent = pct + '%';
+      clearTimeout(volTimer);
+      volTimer = setTimeout(() => sendPlayback({ action: 'volume', value: pct / 100 }).catch(() => {}), 80);
+    });
+    document.getElementById('ceilSlider').addEventListener('input', (ev) => {
+      const pct = Number(ev.target.value);
+      document.getElementById('ceilLabel').textContent = pct + '%';
+      clearTimeout(ceilTimer);
+      ceilTimer = setTimeout(() => sendPlayback({ action: 'max_volume', value: pct / 100 }).catch(() => {}), 120);
+    });
+
+    document.querySelectorAll('.chip[data-msg]').forEach(chip => {
+      chip.onclick = () => {
+        document.getElementById('annInput').value = chip.dataset.msg;
+      };
+    });
+    document.getElementById('annSendBtn').onclick = async () => {
+      const msg = document.getElementById('annInput').value.trim();
+      if (!msg) return;
+      const duckAudio = document.getElementById('annDuckChk').checked;
+      const res = await hostFetch('/api/host/announce', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg, durationSec: 12, duckAudio })
+      });
+      if (res.ok) {
+        renderState(await res.json());
+        showToast('Sent to TV stage!');
+      }
+    };
+    async function clearAnn() {
+      const res = await hostFetch('/api/host/announce', { method: 'DELETE' });
+      if (res.ok) renderState(await res.json());
+    }
+    document.getElementById('annClearBtn').onclick = () => clearAnn().catch(() => {});
+    document.getElementById('annClearInline').onclick = () => clearAnn().catch(() => {});
+
+    document.getElementById('queueList').addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button[data-act]');
+      if (!btn) return;
+      const id = btn.dataset.id;
+      const act = btn.dataset.act;
+      if (act === 'del') {
+        const res = await hostFetch('/api/host/queue/' + encodeURIComponent(id), { method: 'DELETE' });
+        if (res.ok) renderState(await res.json());
+      } else {
+        const res = await hostFetch('/api/host/queue/' + encodeURIComponent(id) + '/move', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ direction: act })
+        });
+        if (res.ok) renderState(await res.json());
+      }
+    });
+
+    async function saveQuickSettings(patch) {
+      const res = await hostFetch('/api/host/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+      if (res.ok) renderState(await res.json());
+    }
+    document.getElementById('autoDjChk').onchange = (ev) => saveQuickSettings({ autoDjEnabled: ev.target.checked }).catch(() => {});
+    document.getElementById('uploadsChk').onchange = (ev) => saveQuickSettings({ guestUploadsEnabled: ev.target.checked }).catch(() => {});
+    document.getElementById('genreSelect').onchange = (ev) => saveQuickSettings({ autoDjPreferredGenre: ev.target.value }).catch(() => {});
+
+    function connectWs() {
+      const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      const ws = new WebSocket(proto + location.host + '/ws/guest');
+      ws.onmessage = () => refreshHostState().catch(() => {});
+      ws.onclose = () => setTimeout(connectWs, 2500);
+    }
+
+    if (hostToken) {
+      setLoggedIn(true);
+      refreshHostState().catch(() => {});
+    } else {
+      setLoggedIn(false);
+    }
+    connectWs();
   </script>
 </body>
 </html>''';

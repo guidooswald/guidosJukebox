@@ -49,6 +49,14 @@ class WindowControls {
     } catch (_) {}
   }
 
+  /// Prevents Windows from sleeping or turning off the display while music plays.
+  static Future<void> setKeepAwake(bool enabled) async {
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod<bool>('setKeepAwake', enabled);
+    } catch (_) {}
+  }
+
   static Future<void> openUrl(String url) async {
     if (isSupported) {
       try {

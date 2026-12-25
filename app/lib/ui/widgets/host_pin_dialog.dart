@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../audio/dual_deck_orchestrator.dart';
+import '../../audio/soloud_audio_engine.dart';
 import '../../data/jukebox_database.dart';
 import '../../data/library_scanner.dart';
 import '../core/jukebox_themes.dart';
@@ -14,11 +16,13 @@ class HostSettingsDialog extends StatefulWidget {
     required this.orchestrator,
     required this.database,
     required this.scanner,
+    this.hostUrl,
   });
 
   final DualDeckOrchestrator orchestrator;
   final JukeboxDatabase database;
   final LibraryScanner scanner;
+  final String? hostUrl;
 
   @override
   State<HostSettingsDialog> createState() => _HostSettingsDialogState();
@@ -26,7 +30,27 @@ class HostSettingsDialog extends StatefulWidget {
 
 class _HostSettingsDialogState extends State<HostSettingsDialog> {
   final TextEditingController _pinController = TextEditingController();
+  final TextEditingController _wifiSsidController = TextEditingController();
+  final TextEditingController _wifiPassController = TextEditingController();
+  String _wifiSecurity = 'WPA';
+  bool _obscureWifiPass = true;
   String? _pinError;
+  String? _audioStatus;
+  List<AudioOutputDevice> _audioDevices = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    final snap = widget.orchestrator.snapshot;
+    _wifiSsidController.text = snap.wifiSsid;
+    _wifiPassController.text = snap.wifiPassword;
+    _wifiSecurity = snap.wifiSecurity == 'NOPASS' ? 'NOPASS' : 'WPA';
+    _refreshAudioDevices();
+  }
+
+  void _refreshAudioDevices() {
+    _audioDevices = widget.orchestrator.listAudioOutputDevices();
+  }
 
   String _formatCooldownLabel(int minutes) {
     if (minutes <= 0) return 'Off';
@@ -195,7 +219,295 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
   @override
   void dispose() {
     _pinController.dispose();
+    _wifiSsidController.dispose();
+    _wifiPassController.dispose();
     super.dispose();
+  }
+
+  Widget _buildAudioOutputSection(JukeboxPalette p, String? preferredDevice) {
+    final matching = preferredDevice != null &&
+        _audioDevices.any(
+          (d) => d.name.toLowerCase() == preferredDevice.toLowerCase(),
+        );
+    final selectedName = matching
+        ? _audioDevices
+            .firstWhere(
+              (d) => d.name.toLowerCase() == preferredDevice.toLowerCase(),
+            )
+            .name
+        : null;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Audio Output Device',
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: p.raised,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String?>(
+                      value: selectedName,
+                      isExpanded: true,
+                      dropdownColor: p.surface,
+                      style: TextStyle(color: p.textPrimary, fontSize: 13),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('System Default Output'),
+                        ),
+                        for (final d in _audioDevices)
+                          DropdownMenuItem<String?>(
+                            value: d.name,
+                            child: Text(
+                              d.isDefault ? '${d.name} (Default)' : d.name,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (name) async {
+                        final ok = await widget.orchestrator
+                            .selectAudioOutputDevice(name);
+                        if (!mounted) return;
+                        setState(() {
+                          _audioStatus = ok
+                              ? 'Output switched to ${name ?? 'System Default'}'
+                              : 'Could not switch audio device';
+                        });
+                      },
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: 'Refresh & reconnect audio device',
+                icon: Icon(Icons.refresh, size: 19, color: p.textSecondary),
+                onPressed: () async {
+                  setState(_refreshAudioDevices);
+                  final ok =
+                      await widget.orchestrator.reconnectAudioOutputDevice();
+                  if (!mounted) return;
+                  setState(() {
+                    _audioStatus = ok
+                        ? 'Audio output reconnected'
+                        : 'Reconnect failed — check speakers/DAC';
+                  });
+                },
+              ),
+            ],
+          ),
+          if (_audioStatus != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              _audioStatus!,
+              style: TextStyle(color: p.textMuted, fontSize: 11.5),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWifiQrConfigSection(JukeboxPalette p) {
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.raised.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Guest Wi-Fi Join QR (Optional)',
+            style: TextStyle(
+              color: p.textPrimary,
+              fontWeight: FontWeight.w600,
+              fontSize: 13.5,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            'Shown alongside the Jukebox QR code and printable poster so guests can join Wi-Fi in one scan.',
+            style: TextStyle(color: p.textSecondary, fontSize: 11.8),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _wifiSsidController,
+                  decoration: InputDecoration(
+                    labelText: 'Wi-Fi Name (SSID)',
+                    isDense: true,
+                    filled: true,
+                    fillColor: p.surface,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _wifiSecurity,
+                      isExpanded: true,
+                      dropdownColor: p.surface,
+                      items: const [
+                        DropdownMenuItem(value: 'WPA', child: Text('WPA/WPA2')),
+                        DropdownMenuItem(value: 'NOPASS', child: Text('Open')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _wifiSecurity = v);
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_wifiSecurity != 'NOPASS') ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _wifiPassController,
+              obscureText: _obscureWifiPass,
+              decoration: InputDecoration(
+                labelText: 'Wi-Fi Password',
+                isDense: true,
+                filled: true,
+                fillColor: p.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscureWifiPass ? Icons.visibility_off : Icons.visibility,
+                    size: 18,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscureWifiPass = !_obscureWifiPass),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                widget.orchestrator.setWifiConfig(
+                  ssid: _wifiSsidController.text,
+                  password: _wifiPassController.text,
+                  security: _wifiSecurity,
+                );
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      _wifiSsidController.text.trim().isEmpty
+                          ? 'Cleared Wi-Fi Join QR'
+                          : 'Saved Wi-Fi Join QR for "${_wifiSsidController.text.trim()}"',
+                    ),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.wifi, size: 16),
+              label: const Text('Save Wi-Fi QR'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showHostQrModal(JukeboxPalette p, String url) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.phone_android, color: p.accent),
+            const SizedBox(width: 8),
+            Text(
+              'Host Phone Remote',
+              style: TextStyle(
+                color: p.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Scan this QR code on your phone to control playback, speech ducking, queue order, and TV announcements. Protected by your Host PIN.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: p.textSecondary, fontSize: 12.5),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: p.border),
+              ),
+              child: QrImageView(
+                data: url,
+                size: 190,
+                backgroundColor: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 10),
+            SelectableText(
+              url,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 13,
+                color: p.textPrimary,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text('Close', style: TextStyle(color: p.accent)),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -413,6 +725,48 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       onChanged: widget.orchestrator.setAutoDjEnabled,
                     ),
                     _buildAutoDjGenreSelector(p, snap.autoDjPreferredGenre),
+                    _buildAudioOutputSection(p, snap.preferredAudioDeviceName),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Safe Master Volume Ceiling',
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${(snap.maxVolumeCeiling * 100).round()}%',
+                                style: TextStyle(
+                                  color: snap.maxVolumeCeiling < 1.0
+                                      ? p.accent
+                                      : p.textMuted,
+                                  fontFamily: 'monospace',
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Slider(
+                            value: snap.maxVolumeCeiling.clamp(0.3, 1.0),
+                            min: 0.3,
+                            max: 1.0,
+                            divisions: 14,
+                            label: '${(snap.maxVolumeCeiling * 100).round()}%',
+                            onChanged: widget.orchestrator.setMaxVolumeCeiling,
+                          ),
+                        ],
+                      ),
+                    ),
                     _buildReplayCooldownSetting(p, snap.replayCooldownMinutes),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -554,6 +908,56 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                         label: const Text('Lock Host Controls Now'),
                       ),
                     ],
+                    if (widget.hostUrl != null &&
+                        widget.hostUrl!.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: p.raised.withValues(alpha: 0.6),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Host Phone Remote (/host)',
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    snap.hostPinEnabled
+                                        ? widget.hostUrl!
+                                        : 'Set a Host PIN above to enable remote login at ${widget.hostUrl!}',
+                                    style: TextStyle(
+                                      color: p.textSecondary,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton.icon(
+                              onPressed: snap.hostPinEnabled
+                                  ? () => _showHostQrModal(p, widget.hostUrl!)
+                                  : null,
+                              icon: const Icon(Icons.qr_code_2, size: 16),
+                              label: const Text('Host QR'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    _buildWifiQrConfigSection(p),
                   ],
                 ],
               ),

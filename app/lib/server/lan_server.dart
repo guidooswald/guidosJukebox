@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -40,12 +41,38 @@ class LanServer {
 
   final Set<WebSocketChannel> _guestSockets = {};
   final Set<WebSocketChannel> _stageSockets = {};
+  final Map<String, int> _hostTokens = {};
+  final Random _secureRandom = Random.secure();
   StreamSubscription<String>? _eventSub;
   Timer? _fftTimer;
 
   String get lanUrl => 'http://$_lanIp:$_port/';
   String get stageUrl => 'http://$_lanIp:$_port/stage';
+  String get hostUrl => 'http://$_lanIp:$_port/host';
   int get connectedGuestCount => _guestSockets.length;
+
+  String _issueHostToken() {
+    final bytes = List<int>.generate(32, (_) => _secureRandom.nextInt(256));
+    final token =
+        bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    _hostTokens[token] = orchestrator.hostPinVersion;
+    return token;
+  }
+
+  bool _isValidHostRequest(Request req) {
+    if (!orchestrator.snapshot.hostPinEnabled) return false;
+    final auth = req.headers['authorization'] ?? '';
+    if (!auth.startsWith('Bearer ')) return false;
+    final token = auth.substring('Bearer '.length).trim();
+    if (token.isEmpty) return false;
+    final tokenPinVersion = _hostTokens[token];
+    if (tokenPinVersion == null) return false;
+    if (tokenPinVersion != orchestrator.hostPinVersion) {
+      _hostTokens.remove(token);
+      return false;
+    }
+    return true;
+  }
 
   Future<void> start({int preferredPort = 8765}) async {
     if (_server != null) return;
@@ -140,6 +167,13 @@ class LanServer {
       );
     }
 
+    if (req.method == 'GET' && path == 'host') {
+      return Response.ok(
+        EmbeddedWebPages.hostHtml,
+        headers: {'Content-Type': 'text/html; charset=utf-8'},
+      );
+    }
+
     if (req.method == 'GET' && path == 'api/qr.svg') {
       return Response.ok(
         buildQrSvg(lanUrl),
@@ -150,12 +184,45 @@ class LanServer {
       );
     }
 
+    if (req.method == 'GET' && path == 'api/host-qr.svg') {
+      return Response.ok(
+        buildQrSvg(hostUrl),
+        headers: {
+          'Content-Type': 'image/svg+xml; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        },
+      );
+    }
+
+    if (req.method == 'GET' && path == 'api/wifi-qr.svg') {
+      final snap = orchestrator.snapshot;
+      if (snap.wifiSsid.trim().isEmpty) {
+        return Response.notFound('Wi-Fi QR not configured');
+      }
+      final payload = buildWifiQrPayload(
+        ssid: snap.wifiSsid,
+        password: snap.wifiPassword,
+        security: snap.wifiSecurity,
+      );
+      return Response.ok(
+        buildQrSvg(payload),
+        headers: {
+          'Content-Type': 'image/svg+xml; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        },
+      );
+    }
+
     if (req.method == 'GET' && path == 'print-qr') {
+      final snap = orchestrator.snapshot;
       return Response.ok(
         buildPrintableQrHtml(
           lanUrl: lanUrl,
           stageUrl: stageUrl,
-          uploadsEnabled: orchestrator.snapshot.guestUploadsEnabled,
+          uploadsEnabled: snap.guestUploadsEnabled,
+          wifiSsid: snap.wifiSsid,
+          wifiPassword: snap.wifiPassword,
+          wifiSecurity: snap.wifiSecurity,
         ),
         headers: {'Content-Type': 'text/html; charset=utf-8'},
       );
@@ -297,6 +364,134 @@ class LanServer {
 
     if (req.method == 'POST' && path == 'api/upload') {
       return _handleUpload(req);
+    }
+
+    if (req.method == 'POST' && path == 'api/host/auth') {
+      if (!orchestrator.snapshot.hostPinEnabled) {
+        return _jsonError(
+          403,
+          'Host PIN is not set yet. Set a Host PIN in Kiosk Settings first.',
+        );
+      }
+      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final pin = (body['pin'] as String?)?.trim() ?? '';
+      if (!orchestrator.verifyHostPin(pin)) {
+        return _jsonError(401, 'Incorrect Host PIN.');
+      }
+      final token = _issueHostToken();
+      return _jsonOk({'ok': true, 'token': token});
+    }
+
+    if (path.startsWith('api/host/')) {
+      if (!_isValidHostRequest(req)) {
+        return _jsonError(401, 'Host authentication required.');
+      }
+
+      if (req.method == 'GET' && path == 'api/host/state') {
+        return _jsonOk(_buildHostStateMap());
+      }
+
+      if (req.method == 'POST' && path == 'api/host/playback') {
+        final body =
+            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final action = (body['action'] as String?)?.trim() ?? '';
+        switch (action) {
+          case 'play_pause':
+            orchestrator.togglePlayPause();
+            break;
+          case 'skip':
+            await orchestrator.blendNext(manualSkip: true);
+            break;
+          case 'duck':
+            final enabled = body['enabled'];
+            if (enabled is bool) {
+              orchestrator.setSpeechDucked(enabled);
+            } else {
+              orchestrator.toggleSpeechDuck();
+            }
+            break;
+          case 'volume':
+            final val = body['value'];
+            if (val is num) {
+              orchestrator.setVolume(val.toDouble());
+            }
+            break;
+          case 'max_volume':
+            final val = body['value'];
+            if (val is num) {
+              orchestrator.setMaxVolumeCeiling(val.toDouble());
+            }
+            break;
+          default:
+            return _jsonError(400, 'Unknown playback action: $action');
+        }
+        return _jsonOk(_buildHostStateMap());
+      }
+
+      if (req.method == 'DELETE' && path.startsWith('api/host/queue/')) {
+        final entryId = Uri.decodeComponent(
+          path.substring('api/host/queue/'.length),
+        );
+        final ok = orchestrator.removeQueueEntry(entryId);
+        return _jsonOk({'ok': ok, ..._buildHostStateMap()});
+      }
+
+      if (req.method == 'POST' &&
+          path.startsWith('api/host/queue/') &&
+          path.endsWith('/move')) {
+        final parts = path.split('/');
+        if (parts.length == 5) {
+          final entryId = Uri.decodeComponent(parts[3]);
+          final body =
+              jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+          final dir = (body['direction'] as String?)?.trim() ?? '';
+          final ok = orchestrator.moveQueueEntry(entryId, direction: dir);
+          return _jsonOk({'ok': ok, ..._buildHostStateMap()});
+        }
+      }
+
+      if (req.method == 'POST' && path == 'api/host/settings') {
+        final body =
+            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        if (body['autoDjEnabled'] is bool) {
+          orchestrator.setAutoDjEnabled(body['autoDjEnabled'] as bool);
+        }
+        if (body['guestUploadsEnabled'] is bool) {
+          orchestrator.setGuestUploadsEnabled(
+            body['guestUploadsEnabled'] as bool,
+          );
+        }
+        if (body.containsKey('autoDjPreferredGenre')) {
+          final g = (body['autoDjPreferredGenre'] as String?)?.trim();
+          orchestrator.setAutoDjPreferredGenre(
+            (g == null || g.isEmpty) ? null : g,
+          );
+        }
+        return _jsonOk(_buildHostStateMap());
+      }
+
+      if (req.method == 'POST' && path == 'api/host/announce') {
+        final body =
+            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final message = (body['message'] as String?)?.trim() ?? '';
+        final dur = body['durationSec'] is num
+            ? (body['durationSec'] as num).round()
+            : 12;
+        final duck = body['duckAudio'] == true;
+        orchestrator.showStageAnnouncement(
+          message,
+          durationSec: dur,
+          duckAudio: duck,
+        );
+        return _jsonOk(_buildHostStateMap());
+      }
+
+      if (req.method == 'DELETE' && path == 'api/host/announce') {
+        orchestrator.clearStageAnnouncement();
+        return _jsonOk(_buildHostStateMap());
+      }
+
+      return _jsonError(404, 'Unknown host API route');
     }
 
     if (req.method == 'GET' && path.startsWith('api/artwork/')) {
@@ -462,6 +657,45 @@ class LanServer {
     return const [];
   }
 
+  Map<String, Object?> _buildHostStateMap() {
+    final snap = orchestrator.snapshot;
+    final currentJson = snap.currentTrack?.toJson();
+    if (currentJson != null) {
+      final artPath = snap.currentTrack?.artworkPath;
+      currentJson['hasArtwork'] =
+          artPath != null && artPath.isNotEmpty && File(artPath).existsSync();
+      currentJson['artworkKey'] = _artworkVersionForPath(artPath);
+    }
+    final genres = database.getGenreCounts(
+      excludeHiddenDuplicates: snap.autoFilterDuplicates,
+    );
+    return {
+      'currentTrack': currentJson,
+      'requestedBy': snap.currentRequestedBy,
+      'isPlaying': snap.isPlaying,
+      'isDucked': snap.isSpeechDucked,
+      'volume': snap.volume,
+      'maxVolumeCeiling': snap.maxVolumeCeiling,
+      'autoDjEnabled': snap.autoDjEnabled,
+      'autoDjPreferredGenre': snap.autoDjPreferredGenre,
+      'guestUploadsEnabled': snap.guestUploadsEnabled,
+      'connectedGuests': connectedGuestCount,
+      'announcement': snap.activeStageAnnouncement,
+      'announcementExpiresAtMs': snap.stageAnnouncementExpiresAtMs,
+      'queue': [
+        for (var i = 0; i < snap.queue.length; i++)
+          {
+            ...snap.queue[i].toJson(),
+            'isLockedNext': i == 0 && !snap.queue[i].isAutoDj,
+          },
+      ],
+      'genres': genres
+          .take(80)
+          .map((g) => {'genre': g.genre, 'count': g.count})
+          .toList(),
+    };
+  }
+
   String _buildStageStateJson() {
     final snap = orchestrator.snapshot;
     final currentJson = snap.currentTrack?.toJson();
@@ -497,6 +731,8 @@ class LanServer {
       'blendProgress': orchestrator.blendProgressNotifier.value,
       'lyrics': stageLyrics?.lines.map((l) => l.toJson()).toList() ?? [],
       'plainLyrics': stageLyrics?.plainText ?? '',
+      'announcement': snap.activeStageAnnouncement,
+      'announcementExpiresAtMs': snap.stageAnnouncementExpiresAtMs,
     });
   }
 
@@ -560,7 +796,7 @@ class LanServer {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers':
-        'Origin, Content-Type, X-File-Name, X-Guest-Id, X-Guest-Name',
+        'Origin, Content-Type, Authorization, X-File-Name, X-Guest-Id, X-Guest-Name',
   };
 
   static Response _jsonOk(Map<String, Object?> data) => Response.ok(

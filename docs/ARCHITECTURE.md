@@ -1,8 +1,9 @@
 # Guido's Jukebox — Architecture & Technical Specification
 
-> **Document Status:** Living Architecture Specification (v1.0 — Design Baseline)  
+> **Document Status:** Living Architecture Specification (v1.1 — Party-Ready Roadmap Baseline)  
 > **Target Platforms:** Windows, macOS, Android Tablets (Host or Remote) + Browser Clients (Guest Phones & TV Stage)  
-> **Interactive Companion:** [docs/architecture-visualizer.html](./architecture-visualizer.html) (open locally in any browser for interactive topology, blendover DSP, fair-queue, and ADR exploration)
+> **Interactive Companion:** [docs/architecture-visualizer.html](./architecture-visualizer.html) (open locally in any browser for interactive topology, blendover DSP, fair-queue, and ADR exploration)  
+> **Party Roadmap:** [docs/PARTY_ROADMAP.md](./PARTY_ROADMAP.md) (4-phase plan for house & birthday parties)
 
 ---
 
@@ -41,6 +42,10 @@
 | **ADR-010** | Persistence & Discovery | Local **SQLite (`Drift` + `FTS5`)** + **mDNS (`bonsoir`)** + LAN **QR Code** | Accepted |
 | **ADR-011** | Architecture Docs | Living `docs/ARCHITECTURE.md` (ADRs + Mermaid) + `docs/architecture-visualizer.html` | Accepted |
 | **ADR-012** | Brand & Theme System | Precision turntable SVG icons + 6 industrial dark/bright color schemes (`theme-tokens.json`) | Accepted |
+| **ADR-013** | Host Remote & Announcements | PIN-protected `/host` mobile console, smooth Speech Ducking & live TV `/stage` banner announcements | Accepted |
+| **ADR-014** | Party Uptime Safeguards | OS WakeLock, SQLite queue persistence, live audio output switching, volume ceiling & Wi-Fi Join QR | Accepted |
+| **ADR-015** | Curation & Crowd Moderation | Auto-DJ Mood profiles, Do-Not-Play exclusions, duration/queue caps, Vote-to-Skip & upload approval | Accepted |
+| **ADR-016** | Wish List & Karaoke DSP | Hybrid `yt-dlp` + `ffmpeg` session fetch + per-track LUFS + lightweight L−R vocal reduction | Accepted |
 
 ### Detailed ADR Records
 
@@ -118,6 +123,26 @@
 - **Context:** The application needs a modern, native industrial aesthetic across Windows, macOS, and Android tablets that remains readable in both dark living-room parties and bright daylight environments—without falling into generic neon AI clichés.
 - **Decision:** Adopt a precision turntable SVG icon suite (`assets/branding/app-icon-dark.svg`, `app-icon-light.svg`, `app-icon-mono.svg`) paired with 6 curated, high-contrast color schemes (3 Dark: `Obsidian Studio`, `Midnight Vinyl`, `Nordic Slate`; 3 Bright: `Dieter Ceramic`, `Sunlit Linen`, `Alabaster Cobalt`) defined in `assets/branding/theme-tokens.json` and showcased in `docs/brand-and-themes.html`. Album-art tinting is capped at `<= 14%` surface wash on Stage/Now Playing backdrops so foreground typography and controls always respect theme tokens.
 - **Rationale:** Tactile matte surfaces, `1px` structural borders, and single-source design tokens translate directly into Flutter `ThemeData` / `ColorScheme` and web CSS variables while keeping lyrics and queue lists crisp.
+
+#### ADR-013: PIN-Protected `/host` Phone Remote, Speech Ducking & TV Announcements
+- **Context:** At 20–60 guest house parties the host mingles away from the laptop and needs instant playback, queue, and crowd-communication controls from a phone.
+- **Decision:** Serve a dedicated mobile-first `/host` web console backed by `/api/host/*` bearer-token auth (random 32-byte tokens issued via Host PIN and invalidated immediately when the PIN changes or clears). Expose Play/Pause, Blend Skip, smooth 15% Speech Ducking, Volume + Max Ceiling, Queue Reorder/Remove, Auto-DJ quick toggles, and live TV `/stage` announcement banners (with optional auto-ducking).
+- **Rationale:** Keeps guest `/` UI uncluttered while letting the host moderate reliably from any phone browser with zero extra app installs.
+
+#### ADR-014: Party Uptime Safeguards
+- **Context:** Six-hour party runs fail if Windows sleeps, the app closes mid-song, a USB DAC disconnects, a speaker gets clipped, or guests struggle to join Wi-Fi.
+- **Decision:** Enable native Windows keep-awake (`SetThreadExecutionState`) while playing, prompt before closing mid-song, persist `session_queue` and active track/position in SQLite (restoring paused on boot), support live `flutter_soloud` playback device selection/reconnect, enforce a configurable master volume ceiling (`30%`–`100%`), display a standard `WIFI:` Join QR alongside the Jukebox QR + `/print-qr` poster, and probe LAN port reachability.
+- **Rationale:** Prevents the most common real-world party failures without relying on external watchdogs or manual OS tweaking.
+
+#### ADR-015: Party Curation & Crowd Moderation
+- **Context:** Large local libraries (77k+ tracks) contain tracks unsuitable for parties (holiday, spoken, 20-minute mixes), and guests need fair limits without heavy policing.
+- **Decision:** Add switchable Auto-DJ Mood profiles (multi-genre/folder/playlist), Do-Not-Play exclusions, max track duration guards, per-guest active queue caps, configurable Crowd Vote-to-Skip, guest self-removal (except locked `#1`), and a 1-tap toggle for Host Approval of guest audio/photo uploads (auto-approve by default for trusted friend groups).
+- **Rationale:** Balances spontaneous friend collaboration with consistent party pacing.
+
+#### ADR-016: Hybrid External Song Wish List & Karaoke Vocal Reduction
+- **Context:** Guests occasionally request tracks missing from local storage, while DRM streaming SDKs block dual-deck DSP crossfades, waveforms, and FFT visualizers.
+- **Decision:** Support a hybrid Wish List workflow where guests submit missing songs for host approval (or optional auto-fetch) using local `yt-dlp` + `ffmpeg` into a temporary session folder played natively through SoLoud. Complement the master compressor with per-track EBU R128 loudness normalization and a lightweight L−R phase-cancellation Karaoke toggle.
+- **Rationale:** Preserves 100% native dual-deck mixing and visualizer parity while gracefully covering rare requests and sing-alongs.
 - **Consequences:** Platform icon generators (`flutter_launcher_icons`, macOS `.icns`, Windows `.ico`, Android adaptive layers) derive from `assets/branding/app-icon-*.svg`.
 
 ---
@@ -472,18 +497,26 @@ All LAN routes are served by the embedded Dart `shelf` server on a configurable 
 | Method | Path | Access | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/` | Public (LAN) | Serves lightweight Guest Companion Web App (`<100 KB`) |
-| `GET` | `/stage` | Public (LAN) | Serves TV/Projector Fullscreen Stage View |
+| `GET` | `/stage` | Public (LAN) | Serves TV/Projector Fullscreen Stage View (incl. live announcement banner) |
+| `GET` | `/host` | Public (LAN) | Serves PIN-protected mobile Host Console |
+| `GET` | `/api/wifi-qr.svg` | Public (LAN) | Vector SVG QR for optional guest Wi-Fi auto-join (`WIFI:`) |
+| `GET` | `/api/host-qr.svg` | Public (LAN) | Vector SVG QR pointing directly to `/host` |
 | `GET` | `/api/info` | Public (LAN) | Host name, session ID, upload enabled flag, guest rules |
-| `GET` | `/api/library/search?q=&limit=&offset=` | Public (LAN) | FTS5 library search |
+| `GET` | `/api/library/genres` | Public (LAN) | Case-insensitively grouped genre counts (respects duplicate filter) |
+| `GET` | `/api/library/search?q=&genre=&limit=&offset=` | Public (LAN) | FTS5 library search with optional genre filter |
 | `GET` | `/api/artwork/:trackId` | Public (LAN) | Cached album cover image (`image/webp` or `jpeg`) |
 | `GET` | `/api/queue` | Public (LAN) | Now Playing + ordered upcoming queue + recent history |
 | `POST` | `/api/queue` | Guest Token | Enqueue a track (`{ trackId, guestName }`) |
 | `POST` | `/api/queue/:entryId/vote` | Guest Token | Toggle upvote (`+1` / `0`) |
-| `POST` | `/api/upload` | Guest Token | Multipart audio upload (validated by `UploadGuard`) |
-| `POST` | `/api/host/auth` | Host PIN | Exchange PIN for short-lived `host_bearer` token |
-| `POST` | `/api/host/playback` | Host Bearer | `play_pause`, `skip_blend`, `volume`, `preset` |
+| `POST` | `/api/upload` | Guest Token | Audio upload (validated by `UploadGuard`) |
+| `POST` | `/api/host/auth` | Host PIN | Exchange PIN for random bearer token (invalidated on PIN change) |
+| `GET` | `/api/host/state` | Host Bearer | Full host playback, queue, volume ceiling, announcement & settings snapshot |
+| `POST` | `/api/host/playback` | Host Bearer | `play_pause`, `skip`, `duck`, `volume`, `max_volume` |
 | `DELETE` | `/api/host/queue/:entryId` | Host Bearer | Remove entry from queue |
-| `PATCH` | `/api/host/settings` | Host Bearer | Toggle uploads, adjust blend duration, Auto-DJ mode |
+| `POST` | `/api/host/queue/:entryId/move` | Host Bearer | Reorder entry (`up`, `down`, `top`) |
+| `POST` | `/api/host/settings` | Host Bearer | Toggle Auto-DJ, uploads, and preferred Auto-DJ genre |
+| `POST` | `/api/host/announce` | Host Bearer | Show live banner announcement on `/stage` (optional auto-duck) |
+| `DELETE` | `/api/host/announce` | Host Bearer | Clear active `/stage` announcement immediately |
 
 ### WebSocket Channels
 - **`/ws/guest`:** Emits `state_sync`, `queue_updated`, `track_changed`, `transition_started`, and `upload_indexed`.

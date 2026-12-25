@@ -292,6 +292,57 @@ class QueueGovernanceEngine {
     return _entries.length != before;
   }
 
+  /// Restores persisted non-Auto-DJ entries while avoiding ID collisions.
+  void restoreEntries(List<QueueEntry> restored) {
+    _entries.clear();
+    var maxId = 0;
+    int? minRound;
+    for (final entry in restored) {
+      if (entry.isAutoDj) continue;
+      _entries.add(entry);
+      if (entry.id.startsWith('q_')) {
+        final parsed = int.tryParse(entry.id.substring(2));
+        if (parsed != null && parsed > maxId) {
+          maxId = parsed;
+        }
+      }
+      if (minRound == null || entry.roundIndex < minRound) {
+        minRound = entry.roundIndex;
+      }
+    }
+    if (maxId >= _idCounter) {
+      _idCounter = maxId + 1;
+    }
+    _currentRound = minRound != null && minRound > 0 ? minRound : 1;
+  }
+
+  /// Explicitly reorders a queued entry (`up`, `down`, or `top`) for Host controls.
+  bool moveEntry(String entryId, {required String direction}) {
+    final idx = _entries.indexWhere((e) => e.id == entryId);
+    if (idx < 0) return false;
+    switch (direction) {
+      case 'up':
+        if (idx == 0) return false;
+        final tmp = _entries[idx - 1];
+        _entries[idx - 1] = _entries[idx];
+        _entries[idx] = tmp;
+        return true;
+      case 'down':
+        if (idx >= _entries.length - 1) return false;
+        final tmp = _entries[idx + 1];
+        _entries[idx + 1] = _entries[idx];
+        _entries[idx] = tmp;
+        return true;
+      case 'top':
+        if (idx == 0) return false;
+        final moved = _entries.removeAt(idx);
+        _entries.insert(0, moved);
+        return true;
+      default:
+        return false;
+    }
+  }
+
   /// Inserts [track] as slot #1 (next song to play) while keeping all other queued
   /// songs intact. If [track] is already queued, moves the existing entry to slot #1
   /// without creating a duplicate.

@@ -224,6 +224,18 @@ bool FlutterWindow::OnCreate() {
             }
           }
           result->Success(flutter::EncodableValue(usage));
+        } else if (method == "setKeepAwake") {
+          bool enabled = false;
+          const auto* args = call.arguments();
+          if (args != nullptr && std::holds_alternative<bool>(*args)) {
+            enabled = std::get<bool>(*args);
+          }
+          const EXECUTION_STATE flags =
+              enabled ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED |
+                         ES_DISPLAY_REQUIRED)
+                      : ES_CONTINUOUS;
+          const EXECUTION_STATE prev = SetThreadExecutionState(flags);
+          result->Success(flutter::EncodableValue(prev != 0));
         } else {
           result->NotImplemented();
         }
@@ -244,6 +256,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  SetThreadExecutionState(ES_CONTINUOUS);
   window_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

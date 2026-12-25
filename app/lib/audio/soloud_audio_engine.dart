@@ -7,6 +7,19 @@ import 'package:flutter_soloud/flutter_soloud.dart';
 import '../core/models/playback_state.dart';
 import 'spectrum_mapper.dart';
 
+/// Metadata for a selectable OS playback output device.
+class AudioOutputDevice {
+  const AudioOutputDevice({
+    required this.id,
+    required this.name,
+    required this.isDefault,
+  });
+
+  final int id;
+  final String name;
+  final bool isDefault;
+}
+
 /// Real-time audio analysis frame fed to 60fps local visualizers and `/ws/stage`.
 class AudioFrame {
   const AudioFrame({
@@ -241,6 +254,68 @@ class SoLoudAudioEngine {
   void setMasterVolume(double volume) {
     if (!_initialized) return;
     _soloud.setGlobalVolume(volume.clamp(0.0, 1.0));
+  }
+
+  /// Lists available OS playback output devices (safe before init or in tests).
+  List<AudioOutputDevice> listPlaybackDevices() {
+    try {
+      final devices = _soloud.listPlaybackDevices();
+      return devices
+          .map(
+            (d) => AudioOutputDevice(
+              id: d.id,
+              name: d.name,
+              isDefault: d.isDefault,
+            ),
+          )
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Switches output device live while keeping loaded voices/decks intact.
+  /// Pass null for both arguments to switch back to the system default device.
+  Future<bool> switchPlaybackDevice({int? deviceId, String? deviceName}) async {
+    if (!_initialized) return false;
+    try {
+      PlaybackDevice? target;
+      final wantName = deviceName?.trim().toLowerCase() ?? '';
+      if (deviceId != null || wantName.isNotEmpty) {
+        final available = _soloud.listPlaybackDevices();
+        for (final d in available) {
+          if (deviceId != null && d.id == deviceId) {
+            target = d;
+            break;
+          }
+          if (wantName.isNotEmpty && d.name.trim().toLowerCase() == wantName) {
+            target = d;
+            break;
+          }
+        }
+        if (target == null) {
+          return false;
+        }
+      }
+      await _soloud.changeDevice(newDevice: target);
+      _configureVisualization(true);
+      if (_loudnessEnhancerEnabled) {
+        await _applyLoudnessEnhancer();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Re-opens the preferred playback device, falling back to system default.
+  Future<bool> reconnectAudioDevice({String? preferredDeviceName}) async {
+    final trimmed = preferredDeviceName?.trim() ?? '';
+    if (trimmed.isNotEmpty) {
+      final ok = await switchPlaybackDevice(deviceName: trimmed);
+      if (ok) return true;
+    }
+    return switchPlaybackDevice();
   }
 
   void setPaused(DeckSlot slot, bool paused) {

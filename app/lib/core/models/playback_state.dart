@@ -64,6 +64,14 @@ class PlaybackSnapshot {
     this.isBlending = false,
     this.blendProgress = 0.0,
     this.volume = 0.85,
+    this.maxVolumeCeiling = 1.0,
+    this.isSpeechDucked = false,
+    this.preferredAudioDeviceName,
+    this.wifiSsid = '',
+    this.wifiPassword = '',
+    this.wifiSecurity = 'WPA',
+    this.activeStageAnnouncement,
+    this.stageAnnouncementExpiresAtMs,
     this.blendDurationSec = 8.0,
     this.beatDetectionEnabled = true,
     this.silenceCutEnabled = true,
@@ -114,6 +122,14 @@ class PlaybackSnapshot {
   final bool isBlending;
   final double blendProgress;
   final double volume;
+  final double maxVolumeCeiling;
+  final bool isSpeechDucked;
+  final String? preferredAudioDeviceName;
+  final String wifiSsid;
+  final String wifiPassword;
+  final String wifiSecurity;
+  final String? activeStageAnnouncement;
+  final int? stageAnnouncementExpiresAtMs;
   final double blendDurationSec;
   final bool beatDetectionEnabled;
   final bool silenceCutEnabled;
@@ -170,6 +186,16 @@ class PlaybackSnapshot {
     bool? isBlending,
     double? blendProgress,
     double? volume,
+    double? maxVolumeCeiling,
+    bool? isSpeechDucked,
+    String? preferredAudioDeviceName,
+    bool clearPreferredAudioDeviceName = false,
+    String? wifiSsid,
+    String? wifiPassword,
+    String? wifiSecurity,
+    String? activeStageAnnouncement,
+    bool clearActiveStageAnnouncement = false,
+    int? stageAnnouncementExpiresAtMs,
     double? blendDurationSec,
     bool? beatDetectionEnabled,
     bool? silenceCutEnabled,
@@ -245,6 +271,20 @@ class PlaybackSnapshot {
       isBlending: isBlending ?? this.isBlending,
       blendProgress: blendProgress ?? this.blendProgress,
       volume: volume ?? this.volume,
+      maxVolumeCeiling: maxVolumeCeiling ?? this.maxVolumeCeiling,
+      isSpeechDucked: isSpeechDucked ?? this.isSpeechDucked,
+      preferredAudioDeviceName: clearPreferredAudioDeviceName
+          ? null
+          : (preferredAudioDeviceName ?? this.preferredAudioDeviceName),
+      wifiSsid: wifiSsid ?? this.wifiSsid,
+      wifiPassword: wifiPassword ?? this.wifiPassword,
+      wifiSecurity: wifiSecurity ?? this.wifiSecurity,
+      activeStageAnnouncement: clearActiveStageAnnouncement
+          ? null
+          : (activeStageAnnouncement ?? this.activeStageAnnouncement),
+      stageAnnouncementExpiresAtMs: clearActiveStageAnnouncement
+          ? null
+          : (stageAnnouncementExpiresAtMs ?? this.stageAnnouncementExpiresAtMs),
       blendDurationSec: blendDurationSec ?? this.blendDurationSec,
       beatDetectionEnabled: beatDetectionEnabled ?? this.beatDetectionEnabled,
       silenceCutEnabled: silenceCutEnabled ?? this.silenceCutEnabled,

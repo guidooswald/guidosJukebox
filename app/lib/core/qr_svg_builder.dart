@@ -41,18 +41,70 @@ String buildQrSvg(
       '</svg>';
 }
 
-/// Builds a high-contrast print-ready HTML card with the QR code and LAN URLs.
+String _escapeWifiField(String value) => value
+    .replaceAll(r'\', r'\\')
+    .replaceAll(';', r'\;')
+    .replaceAll(',', r'\,')
+    .replaceAll(':', r'\:');
+
+/// Builds a standard ZXing/iOS/Android `WIFI:` QR payload.
+String buildWifiQrPayload({
+  required String ssid,
+  String password = '',
+  String security = 'WPA',
+}) {
+  final cleanSsid = ssid.trim();
+  final cleanSec = security.trim().toUpperCase();
+  final isOpen = cleanSec == 'NOPASS' || cleanSec == 'NONE' || password.isEmpty;
+  final authType = isOpen ? 'nopass' : (cleanSec == 'WEP' ? 'WEP' : 'WPA');
+  final escSsid = _escapeWifiField(cleanSsid);
+  final escPass = isOpen ? '' : _escapeWifiField(password);
+  return 'WIFI:T:$authType;S:$escSsid;P:$escPass;;';
+}
+
+/// Builds a high-contrast print-ready HTML card with the QR code(s) and LAN URLs.
 String buildPrintableQrHtml({
   required String lanUrl,
   required String stageUrl,
   required bool uploadsEnabled,
+  String? wifiSsid,
+  String wifiPassword = '',
+  String wifiSecurity = 'WPA',
 }) {
   final svg = buildQrSvg(lanUrl, quietZone: 3);
   final safeLan = _escapeHtml(lanUrl);
   final safeStage = _escapeHtml(stageUrl);
+  final trimmedWifi = wifiSsid?.trim() ?? '';
+  final hasWifi = trimmedWifi.isNotEmpty;
+  final wifiSvg = hasWifi
+      ? buildQrSvg(
+          buildWifiQrPayload(
+            ssid: trimmedWifi,
+            password: wifiPassword,
+            security: wifiSecurity,
+          ),
+          quietZone: 3,
+        )
+      : '';
+  final safeWifiSsid = _escapeHtml(trimmedWifi);
   final capabilities = uploadsEnabled
       ? 'search the library, queue tracks, vote, or upload music'
       : 'search the library, queue tracks, and vote';
+
+  final qrSectionHtml = hasWifi
+      ? '''<div class="qr-steps">
+      <div class="qr-step">
+        <div class="step-label">Step 1 &bull; Join Wi-Fi</div>
+        <div class="qr-box qr-box-sm">$wifiSvg</div>
+        <div class="step-meta">Network: <strong>$safeWifiSsid</strong></div>
+      </div>
+      <div class="qr-step">
+        <div class="step-label">Step 2 &bull; Open Jukebox</div>
+        <div class="qr-box qr-box-sm">$svg</div>
+        <div class="step-meta">Scan to request songs</div>
+      </div>
+    </div>'''
+      : '<div class="qr-box">$svg</div>';
 
   return '''<!DOCTYPE html>
 <html lang="en">
@@ -132,6 +184,39 @@ String buildPrintableQrHtml({
       height: 100%;
       display: block;
     }
+    .qr-steps {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+      margin: 0 auto 24px;
+    }
+    .qr-step {
+      border: 1px solid #D0D5DC;
+      border-radius: 14px;
+      padding: 16px 12px;
+      background: #F8F9FA;
+    }
+    .step-label {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #D94E1F;
+      margin-bottom: 10px;
+    }
+    .qr-box-sm {
+      width: 210px;
+      height: 210px;
+      max-width: 100%;
+      margin: 0 auto 10px;
+      padding: 10px;
+    }
+    .step-meta {
+      font-size: 13px;
+      color: #3A4048;
+      word-break: break-word;
+    }
     .url-card {
       text-align: left;
       border: 1px solid #D0D5DC;
@@ -180,7 +265,7 @@ String buildPrintableQrHtml({
     <p class="sub">
       Scan the QR code with your phone camera to $capabilities live.
     </p>
-    <div class="qr-box">$svg</div>
+    $qrSectionHtml
     <div class="url-card">
       <div class="url-label">Guest Remote URL</div>
       <div class="url-value">$safeLan</div>
