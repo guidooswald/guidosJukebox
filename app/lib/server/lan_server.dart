@@ -466,6 +466,9 @@ class LanServer {
           case 'play_pause':
             orchestrator.togglePlayPause();
             break;
+          case 'back':
+            await orchestrator.blendPrevious();
+            break;
           case 'skip':
             await orchestrator.blendNext(manualSkip: true);
             break;
@@ -580,6 +583,18 @@ class LanServer {
         return _jsonOk(_buildHostStateMap());
       }
 
+      if (req.method == 'POST' && path == 'api/host/wishlist/search') {
+        final body =
+            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final query = (body['query'] as String?)?.trim() ?? '';
+        final res = await orchestrator.searchWishListCandidates(query: query);
+        return _jsonOk({
+          'ok': res.error == null || res.candidates.isNotEmpty,
+          'error': res.error,
+          'candidates': res.candidates.map((c) => c.toJson()).toList(),
+        });
+      }
+
       if (req.method == 'POST' &&
           path.startsWith('api/host/wishlist/') &&
           path.endsWith('/fetch')) {
@@ -587,7 +602,22 @@ class LanServer {
         if (parts.length == 5) {
           final id = int.tryParse(parts[3]);
           if (id == null) return _jsonError(400, 'Invalid wish list id');
-          final res = await orchestrator.approveAndFetchWishListItem(id);
+          final rawBody = await req.readAsString();
+          String? overrideQuery;
+          String? selectedUrl;
+          String? selectedTitle;
+          if (rawBody.trim().isNotEmpty) {
+            final body = jsonDecode(rawBody) as Map<String, dynamic>;
+            overrideQuery = body['query'] as String?;
+            selectedUrl = body['url'] as String?;
+            selectedTitle = body['title'] as String?;
+          }
+          final res = await orchestrator.approveAndFetchWishListItem(
+            id,
+            overrideQuery: overrideQuery,
+            selectedUrl: selectedUrl,
+            selectedTitle: selectedTitle,
+          );
           return _jsonOk({
             'ok': res.ok,
             'error': res.error,
@@ -874,6 +904,7 @@ class LanServer {
       'currentTrack': currentJson,
       'requestedBy': snap.currentRequestedBy,
       'isPlaying': snap.isPlaying,
+      'canSkipBack': snap.canSkipBack,
       'isDucked': snap.isSpeechDucked,
       'volume': snap.volume,
       'maxVolumeCeiling': snap.maxVolumeCeiling,

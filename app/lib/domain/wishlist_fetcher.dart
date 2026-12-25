@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -6,6 +7,31 @@ typedef WishListProcessRunner = Future<ProcessResult> Function(
   String executable,
   List<String> arguments,
 );
+
+/// Search candidate returned by `yt-dlp` so the host can pick the right track.
+class WishListCandidate {
+  const WishListCandidate({
+    required this.id,
+    required this.title,
+    required this.channel,
+    required this.durationSec,
+    required this.url,
+  });
+
+  final String id;
+  final String title;
+  final String channel;
+  final int durationSec;
+  final String url;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'title': title,
+        'channel': channel,
+        'durationSec': durationSec,
+        'url': url,
+      };
+}
 
 /// Result of attempting to fetch a missing Wish List song via `yt-dlp`.
 class WishListFetchResult {
@@ -49,7 +75,7 @@ class WishListFetcher {
       }
     } catch (_) {}
 
-    if (Platform.isWindows) {
+    if (Platform.isWindows && processRunner == null) {
       final localAppData = Platform.environment['LOCALAPPDATA'] ?? '';
       final userProfile = Platform.environment['USERPROFILE'] ?? '';
       final candidates = [
@@ -65,7 +91,108 @@ class WishListFetcher {
     return null;
   }
 
-  /// Downloads audio matching [query] (or URL) as MP3 into [outputDirectory].
+  /// Searches YouTube via `yt-dlp --dump-json --flat-playlist` so the host can choose the right song.
+  Future<({List<WishListCandidate> candidates, String? error})> searchCandidates({
+    required String query,
+    int limit = 8,
+    int maxDurationSec = 0,
+    String? ytDlpPath,
+  }) async {
+    final cleanQuery = query.trim();
+    if (cleanQuery.isEmpty) {
+      return (candidates: const <WishListCandidate>[], error: 'Enter a search query first.');
+    }
+    final exe = await findYtDlpExecutable(configuredPath: ytDlpPath);
+    if (exe == null) {
+      return (
+        candidates: const <WishListCandidate>[],
+        error:
+            'yt-dlp is not installed on this PC. Install via "winget install yt-dlp.yt-dlp" or set the yt-dlp path in Settings.',
+      );
+    }
+
+    final isUrl =
+        cleanQuery.startsWith('http://') || cleanQuery.startsWith('https://');
+    final target = isUrl ? cleanQuery : 'ytsearch$limit:$cleanQuery';
+    final args = [
+      '--no-playlist',
+      '--no-warnings',
+      '--dump-json',
+      if (!isUrl) '--flat-playlist',
+      target,
+    ];
+
+    try {
+      final runner = processRunner ?? Process.run;
+      final res = await runner(exe, args).timeout(const Duration(seconds: 30));
+      if (res.exitCode != 0) {
+        final stderrText = (res.stderr?.toString() ?? '').trim();
+        final shortErr =
+            stderrText.length > 200 ? '${stderrText.substring(0, 200)}...' : stderrText;
+        return (
+          candidates: const <WishListCandidate>[],
+          error: shortErr.isNotEmpty
+              ? 'yt-dlp search failed: $shortErr'
+              : 'yt-dlp search exited with code ${res.exitCode}.',
+        );
+      }
+
+      final out = (res.stdout?.toString() ?? '').trim();
+      final results = <WishListCandidate>[];
+      for (final rawLine in out.split(RegExp(r'\r?\n'))) {
+        final line = rawLine.trim();
+        if (line.isEmpty || !line.startsWith('{')) continue;
+        try {
+          final json = jsonDecode(line) as Map<String, dynamic>;
+          final id = (json['id'] as String?)?.trim() ?? '';
+          final title = (json['title'] as String?)?.trim() ?? '';
+          if (title.isEmpty) continue;
+          final durRaw = json['duration'];
+          final durSec = durRaw is num ? durRaw.round() : 0;
+          if (maxDurationSec > 0 && durSec > maxDurationSec) {
+            continue;
+          }
+          final channel = (json['channel'] as String?)?.trim() ??
+              (json['uploader'] as String?)?.trim() ??
+              '';
+          final rawUrl = (json['webpage_url'] as String?)?.trim() ??
+              (json['url'] as String?)?.trim() ??
+              '';
+          final url = rawUrl.startsWith('http')
+              ? rawUrl
+              : (id.isNotEmpty
+                  ? 'https://www.youtube.com/watch?v=$id'
+                  : '');
+          if (url.isEmpty) continue;
+          results.add(
+            WishListCandidate(
+              id: id.isNotEmpty ? id : url,
+              title: title,
+              channel: channel,
+              durationSec: durSec,
+              url: url,
+            ),
+          );
+        } catch (_) {}
+      }
+      if (results.isEmpty) {
+        return (
+          candidates: const <WishListCandidate>[],
+          error: maxDurationSec > 0
+              ? 'No matching songs found under ${(maxDurationSec / 60).round()}m. Try editing the search query.'
+              : 'No matching results found. Try editing the search query.',
+        );
+      }
+      return (candidates: results, error: null);
+    } catch (e) {
+      return (
+        candidates: const <WishListCandidate>[],
+        error: 'yt-dlp search error: $e',
+      );
+    }
+  }
+
+  /// Downloads audio matching [query] (or exact URL) as MP3 into [outputDirectory].
   Future<WishListFetchResult> fetchAudio({
     required String query,
     int maxDurationSec = 0,

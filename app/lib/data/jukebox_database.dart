@@ -2041,6 +2041,15 @@ class JukeboxDatabase {
     ''', [status.name, errorMessage, resolvedTrackId, id]);
   }
 
+  void updateWishListQuery(int id, String query) {
+    final clean = query.trim();
+    if (clean.isEmpty) return;
+    _db.execute(
+      'UPDATE song_wishlist SET query = ? WHERE id = ?;',
+      [clean, id],
+    );
+  }
+
   void deleteWishListItem(int id) {
     _db.execute('DELETE FROM song_wishlist WHERE id = ?;', [id]);
   }

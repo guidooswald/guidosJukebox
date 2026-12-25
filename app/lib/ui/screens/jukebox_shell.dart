@@ -1447,6 +1447,25 @@ class _JukeboxShellState extends State<JukeboxShell> {
           const SizedBox(height: 10),
           Row(
             children: [
+              Tooltip(
+                message: snap.canSkipBack
+                    ? 'Crossfade back to previous song (keeps queue intact)'
+                    : 'No previous song to go back to yet',
+                child: SizedBox(
+                  width: 38,
+                  height: 36,
+                  child: OutlinedButton(
+                    onPressed: (snap.canHostControl && snap.canSkipBack)
+                        ? widget.orchestrator.blendPrevious
+                        : null,
+                    style: OutlinedButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                    ),
+                    child: const Icon(Icons.skip_previous, size: 19),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               FilledButton.icon(
                 onPressed: widget.orchestrator.togglePlayPause,
                 icon: Icon(snap.isPlaying ? Icons.pause : Icons.play_arrow),
@@ -1466,7 +1485,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
                     ? 'Processing Karaoke audio...'
                     : (snap.karaokeEnabled
                         ? 'Disable Karaoke vocal reduction'
-                        : 'Karaoke Mode — reduce lead vocals while preserving bass'),
+                        : 'Karaoke Mode — reduce center vocals (200 Hz–4 kHz) while keeping bass and highs intact'),
                 child: snap.karaokeEnabled
                     ? FilledButton.tonalIcon(
                         onPressed: (snap.canHostControl && !snap.karaokeProcessing)

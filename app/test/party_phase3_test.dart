@@ -142,7 +142,7 @@ void main() {
       expect(db.listWishList(), isEmpty);
     });
 
-    test('WishListFetcher builds yt-dlp args and handles missing executable',
+    test('WishListFetcher searches candidates, builds yt-dlp args, and handles missing executable',
         () async {
       final missingFetcher = WishListFetcher(
         outputDirectory: Directory(p.join(tempDir.path, 'wish_missing')),
@@ -151,6 +151,29 @@ void main() {
       final missingRes = await missingFetcher.fetchAudio(query: 'Some Song');
       expect(missingRes.file, isNull);
       expect(missingRes.error, contains('yt-dlp is not installed'));
+
+      final searchFetcher = WishListFetcher(
+        outputDirectory: Directory(p.join(tempDir.path, 'wish_search')),
+        processRunner: (exe, args) async {
+          expect(args, contains('--dump-json'));
+          return ProcessResult(
+            1,
+            0,
+            '{"id":"abc","title":"Real Song","channel":"ArtistVEVO","duration":210,"webpage_url":"https://www.youtube.com/watch?v=abc"}\n'
+            '{"id":"xyz","title":"Too Long Mix","channel":"Mixes","duration":900,"webpage_url":"https://www.youtube.com/watch?v=xyz"}\n',
+            '',
+          );
+        },
+      );
+      final sRes = await searchFetcher.searchCandidates(
+        query: 'Artist Real Song',
+        maxDurationSec: 480,
+        ytDlpPath: 'yt-dlp',
+      );
+      expect(sRes.candidates.length, 1);
+      expect(sRes.candidates.first.title, 'Real Song');
+      expect(sRes.candidates.first.channel, 'ArtistVEVO');
+      expect(sRes.candidates.first.url, 'https://www.youtube.com/watch?v=abc');
 
       List<String>? capturedArgs;
       final outDir = Directory(p.join(tempDir.path, 'wish_ok'))..createSync();
@@ -166,16 +189,16 @@ void main() {
         },
       );
       final res = await fetcher.fetchAudio(
-        query: 'Kraftwerk Autobahn',
+        query: 'https://www.youtube.com/watch?v=abc',
         maxDurationSec: 480,
         ytDlpPath: 'yt-dlp',
       );
       expect(res.file, isNotNull);
-      expect(capturedArgs, contains('ytsearch1:Kraftwerk Autobahn'));
+      expect(capturedArgs, contains('https://www.youtube.com/watch?v=abc'));
       expect(capturedArgs, contains('duration <= 480'));
     });
 
-    test('KaraokeProcessor runs bass-preserving L-R filter, caches, and prunes',
+    test('KaraokeProcessor runs 3-band Linkwitz-Riley filter preserving bass and highs, caches, and prunes',
         () async {
       final cacheDir = Directory(p.join(tempDir.path, 'karaoke'));
       var calls = 0;
@@ -206,8 +229,9 @@ void main() {
 
       final path1 = await proc.getOrCreateKaraokeFile(trk('k1'));
       expect(path1, isNotNull);
-      expect(capturedFilter, contains('lowpass=f=180'));
-      expect(capturedFilter, contains('0.85*c0-0.85*c1'));
+      expect(path1, endsWith('_v2.wav'));
+      expect(capturedFilter, contains('acrossover=split=200 4000'));
+      expect(capturedFilter, contains('stereotools=mlev=0.015625'));
       expect(calls, 1);
 
       // Cached hit skips ffmpeg
@@ -233,6 +257,8 @@ void main() {
       expect(EmbeddedWebPages.hostHtml, contains('Until cleared'));
       expect(EmbeddedWebPages.hostHtml, contains('id="karaokeBtn"'));
       expect(EmbeddedWebPages.hostHtml, contains('id="wishListCard"'));
+      expect(EmbeddedWebPages.hostHtml, contains('id="backBtn"'));
+      expect(EmbeddedWebPages.hostHtml, contains('/api/host/wishlist/search'));
       expect(EmbeddedWebPages.guestHtml, contains('/api/wishlist'));
     });
   });

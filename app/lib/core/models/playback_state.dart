@@ -63,6 +63,7 @@ class PlaybackSnapshot {
     this.durationMs = 0,
     this.isPlaying = false,
     this.isBlending = false,
+    this.canSkipBack = false,
     this.blendProgress = 0.0,
     this.volume = 0.85,
     this.maxVolumeCeiling = 1.0,
@@ -138,6 +139,7 @@ class PlaybackSnapshot {
   final int durationMs;
   final bool isPlaying;
   final bool isBlending;
+  final bool canSkipBack;
   final double blendProgress;
   final double volume;
   final double maxVolumeCeiling;
@@ -219,6 +221,7 @@ class PlaybackSnapshot {
     int? durationMs,
     bool? isPlaying,
     bool? isBlending,
+    bool? canSkipBack,
     double? blendProgress,
     double? volume,
     double? maxVolumeCeiling,
@@ -323,6 +326,7 @@ class PlaybackSnapshot {
       durationMs: durationMs ?? this.durationMs,
       isPlaying: isPlaying ?? this.isPlaying,
       isBlending: isBlending ?? this.isBlending,
+      canSkipBack: canSkipBack ?? this.canSkipBack,
       blendProgress: blendProgress ?? this.blendProgress,
       volume: volume ?? this.volume,
       maxVolumeCeiling: maxVolumeCeiling ?? this.maxVolumeCeiling,

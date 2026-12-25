@@ -1754,9 +1754,12 @@ class EmbeddedWebPages {
           <div class="np-title" id="npTitle">Nothing playing</div>
           <div class="np-sub" id="npSub">Ready to start</div>
         </div>
-        <div class="ctrl-grid" style="grid-template-columns:repeat(2,1fr);">
+        <div class="ctrl-grid" style="grid-template-columns:auto 1fr 1fr;">
+          <button class="btn" id="backBtn" type="button" title="Crossfade back to previous song (keeps queue intact)" disabled>&laquo; Back</button>
           <button class="btn primary" id="playPauseBtn" type="button">Play</button>
-          <button class="btn" id="skipBtn" type="button">Blend Skip</button>
+          <button class="btn" id="skipBtn" type="button">Blend Next</button>
+        </div>
+        <div class="ctrl-grid" style="grid-template-columns:1fr 1fr;">
           <button class="btn" id="duckBtn" type="button">Duck 15%</button>
           <button class="btn" id="karaokeBtn" type="button">Karaoke</button>
         </div>
@@ -1963,6 +1966,7 @@ class EmbeddedWebPages {
       const playBtn = document.getElementById('playPauseBtn');
       playBtn.textContent = s.isPlaying ? 'Pause' : 'Play';
       playBtn.classList.toggle('primary', !s.isPlaying);
+      document.getElementById('backBtn').disabled = !s.canSkipBack;
 
       const duckBtn = document.getElementById('duckBtn');
       duckBtn.textContent = s.isDucked ? 'Ducked (On)' : 'Duck 15%';
@@ -1996,19 +2000,29 @@ class EmbeddedWebPages {
       const activeWishes = (s.wishList || []).filter(w => w.status === 'pending' || w.status === 'fetching' || w.status === 'failed');
       if (activeWishes.length > 0) {
         wishCard.classList.remove('hidden');
-        wishBody.innerHTML = activeWishes.map(w => `
-          <div class="q-row">
-            <div class="q-info">
-              <div class="q-title">${esc(w.query)}</div>
-              <div class="q-sub">${esc(w.guestName)} • ${esc(w.status.toUpperCase())}${w.errorMessage ? ' • ' + esc(w.errorMessage) : ''}</div>
+        const sig = activeWishes.map(w => `${w.id}:${w.status}:${w.errorMessage || ''}:${w.query}`).join('|');
+        const hasFocusedInput = wishBody.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+        if (sig !== window._lastWishSig && !hasFocusedInput) {
+          window._lastWishSig = sig;
+          wishBody.innerHTML = activeWishes.map(w => `
+            <div class="q-row" style="flex-direction:column;align-items:stretch;gap:6px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div class="q-sub" style="margin:0;">${esc(w.guestName)} • ${esc(w.status.toUpperCase())}${w.errorMessage ? ' • <span style="color:var(--danger);">' + esc(w.errorMessage) + '</span>' : ''}</div>
+                <button type="button" class="btn sm danger" data-wact="del" data-wid="${w.id}">&times;</button>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="text" class="input" data-wq="${w.id}" value="${esc(window._wishDrafts[w.id] ?? w.query)}" style="padding:7px 9px;font-size:12.5px;flex:1;" placeholder="Edit search query..." />
+                <button type="button" class="btn sm primary" data-wact="search" data-wid="${w.id}" ${w.status === 'fetching' ? 'disabled' : ''}>Search</button>
+              </div>
+              <div id="wishRes_${w.id}" class="q-list" style="gap:4px;"></div>
             </div>
-            <div class="q-actions">
-              <button type="button" class="btn sm primary" data-wact="fetch" data-wid="${w.id}" ${w.status === 'fetching' ? 'disabled' : ''}>${w.status === 'fetching' ? 'Fetching...' : 'Fetch'}</button>
-              <button type="button" class="btn sm danger" data-wact="del" data-wid="${w.id}">&times;</button>
-            </div>
-          </div>
-        `).join('');
+          `).join('');
+          for (const w of activeWishes) {
+            renderWishCandidates(w.id);
+          }
+        }
       } else {
+        window._lastWishSig = '';
         wishCard.classList.add('hidden');
       }
       document.getElementById('maxDurSelect').value = String(s.maxTrackDurationMinutes ?? 8);
@@ -2138,6 +2152,7 @@ class EmbeddedWebPages {
       if (res.ok) renderState(await res.json());
     }
 
+    document.getElementById('backBtn').onclick = () => sendPlayback({ action: 'back' }).catch(() => {});
     document.getElementById('playPauseBtn').onclick = () => sendPlayback({ action: 'play_pause' }).catch(() => {});
     document.getElementById('skipBtn').onclick = () => sendPlayback({ action: 'skip' }).catch(() => {});
     document.getElementById('duckBtn').onclick = () => sendPlayback({ action: 'duck' }).catch(() => {});
@@ -2223,20 +2238,81 @@ class EmbeddedWebPages {
     document.getElementById('wishlistChk').onchange = (ev) => saveQuickSettings({ wishlistEnabled: ev.target.checked }).catch(() => {});
     document.getElementById('wishlistAutoChk').onchange = (ev) => saveQuickSettings({ wishlistAutoFetch: ev.target.checked }).catch(() => {});
 
+    window._wishDrafts = {};
+    window._wishCandidates = {};
+    function fmtDurSec(sec) {
+      if (!sec || sec <= 0) return '?:??';
+      return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    }
+    function renderWishCandidates(wid) {
+      const box = document.getElementById('wishRes_' + wid);
+      if (!box) return;
+      const list = window._wishCandidates[wid] || [];
+      if (list.length === 0) { box.innerHTML = ''; return; }
+      box.innerHTML = list.map((c, idx) => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:7px;background:var(--surface);border:1px solid var(--border);">
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.title)}</div>
+            <div style="font-size:10.5px;color:var(--muted);">${esc(c.channel || '')} • ${fmtDurSec(c.durationSec)}</div>
+          </div>
+          <button type="button" class="btn sm primary" data-wact="pick" data-wid="${wid}" data-cidx="${idx}">Pick</button>
+        </div>
+      `).join('');
+    }
+    document.getElementById('wishListBody').addEventListener('input', (ev) => {
+      const inp = ev.target.closest('input[data-wq]');
+      if (inp) window._wishDrafts[inp.dataset.wq] = inp.value;
+    });
     document.getElementById('wishListBody').addEventListener('click', async (ev) => {
       const btn = ev.target.closest('button[data-wact]');
       if (!btn) return;
       const wid = btn.dataset.wid;
-      if (btn.dataset.wact === 'fetch') {
+      const act = btn.dataset.wact;
+      if (act === 'search') {
+        const inp = document.querySelector(`input[data-wq="${wid}"]`);
+        const query = (inp ? inp.value : (window._wishDrafts[wid] || '')).trim();
+        if (!query) return;
         btn.disabled = true;
-        btn.textContent = 'Fetching...';
-        const res = await hostFetch('/api/host/wishlist/' + encodeURIComponent(wid) + '/fetch', { method: 'POST' });
+        btn.textContent = '...';
+        const res = await hostFetch('/api/host/wishlist/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query })
+        });
+        btn.disabled = false;
+        btn.textContent = 'Search';
+        if (res.ok) {
+          const data = await res.json();
+          window._wishCandidates[wid] = data.candidates || [];
+          renderWishCandidates(wid);
+          if (data.error && (!data.candidates || data.candidates.length === 0)) {
+            showToast(data.error);
+          }
+        }
+      } else if (act === 'pick') {
+        const cidx = Number(btn.dataset.cidx);
+        const cand = (window._wishCandidates[wid] || [])[cidx];
+        if (!cand) return;
+        const inp = document.querySelector(`input[data-wq="${wid}"]`);
+        const query = (inp ? inp.value : '').trim();
+        btn.disabled = true;
+        btn.textContent = '...';
+        window._wishCandidates[wid] = [];
+        window._lastWishSig = '';
+        const res = await hostFetch('/api/host/wishlist/' + encodeURIComponent(wid) + '/fetch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, url: cand.url, title: cand.title })
+        });
         if (res.ok) {
           const data = await res.json();
           renderState(data);
           showToast(data.ok ? 'Fetched & queued!' : (data.error || 'Fetch failed'));
         }
-      } else {
+      } else if (act === 'del') {
+        delete window._wishCandidates[wid];
+        delete window._wishDrafts[wid];
+        window._lastWishSig = '';
         const res = await hostFetch('/api/host/wishlist/' + encodeURIComponent(wid), { method: 'DELETE' });
         if (res.ok) renderState(await res.json());
       }

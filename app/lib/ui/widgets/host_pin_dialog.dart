@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -44,6 +45,18 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
   String? _pinError;
   String? _audioStatus;
   List<AudioOutputDevice> _audioDevices = const [];
+
+  void _submitUnlockPin() {
+    final ok = widget.orchestrator.unlockHostPin(
+      _pinController.text.trim(),
+    );
+    if (!ok) {
+      setState(() => _pinError = 'Incorrect PIN');
+    } else {
+      _pinController.clear();
+      setState(() => _pinError = null);
+    }
+  }
 
   @override
   void initState() {
@@ -561,7 +574,10 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                         Expanded(
                           child: TextField(
                             controller: _pinController,
+                            autofocus: true,
                             obscureText: true,
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: (_) => _submitUnlockPin(),
                             decoration: InputDecoration(
                               hintText: 'Enter Host PIN',
                               errorText: _pinError,
@@ -575,17 +591,7 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                         ),
                         const SizedBox(width: 10),
                         FilledButton(
-                          onPressed: () {
-                            final ok = widget.orchestrator.unlockHostPin(
-                              _pinController.text.trim(),
-                            );
-                            if (!ok) {
-                              setState(() => _pinError = 'Incorrect PIN');
-                            } else {
-                              _pinController.clear();
-                              setState(() => _pinError = null);
-                            }
-                          },
+                          onPressed: _submitUnlockPin,
                           child: const Text('Unlock'),
                         ),
                       ],
@@ -738,10 +744,10 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text(
-                        'Karaoke Mode (Bass-Preserving Vocal Reduction)',
+                        'Karaoke Mode (Band-Limited Vocal Reduction)',
                       ),
                       subtitle: const Text(
-                        'Reduces center-panned lead vocals using L−R cancellation above 180 Hz while keeping bass punchy',
+                        'Attenuates center lead vocals (200 Hz–4 kHz) while keeping bass (<200 Hz) and highs/cymbals (>4 kHz) intact',
                       ),
                       value: snap.karaokeEnabled,
                       onChanged: snap.karaokeProcessing
@@ -996,6 +1002,50 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                               );
                             },
                             child: const Text('Save'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        children: [
+                          Text(
+                            'Install yt-dlp: ',
+                            style: TextStyle(color: p.textMuted, fontSize: 11.5),
+                          ),
+                          SelectableText(
+                            'winget install yt-dlp.yt-dlp',
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11.5,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            tooltip: 'Copy winget install command',
+                            icon: Icon(
+                              Icons.copy,
+                              size: 15,
+                              color: p.textSecondary,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              Clipboard.setData(
+                                const ClipboardData(
+                                  text: 'winget install yt-dlp.yt-dlp',
+                                ),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Copied: winget install yt-dlp.yt-dlp',
+                                  ),
+                                  duration: Duration(seconds: 2),
+                                ),
+                              );
+                            },
                           ),
                         ],
                       ),

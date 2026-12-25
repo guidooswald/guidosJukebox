@@ -9,8 +9,11 @@ typedef KaraokeProcessRunner = Future<ProcessResult> Function(
   List<String> arguments,
 );
 
-/// Bass-preserving L−R phase-cancellation vocal reducer backed by `ffmpeg`
+/// 3-band Linkwitz-Riley phase-coherent vocal reducer backed by `ffmpeg`
 /// with a bounded LRU disk cache.
+///
+/// Preserves bass (`< 200 Hz`) and high frequencies/air (`> 4000 Hz`) untouched
+/// while attenuating center-panned lead vocals in the `200 Hz – 4 kHz` band.
 class KaraokeProcessor {
   KaraokeProcessor({
     required this.cacheDirectory,
@@ -23,14 +26,13 @@ class KaraokeProcessor {
   final KaraokeProcessRunner? processRunner;
 
   static const String ffmpegFilter =
-      'asplit[lo][hi];'
-      '[lo]lowpass=f=180[bass];'
-      '[hi]highpass=f=180,pan=stereo|c0=0.85*c0-0.85*c1|c1=0.85*c1-0.85*c0[side];'
-      '[bass][side]amix=inputs=2:normalize=0';
+      'acrossover=split=200 4000:order=4th[lo][mid][hi];'
+      '[mid]stereotools=mlev=0.015625:slev=1.0[mid_vc];'
+      '[lo][mid_vc][hi]amix=inputs=3:normalize=0';
 
   String cachePathForTrack(Track track) {
     final safeId = track.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    return p.join(cacheDirectory.path, '${safeId}_${track.fileMtimeMs}.wav');
+    return p.join(cacheDirectory.path, '${safeId}_${track.fileMtimeMs}_v2.wav');
   }
 
   /// Returns a cached or freshly processed Karaoke WAV path, or `null` if ffmpeg fails.
