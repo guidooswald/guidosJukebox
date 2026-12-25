@@ -6,6 +6,7 @@ import 'package:guidos_jukebox/core/models/lyrics_data.dart';
 import 'package:guidos_jukebox/core/models/track.dart';
 import 'package:guidos_jukebox/data/jukebox_database.dart';
 import 'package:guidos_jukebox/domain/lyrics_resolver.dart';
+import 'package:guidos_jukebox/domain/track_metadata_parser.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
@@ -443,6 +444,111 @@ void main() {
         httpClient: artistClient,
       ).resolve(unrelatedTrack);
       expect(rejectRes.hasLyrics, isFalse);
+    });
+
+    test(
+        'resolve and searchOnlineCandidates recover synced lyrics for sampler artist-in-title tags',
+        () async {
+      // 1. Recognized sampler artist ("Various Artists").
+      final vaTrack = Track(
+        id: 't_va_queen',
+        filePath: p.join(tempDir.path, 'va_queen.mp3'),
+        title: '04. Queen - Bohemian Rhapsody',
+        artist: 'Various Artists',
+        album: '80s Party Sampler',
+        genre: 'Rock',
+        durationMs: 355000,
+        addedAtMs: 6,
+      );
+      db.upsertTracks([vaTrack]);
+
+      final vaClient = MockClient((req) async {
+        final params = req.url.queryParameters;
+        if (req.url.path == '/api/get' &&
+            params['artist_name'] == 'Queen' &&
+            params['track_name'] == 'Bohemian Rhapsody') {
+          return http.Response(
+            jsonEncode({
+              'trackName': 'Bohemian Rhapsody',
+              'artistName': 'Queen',
+              'duration': 355.0,
+              'syncedLyrics': '[00:01.00] Is this the real life',
+            }),
+            200,
+          );
+        }
+        return http.Response('[]', req.url.path == '/api/search' ? 200 : 404);
+      });
+
+      final vaRes = await LyricsResolver(
+        database: db,
+        httpClient: vaClient,
+      ).resolve(vaTrack);
+      expect(vaRes.isSynced, isTrue);
+      expect(vaRes.lines.first.text, 'Is this the real life');
+
+      // 2. Unrecognized sampler artist/album falls back to split (A-ha, Take On Me).
+      final unknownSampler = Track(
+        id: 't_unknown_sampler',
+        filePath: p.join(tempDir.path, 'aha_sampler.mp3'),
+        title: 'A-ha - Take On Me',
+        artist: 'Mixmaster 99',
+        album: 'Summer Special',
+        genre: 'Pop',
+        durationMs: 225000,
+        addedAtMs: 7,
+      );
+      db.upsertTracks([unknownSampler]);
+
+      final altClient = MockClient((req) async {
+        final params = req.url.queryParameters;
+        if (params['artist_name'] == 'A-ha' &&
+            params['track_name'] == 'Take On Me') {
+          final payload = {
+            'id': 77,
+            'trackName': 'Take On Me',
+            'artistName': 'a-ha',
+            'duration': 225.0,
+            'syncedLyrics': '[00:10.00] Talking away',
+          };
+          if (req.url.path == '/api/get') {
+            return http.Response(jsonEncode(payload), 200);
+          }
+          return http.Response(jsonEncode([payload]), 200);
+        }
+        return http.Response('[]', req.url.path == '/api/search' ? 200 : 404);
+      });
+
+      final altResolver = LyricsResolver(database: db, httpClient: altClient);
+      final autoAlt = await altResolver.resolve(unknownSampler);
+      expect(autoAlt.isSynced, isTrue);
+      expect(autoAlt.lines.first.text, 'Talking away');
+
+      final manualAlt = await altResolver.searchOnlineCandidates(
+        title: 'A-ha - Take On Me',
+        artist: 'Mixmaster 99',
+        album: 'Summer Special',
+      );
+      expect(manualAlt.error, isNull);
+      expect(manualAlt.candidates.single.id, 77);
+      expect(manualAlt.notice, contains('A-ha'));
+
+      // 3. Normal track with "- Part 2" keeps original artist & title.
+      final partTrack = Track(
+        id: 't_pink_floyd',
+        filePath: p.join(tempDir.path, 'brick.mp3'),
+        title: 'Another Brick in the Wall - Part 2',
+        artist: 'Pink Floyd',
+        album: 'The Wall',
+        genre: 'Rock',
+        durationMs: 239000,
+        addedAtMs: 8,
+      );
+      db.upsertTracks([partTrack]);
+      expect(
+        TrackMetadataParser.splitArtistAndTitleFromTitle(partTrack.title),
+        isNull,
+      );
     });
   });
 }

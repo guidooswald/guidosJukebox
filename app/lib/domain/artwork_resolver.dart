@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/models/track.dart';
 import '../data/jukebox_database.dart';
+import 'track_metadata_parser.dart';
 
 /// A single online cover art candidate for manual selection.
 class ArtworkCandidate {
@@ -53,6 +54,7 @@ typedef _CleanedMeta = ({
   String title,
   String rawTitle,
   String album,
+  ({String artist, String title})? altFromTitle,
 });
 
 typedef _MatchEvaluation = ({
@@ -99,21 +101,6 @@ class ArtworkResolver {
     'piano cover',
     'cover band',
     'originally performed',
-  ];
-
-  static const List<String> _compilationMarkers = [
-    'top 100',
-    'hits',
-    'best of',
-    'various',
-    'compilation',
-    'chart',
-    'party',
-    'bravo',
-    'now that',
-    'club',
-    'unknown',
-    'single',
   ];
 
   static const Set<String> _stopWords = {
@@ -364,9 +351,8 @@ class ArtworkResolver {
     return buf.toString();
   }
 
-  static String _stripTrackPrefix(String input) {
-    return input.replaceFirst(RegExp(r'^\s*\d{1,3}\s*[\.\-_]+\s*'), '').trim();
-  }
+  static String _stripTrackPrefix(String input) =>
+      TrackMetadataParser.stripTrackPrefix(input);
 
   static String _stripFeatSuffix(String input) {
     return input
@@ -515,7 +501,8 @@ class ArtworkResolver {
   }
 
   /// Cleans metadata when titles contain the artist (e.g. `"04. Avicii - Wake Me Up (Radio Edit)"`
-  /// or `"Avicii Wake Me Up"`), so queries and scoring focus on the real artist & song title.
+  /// or `"Avicii Wake Me Up"`), including compilation/sampler tracks where `artist` and `album`
+  /// belong to the sampler rather than the real performing artist.
   static _CleanedMeta _extractCleanMetadata({
     required String artist,
     required String title,
@@ -527,31 +514,34 @@ class ArtworkResolver {
     }
     final rawTitle = _stripTrackPrefix(title.trim());
     var cleanTitle = rawTitle;
-    final cleanAlbum = album.trim();
+    var cleanAlbum = album.trim();
+    ({String artist, String title})? altFromTitle;
 
     // Strip parenthetical/bracketed tags when checking artist-in-title patterns.
-    final titleCore = rawTitle
-        .replaceAll(RegExp(r'\([^)]*\)'), ' ')
-        .replaceAll(RegExp(r'\[[^\]]*\]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    final titleCore = TrackMetadataParser.stripBracketedTags(rawTitle);
 
-    final dashMatch = RegExp(r'^(.+?)\s+[-–—]\s+(.+)$').firstMatch(titleCore);
-    if (dashMatch != null) {
-      final left = dashMatch.group(1)!.trim();
-      final right = dashMatch.group(2)!.trim();
-      if (left.isNotEmpty && right.isNotEmpty) {
-        if (cleanArtist.isEmpty) {
-          cleanArtist = left;
-          cleanTitle = right;
+    final split = TrackMetadataParser.splitArtistAndTitleFromTitle(rawTitle);
+    if (split != null) {
+      if (cleanArtist.isEmpty ||
+          TrackMetadataParser.isGenericSamplerArtist(cleanArtist)) {
+        cleanArtist = split.artist;
+        cleanTitle = split.title;
+        cleanAlbum = '';
+      } else {
+        final leftSim = _fuzzyFieldScore(split.artist, cleanArtist);
+        final rightSim = _fuzzyFieldScore(split.title, cleanArtist);
+        if (leftSim >= 0.60 && leftSim >= rightSim) {
+          cleanTitle = split.title;
+        } else if (rightSim >= 0.60 && rightSim > leftSim) {
+          cleanTitle = split.artist;
+        } else if (TrackMetadataParser.isGenericCompilationAlbum(cleanAlbum)) {
+          // Artist tag didn't match either side, and album is a generic sampler.
+          cleanArtist = split.artist;
+          cleanTitle = split.title;
+          cleanAlbum = '';
         } else {
-          final leftSim = _fuzzyFieldScore(left, cleanArtist);
-          final rightSim = _fuzzyFieldScore(right, cleanArtist);
-          if (leftSim >= 0.60 && leftSim >= rightSim) {
-            cleanTitle = right;
-          } else if (rightSim >= 0.60 && rightSim > leftSim) {
-            cleanTitle = left;
-          }
+          // Keep primary tags AND try the title-extracted pair as an alternate.
+          altFromTitle = (artist: split.artist, title: split.title);
         }
       }
     } else if (cleanArtist.isNotEmpty) {
@@ -577,6 +567,7 @@ class ArtworkResolver {
       title: cleanTitle.isNotEmpty ? cleanTitle : titleCore,
       rawTitle: titleCore,
       album: cleanAlbum,
+      altFromTitle: altFromTitle,
     );
   }
 
@@ -591,16 +582,21 @@ class ArtworkResolver {
     return false;
   }
 
-  static bool _isGenericCompilationAlbum(String album) {
-    final a = album.toLowerCase().trim();
-    if (a.isEmpty) return true;
-    for (final marker in _compilationMarkers) {
-      if (a.contains(marker)) return true;
-    }
-    return false;
+  static bool _isGenericCompilationAlbum(String album) =>
+      TrackMetadataParser.isGenericCompilationAlbum(album);
+
+  static _CleanedMeta _altMetaOf(_CleanedMeta local) {
+    final alt = local.altFromTitle!;
+    return (
+      artist: alt.artist,
+      title: alt.title,
+      rawTitle: alt.title,
+      album: '',
+      altFromTitle: null,
+    );
   }
 
-  static _MatchEvaluation _scoreArtworkCandidate({
+  static _MatchEvaluation _scoreSingleMeta({
     required _CleanedMeta local,
     required String candArtist,
     required String candTitle,
@@ -669,7 +665,29 @@ class ArtworkResolver {
     );
   }
 
-  static bool _passesStrictThreshold(
+  static _MatchEvaluation _scoreArtworkCandidate({
+    required _CleanedMeta local,
+    required String candArtist,
+    required String candTitle,
+    required String candAlbum,
+  }) {
+    final primary = _scoreSingleMeta(
+      local: local,
+      candArtist: candArtist,
+      candTitle: candTitle,
+      candAlbum: candAlbum,
+    );
+    if (local.altFromTitle == null) return primary;
+    final altEval = _scoreSingleMeta(
+      local: _altMetaOf(local),
+      candArtist: candArtist,
+      candTitle: candTitle,
+      candAlbum: candAlbum,
+    );
+    return altEval.score > primary.score ? altEval : primary;
+  }
+
+  static bool _passesSingleStrictThreshold(
     _CleanedMeta local,
     _MatchEvaluation eval,
   ) {
@@ -685,6 +703,30 @@ class ArtworkResolver {
     final bagMatch = eval.combinedBagScore >= 0.72 &&
         (artistEmpty || eval.artistScore >= 0.40 || eval.titleScore >= 0.55);
     return fieldMatch || titleAndAlbumMatch || bagMatch;
+  }
+
+  static bool _passesStrictThreshold(
+    _CleanedMeta local,
+    _MatchEvaluation eval, {
+    String? candArtist,
+    String? candTitle,
+    String? candAlbum,
+  }) {
+    if (eval.isNoise) return false;
+    if (_passesSingleStrictThreshold(local, eval)) return true;
+    if (local.altFromTitle != null) {
+      final altMeta = _altMetaOf(local);
+      final altEval = (candArtist != null || candTitle != null || candAlbum != null)
+          ? _scoreSingleMeta(
+              local: altMeta,
+              candArtist: candArtist ?? '',
+              candTitle: candTitle ?? '',
+              candAlbum: candAlbum ?? '',
+            )
+          : eval;
+      return _passesSingleStrictThreshold(altMeta, altEval);
+    }
+    return false;
   }
 
   Future<String?> resolveArtwork(
@@ -861,15 +903,27 @@ class ArtworkResolver {
               .replaceAll('60x60bb', '600x600bb');
           if (!seenUrls.add(hiResUrl)) continue;
 
+          final candArtist = (raw['artistName'] as String?) ?? '';
+          final candTitle = (raw['trackName'] as String?) ?? '';
+          final candAlbum = (raw['collectionName'] as String?) ?? '';
           final eval = _scoreArtworkCandidate(
             local: local,
-            candArtist: (raw['artistName'] as String?) ?? '',
-            candTitle: (raw['trackName'] as String?) ?? '',
-            candAlbum: (raw['collectionName'] as String?) ?? '',
+            candArtist: candArtist,
+            candTitle: candTitle,
+            candAlbum: candAlbum,
           );
 
           if (eval.isNoise) continue;
-          if (strictMatch && !_passesStrictThreshold(local, eval)) continue;
+          if (strictMatch &&
+              !_passesStrictThreshold(
+                local,
+                eval,
+                candArtist: candArtist,
+                candTitle: candTitle,
+                candAlbum: candAlbum,
+              )) {
+            continue;
+          }
           pool.add((fullUrl: hiResUrl, eval: eval));
         }
       } catch (_) {
@@ -919,7 +973,16 @@ class ArtworkResolver {
             candAlbum: candAlbum,
           );
           if (eval.isNoise) continue;
-          if (strictMatch && !_passesStrictThreshold(local, eval)) continue;
+          if (strictMatch &&
+              !_passesStrictThreshold(
+                local,
+                eval,
+                candArtist: candArtist,
+                candTitle: candTitle,
+                candAlbum: candAlbum,
+              )) {
+            continue;
+          }
           pool.add((fullUrl: fullUrl, eval: eval));
         }
       } catch (_) {
@@ -927,12 +990,15 @@ class ArtworkResolver {
       }
     }
 
-    Future<void> collectAudioDb() async {
-      if (local.artist.isEmpty) return;
+    Future<void> collectAudioDb({String? artistOverride}) async {
+      final targetArtist = (artistOverride ?? local.artist).trim();
+      if (targetArtist.isEmpty) return;
+      final useLocalAlbum = artistOverride == null &&
+          local.album.isNotEmpty &&
+          !_isGenericCompilationAlbum(local.album);
       final params = <String, String>{
-        's': local.artist,
-        if (local.album.isNotEmpty && !_isGenericCompilationAlbum(local.album))
-          'a': local.album,
+        's': targetArtist,
+        if (useLocalAlbum) 'a': local.album,
       };
       try {
         final uri = Uri.https(
@@ -962,7 +1028,16 @@ class ArtworkResolver {
             candAlbum: candAlbum,
           );
           if (eval.isNoise) continue;
-          if (strictMatch && !_passesStrictThreshold(local, eval)) continue;
+          if (strictMatch &&
+              !_passesStrictThreshold(
+                local,
+                eval,
+                candArtist: candArtist,
+                candTitle: candAlbum,
+                candAlbum: candAlbum,
+              )) {
+            continue;
+          }
           pool.add((fullUrl: fullUrl, eval: eval));
         }
       } catch (_) {
@@ -1012,6 +1087,22 @@ class ArtworkResolver {
       }
       if (!pool.any((e) => e.eval.score >= 6.8) && local.artist.isNotEmpty) {
         await collectAudioDb();
+      }
+    }
+
+    // Alternate sampler split extracted from Title when primary artist/album didn't match.
+    final alt = local.altFromTitle;
+    if (alt != null && !pool.any((e) => e.eval.score >= 6.8)) {
+      final altTerm = '${alt.artist} ${alt.title}'.trim();
+      await collectItunes(altTerm, 'song', 15);
+      if (!pool.any((e) => e.eval.score >= 6.8)) {
+        await collectItunes(altTerm, 'song', 15, country: 'DE');
+      }
+      if (!pool.any((e) => e.eval.score >= 6.8)) {
+        await collectDeezer(altTerm);
+      }
+      if (!pool.any((e) => e.eval.score >= 6.8)) {
+        await collectAudioDb(artistOverride: alt.artist);
       }
     }
 
@@ -1074,6 +1165,18 @@ class ArtworkResolver {
     if (caaSaved != null) {
       database.updateTrackArtwork(track.id, caaSaved);
       return caaSaved;
+    }
+
+    if (local.altFromTitle != null) {
+      final altCaaSaved = await _tryCoverArtArchive(
+        trackId: track.id,
+        local: _altMetaOf(local),
+        strictMatch: strictMatch,
+      );
+      if (altCaaSaved != null) {
+        database.updateTrackArtwork(track.id, altCaaSaved);
+        return altCaaSaved;
+      }
     }
 
     return null;
@@ -1143,7 +1246,14 @@ class ArtworkResolver {
             );
             if (eval.isNoise) continue;
             if (strictMatch &&
-                (mbScore < 70 || !_passesStrictThreshold(local, eval))) {
+                (mbScore < 70 ||
+                    !_passesStrictThreshold(
+                      local,
+                      eval,
+                      candArtist: candArtist,
+                      candTitle: recTitle,
+                      candAlbum: relTitle,
+                    ))) {
               continue;
             }
             candidates.add((relId: relId, score: eval.score + mbScore * 0.01));
@@ -1558,6 +1668,29 @@ class ArtworkResolver {
       ];
       if (baseParts.isNotEmpty) {
         await queryMusicBrainz(baseParts.join(' AND '));
+      }
+    }
+
+    // Alternate sampler split extracted from Title when primary artist/album didn't match well.
+    final altSearch = local.altFromTitle;
+    final cleanAfterPrimary = scored.where((e) => !e.eval.isNoise).length;
+    final topAfterPrimary = scored.isEmpty
+        ? 0.0
+        : scored.map((e) => e.eval.score).reduce(math.max);
+    if (altSearch != null && (cleanAfterPrimary < 4 || topAfterPrimary < 7.5)) {
+      final altTerm = '${altSearch.artist} ${altSearch.title}'.trim();
+      if (altTerm.isNotEmpty) {
+        await queryItunes(altTerm, 'song', 15);
+        await queryItunes(altTerm, 'song', 15, country: 'DE');
+        await queryDeezer(altTerm);
+      }
+      if (scored.where((e) => !e.eval.isNoise).length < 6) {
+        await queryAudioDb(altSearch.artist);
+      }
+      if (scored.where((e) => !e.eval.isNoise).length < 4) {
+        await queryMusicBrainz(
+          'recording:"${altSearch.title}" AND artist:"${altSearch.artist}"',
+        );
       }
     }
 

@@ -10,6 +10,7 @@ import '../core/models/lyrics_data.dart';
 import '../core/models/track.dart';
 import '../data/jukebox_database.dart';
 import 'lrc_parser.dart';
+import 'track_metadata_parser.dart';
 
 /// A single LRCLIB search candidate returned for manual lyrics selection.
 class LyricsCandidate {
@@ -95,14 +96,59 @@ class LyricsResolver {
   }
 
   static String _normalizeForMatch(String input) {
-    return input
-        .replaceFirst(RegExp(r'^\s*\d{1,3}\s*[\.\-_]+\s*'), '')
+    return TrackMetadataParser.stripTrackPrefix(input)
         .toLowerCase()
         .replaceAll(RegExp(r'\([^)]*\)'), ' ')
         .replaceAll(RegExp(r'\[[^\]]*\]'), ' ')
         .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
+  }
+
+  static List<({String artist, String title, String album})>
+      _resolveLookupTargets({
+    required String title,
+    required String artist,
+    required String album,
+  }) {
+    final rawArtist = artist.trim();
+    final cleanArtist =
+        rawArtist.toLowerCase() == 'unknown artist' ? '' : rawArtist;
+    final cleanTitle = TrackMetadataParser.stripTrackPrefix(title.trim());
+    final cleanAlbum = album.trim();
+
+    final primary = (artist: cleanArtist, title: cleanTitle, album: cleanAlbum);
+    final split = TrackMetadataParser.splitArtistAndTitleFromTitle(title);
+    if (split == null) {
+      return [primary];
+    }
+
+    final splitTarget = (artist: split.artist, title: split.title, album: '');
+    final isSampler = cleanArtist.isEmpty ||
+        TrackMetadataParser.isGenericSamplerArtist(cleanArtist) ||
+        TrackMetadataParser.isGenericCompilationAlbum(cleanAlbum);
+    if (isSampler) {
+      return [splitTarget, primary];
+    }
+
+    final leftSim = _stringSimilarity(split.artist, cleanArtist);
+    final rightSim = _stringSimilarity(split.title, cleanArtist);
+    if (leftSim >= 0.60 && leftSim >= rightSim) {
+      return [
+        (artist: cleanArtist, title: split.title, album: cleanAlbum),
+        primary,
+      ];
+    }
+    if (rightSim >= 0.60 && rightSim > leftSim) {
+      return [
+        (artist: cleanArtist, title: split.artist, album: cleanAlbum),
+        primary,
+      ];
+    }
+
+    // Artist tag is non-generic and unrelated to either side: try primary first,
+    // then fall back to the title-extracted (artist, title) pair.
+    return [primary, splitTarget];
   }
 
   static int _levenshtein(String a, String b) {
@@ -274,36 +320,52 @@ class LyricsResolver {
     if (allowOnlineLookup && track.title.isNotEmpty) {
       final targetSec =
           effectiveDurationMs > 0 ? (effectiveDurationMs / 1000.0) : null;
+      final targets = _resolveLookupTargets(
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+      );
 
-      final exactRaw = await _tryLrclibGet(track, targetSec);
-      if (exactRaw != null) {
-        final parsed = LrcParser.parse(
-          trackId: track.id,
-          source: LyricsSource.lrclib,
-          rawContent: exactRaw,
+      for (final t in targets) {
+        final exactRaw = await _tryLrclibGet(
+          title: t.title,
+          artist: t.artist,
+          album: t.album,
+          targetSec: targetSec,
         );
-        if (parsed.hasLyrics) {
-          database.saveCachedLyrics(parsed);
-          return _sanitizeLrclibResult(
-            parsed,
-            effectiveDurationMs: effectiveDurationMs,
+        if (exactRaw != null) {
+          final parsed = LrcParser.parse(
+            trackId: track.id,
+            source: LyricsSource.lrclib,
+            rawContent: exactRaw,
           );
+          if (parsed.hasLyrics) {
+            database.saveCachedLyrics(parsed);
+            return _sanitizeLrclibResult(
+              parsed,
+              effectiveDurationMs: effectiveDurationMs,
+            );
+          }
         }
-      }
 
-      final searchRaw = await _tryLrclibSearch(track, targetSec);
-      if (searchRaw != null) {
-        final parsed = LrcParser.parse(
-          trackId: track.id,
-          source: LyricsSource.lrclib,
-          rawContent: searchRaw,
+        final searchRaw = await _tryLrclibSearch(
+          title: t.title,
+          artist: t.artist,
+          targetSec: targetSec,
         );
-        if (parsed.hasLyrics) {
-          database.saveCachedLyrics(parsed);
-          return _sanitizeLrclibResult(
-            parsed,
-            effectiveDurationMs: effectiveDurationMs,
+        if (searchRaw != null) {
+          final parsed = LrcParser.parse(
+            trackId: track.id,
+            source: LyricsSource.lrclib,
+            rawContent: searchRaw,
           );
+          if (parsed.hasLyrics) {
+            database.saveCachedLyrics(parsed);
+            return _sanitizeLrclibResult(
+              parsed,
+              effectiveDurationMs: effectiveDurationMs,
+            );
+          }
         }
       }
     }
@@ -348,56 +410,75 @@ class LyricsResolver {
 
     final targetSec =
         effectiveDurationMs > 0 ? (effectiveDurationMs / 1000.0) : null;
+    final targets = _resolveLookupTargets(
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+    );
 
-    final exactRaw = await _tryLrclibGet(track, targetSec, syncedOnly: true);
-    if (exactRaw != null) {
-      final parsed = LrcParser.parse(
-        trackId: track.id,
-        source: LyricsSource.lrclib,
-        rawContent: exactRaw,
+    for (final t in targets) {
+      final exactRaw = await _tryLrclibGet(
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        targetSec: targetSec,
+        syncedOnly: true,
       );
-      if (parsed.isSynced &&
-          LrcParser.isTimingSane(
-            parsed.lines,
-            trackDurationMs:
-                effectiveDurationMs > 0 ? effectiveDurationMs : null,
-          )) {
-        return parsed;
+      if (exactRaw != null) {
+        final parsed = LrcParser.parse(
+          trackId: track.id,
+          source: LyricsSource.lrclib,
+          rawContent: exactRaw,
+        );
+        if (parsed.isSynced &&
+            LrcParser.isTimingSane(
+              parsed.lines,
+              trackDurationMs:
+                  effectiveDurationMs > 0 ? effectiveDurationMs : null,
+            )) {
+          return parsed;
+        }
       }
-    }
 
-    final searchRaw =
-        await _tryLrclibSearch(track, targetSec, syncedOnly: true);
-    if (searchRaw != null) {
-      final parsed = LrcParser.parse(
-        trackId: track.id,
-        source: LyricsSource.lrclib,
-        rawContent: searchRaw,
+      final searchRaw = await _tryLrclibSearch(
+        title: t.title,
+        artist: t.artist,
+        targetSec: targetSec,
+        syncedOnly: true,
       );
-      if (parsed.isSynced &&
-          LrcParser.isTimingSane(
-            parsed.lines,
-            trackDurationMs:
-                effectiveDurationMs > 0 ? effectiveDurationMs : null,
-          )) {
-        return parsed;
+      if (searchRaw != null) {
+        final parsed = LrcParser.parse(
+          trackId: track.id,
+          source: LyricsSource.lrclib,
+          rawContent: searchRaw,
+        );
+        if (parsed.isSynced &&
+            LrcParser.isTimingSane(
+              parsed.lines,
+              trackDurationMs:
+                  effectiveDurationMs > 0 ? effectiveDurationMs : null,
+            )) {
+          return parsed;
+        }
       }
     }
 
     return null;
   }
 
-  Future<String?> _tryLrclibGet(
-    Track track,
-    double? targetSec, {
+  Future<String?> _tryLrclibGet({
+    required String title,
+    required String artist,
+    required String album,
+    double? targetSec,
     bool syncedOnly = false,
   }) async {
     try {
       final queryParams = <String, String>{
-        'track_name': track.title,
-        if (track.artist.isNotEmpty && track.artist != 'Unknown Artist')
-          'artist_name': track.artist,
-        if (track.album.isNotEmpty) 'album_name': track.album,
+        'track_name': title,
+        if (artist.isNotEmpty && artist.toLowerCase() != 'unknown artist')
+          'artist_name': artist,
+        if (album.isNotEmpty) 'album_name': album,
         if (targetSec != null) 'duration': targetSec.round().toString(),
       };
       final uri = Uri.https('lrclib.net', '/api/get', queryParams);
@@ -415,7 +496,7 @@ class LyricsResolver {
       final durOk = targetSec == null ||
           (hitDur != null && (hitDur - targetSec).abs() <= 4.0);
       final variantOk =
-          hitTitle.isEmpty || _isVariantCompatible(track.title, hitTitle);
+          hitTitle.isEmpty || _isVariantCompatible(title, hitTitle);
 
       if (synced.isNotEmpty && durOk && variantOk) {
         return synced;
@@ -451,16 +532,15 @@ class LyricsResolver {
     }
   }
 
-  Future<String?> _tryLrclibSearch(
-    Track track,
-    double? targetSec, {
+  Future<String?> _tryLrclibSearch({
+    required String title,
+    required String artist,
+    double? targetSec,
     bool syncedOnly = false,
   }) async {
-    final cleanTitle = track.title.trim();
+    final cleanTitle = title.trim();
     final cleanArtist =
-        track.artist.trim().toLowerCase() == 'unknown artist'
-            ? ''
-            : track.artist.trim();
+        artist.trim().toLowerCase() == 'unknown artist' ? '' : artist.trim();
     if (cleanTitle.isEmpty && cleanArtist.isEmpty) return null;
 
     // Attempt 1: combined track_name (+ artist_name when known).
@@ -631,6 +711,24 @@ class LyricsResolver {
       }
     }
 
+    final split = TrackMetadataParser.splitArtistAndTitleFromTitle(cleanTitle);
+    final isSampler = cleanArtist.isEmpty ||
+        TrackMetadataParser.isGenericSamplerArtist(cleanArtist) ||
+        TrackMetadataParser.isGenericCompilationAlbum(cleanAlbum);
+
+    if (split != null && isSampler) {
+      final splitNotice =
+          'Matched "${split.artist} — ${split.title}" extracted from the title.';
+      addAttempt(
+        {'track_name': split.title, 'artist_name': split.artist},
+        notice: splitNotice,
+      );
+      addAttempt(
+        {'q': '${split.artist} ${split.title}'},
+        notice: splitNotice,
+      );
+    }
+
     if (cleanTitle.isNotEmpty && cleanArtist.isNotEmpty) {
       if (cleanAlbum.isNotEmpty) {
         addAttempt({
@@ -644,6 +742,19 @@ class LyricsResolver {
         'artist_name': cleanArtist,
       });
       addAttempt({'q': '$cleanArtist $cleanTitle'});
+
+      if (split != null && !isSampler) {
+        final splitNotice =
+            'Matched "${split.artist} — ${split.title}" extracted from the title.';
+        addAttempt(
+          {'track_name': split.title, 'artist_name': split.artist},
+          notice: splitNotice,
+        );
+        addAttempt(
+          {'q': '${split.artist} ${split.title}'},
+          notice: splitNotice,
+        );
+      }
 
       final titleNotice =
           'No combined match — showing title-only results for "$cleanTitle".';

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:guidos_jukebox/core/models/track.dart';
 import 'package:guidos_jukebox/data/jukebox_database.dart';
 import 'package:guidos_jukebox/domain/artwork_resolver.dart';
+import 'package:guidos_jukebox/domain/track_metadata_parser.dart';
 import 'package:guidos_jukebox/domain/queue_governance_engine.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -1018,6 +1019,161 @@ void main() {
       );
       expect(resolved, pinRes.path);
       expect(httpCalls, 0);
+    });
+
+    test(
+        'sampler tracks with artist-in-title resolve online cover art in strict mode',
+        () async {
+      final samplerTrack = Track(
+        id: 't_sampler_bravo',
+        filePath: p.join(tempDir.path, 'bravo.mp3'),
+        title: '04. Herbert Grönemeyer - Alles wird gut',
+        artist: 'Bravo Hits 42',
+        album: 'Bravo Hits Vol. 42',
+        genre: 'Pop',
+        durationMs: 245000,
+        addedAtMs: 1,
+      );
+      db.upsertTracks([samplerTrack]);
+
+      final queriedTerms = <String>[];
+      final fakeJpg = Uint8List.fromList(List<int>.filled(700, 42));
+      final client = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          final term = req.url.queryParameters['term'] ?? '';
+          queriedTerms.add(term);
+          if (term.contains('Herbert Grönemeyer') &&
+              term.contains('Alles wird gut')) {
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'artistName': 'Herbert Grönemeyer',
+                    'trackName': 'Alles wird gut',
+                    'collectionName': 'Mensch',
+                    'artworkUrl100': 'https://img.example/hg_100x100bb.jpg',
+                  },
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(jsonEncode({'results': <Object>[]}), 200);
+        }
+        if (req.url.host == 'img.example') {
+          return http.Response.bytes(
+            fakeJpg,
+            200,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      );
+      final saved = await resolver.resolveArtwork(
+        samplerTrack,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: true,
+      );
+      expect(saved, isNotNull);
+      expect(ArtworkResolver.isStrictOnlineArtworkPath(saved), isTrue);
+      expect(
+        queriedTerms.any(
+          (t) => t.contains('Herbert Grönemeyer') && t.contains('Alles wird gut'),
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+        'unrecognized sampler artist/album falls back to altFromTitle split in strict mode',
+        () async {
+      final samplerTrack = Track(
+        id: 't_sampler_alt',
+        filePath: p.join(tempDir.path, 'summer.mp3'),
+        title: 'A-ha - Take On Me (Radio Edit)',
+        artist: 'Summer Special',
+        album: 'CD 02',
+        genre: 'Pop',
+        durationMs: 225000,
+        addedAtMs: 2,
+      );
+      db.upsertTracks([samplerTrack]);
+
+      final fakeJpg = Uint8List.fromList(List<int>.filled(700, 55));
+      final client = MockClient((req) async {
+        if (req.url.host == 'itunes.apple.com') {
+          final term = req.url.queryParameters['term'] ?? '';
+          if (term == 'A-ha Take On Me') {
+            return http.Response(
+              jsonEncode({
+                'results': [
+                  {
+                    'artistName': 'a-ha',
+                    'trackName': 'Take On Me',
+                    'collectionName': 'Hunting High and Low',
+                    'artworkUrl100': 'https://img.example/aha_100x100bb.jpg',
+                  },
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(jsonEncode({'results': <Object>[]}), 200);
+        }
+        if (req.url.host == 'img.example') {
+          return http.Response.bytes(
+            fakeJpg,
+            200,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      );
+      final saved = await resolver.resolveArtwork(
+        samplerTrack,
+        allowOnlineLookup: true,
+        forceOnline: true,
+        strictMatch: true,
+      );
+      expect(saved, isNotNull);
+      expect(ArtworkResolver.isStrictOnlineArtworkPath(saved), isTrue);
+    });
+
+    test('TrackMetadataParser does not mis-split title version or part suffixes',
+        () {
+      expect(
+        TrackMetadataParser.splitArtistAndTitleFromTitle(
+          'Another Brick in the Wall - Part 2',
+        ),
+        isNull,
+      );
+      expect(
+        TrackMetadataParser.splitArtistAndTitleFromTitle(
+          'Take On Me - Live',
+        ),
+        isNull,
+      );
+      expect(
+        TrackMetadataParser.splitArtistAndTitleFromTitle(
+          '04. A-ha - Take On Me - Radio Edit',
+        ),
+        (artist: 'A-ha', title: 'Take On Me'),
+      );
     });
   });
 }
