@@ -342,12 +342,21 @@ class JukeboxDatabase {
     return res.map(_rowToTrack).toList();
   }
 
-  List<({String genre, int count})> getGenreCounts() {
+  List<({String genre, int count})> getGenreCounts({
+    bool excludeHiddenDuplicates = false,
+  }) {
+    final joinSql = excludeHiddenDuplicates
+        ? 'LEFT JOIN track_duplicates td ON td.track_id = t.id'
+        : '';
+    final dupClause = excludeHiddenDuplicates
+        ? 'AND (td.is_primary IS NULL OR td.is_primary = 1)'
+        : '';
     final res = _db.select('''
-      SELECT TRIM(genre) AS g, COUNT(*) AS cnt
-      FROM tracks
-      WHERE TRIM(genre) != ''
-      GROUP BY LOWER(TRIM(genre))
+      SELECT TRIM(t.genre) AS g, COUNT(*) AS cnt
+      FROM tracks t
+      $joinSql
+      WHERE TRIM(t.genre) != '' $dupClause
+      GROUP BY LOWER(TRIM(t.genre))
       ORDER BY cnt DESC, g COLLATE NOCASE ASC;
     ''');
     return res

@@ -131,12 +131,169 @@ class EmbeddedWebPages {
       top: 0;
       background: var(--surface);
       padding-bottom: 10px;
-      z-index: 5;
+      z-index: 15;
+    }
+    .search-bar-row {
+      position: relative;
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
     }
     .search-input {
       width: 100%; background: var(--raised); border: 1px solid var(--border);
       color: var(--text); padding: 10px 12px; border-radius: 9px; font-size: 14px;
       margin-bottom: 0;
+    }
+    .search-bar-row .search-input {
+      flex: 1;
+      min-width: 0;
+    }
+    .genre-btn {
+      width: 40px;
+      flex-shrink: 0;
+      background: var(--raised);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+      padding: 0;
+    }
+    .genre-btn:hover {
+      border-color: var(--accent);
+      color: var(--text);
+    }
+    .genre-btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(240, 90, 40, 0.14);
+    }
+    .genre-btn.active::after {
+      content: '';
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+    .genre-popover {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      width: min(280px, 100%);
+      max-height: min(340px, 55vh);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      z-index: 30;
+    }
+    .genre-popover-head {
+      padding: 8px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .genre-quick-input {
+      padding: 7px 9px;
+      font-size: 12.5px;
+    }
+    .genre-options {
+      overflow-y: auto;
+      padding: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .genre-opt {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      font-size: 12.5px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .genre-opt:hover {
+      background: var(--raised);
+    }
+    .genre-opt.selected {
+      background: rgba(240, 90, 40, 0.16);
+      border-color: rgba(240, 90, 40, 0.45);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .genre-opt-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .genre-opt-count {
+      font-size: 11px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .genre-opt-empty {
+      padding: 10px 9px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .genre-active-bar {
+      display: flex;
+      align-items: center;
+      margin-top: 8px;
+    }
+    .genre-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      background: rgba(240, 90, 40, 0.14);
+      border: 1px solid rgba(240, 90, 40, 0.45);
+      color: var(--accent);
+      border-radius: 999px;
+      padding: 3px 6px 3px 10px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .genre-chip > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .genre-clear-btn {
+      width: 18px;
+      height: 18px;
+      border: none;
+      border-radius: 50%;
+      background: rgba(240, 90, 40, 0.22);
+      color: var(--accent);
+      font-size: 13px;
+      line-height: 1;
+      padding: 0;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .genre-clear-btn:hover {
+      background: var(--accent);
+      color: #fff;
     }
     .list { display: flex; flex-direction: column; gap: 8px; }
     .row {
@@ -194,7 +351,7 @@ class EmbeddedWebPages {
     .modal-title { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
     .modal-sub { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.4; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
@@ -237,7 +394,26 @@ class EmbeddedWebPages {
 
       <section id="view-library" class="card hidden">
         <div class="search-wrap">
-          <input id="searchBox" class="search-input" type="search" placeholder="Search title, artist, album..." />
+          <div class="search-bar-row">
+            <input id="searchBox" class="search-input" type="search" placeholder="Search title, artist, album..." />
+            <button id="genreFilterBtn" class="genre-btn" type="button" title="Filter by genre" aria-label="Filter by genre" aria-haspopup="listbox" aria-expanded="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+              </svg>
+            </button>
+            <div id="genrePopover" class="genre-popover hidden" role="listbox" aria-label="Filter by genre">
+              <div class="genre-popover-head">
+                <input id="genreQuickFilter" class="search-input genre-quick-input" type="search" placeholder="Filter genres..." autocomplete="off" />
+              </div>
+              <div id="genreOptions" class="genre-options"></div>
+            </div>
+          </div>
+          <div id="genreActiveBar" class="genre-active-bar hidden">
+            <span class="genre-chip">
+              <span id="genreActiveLabel"></span>
+              <button id="genreClearBtn" class="genre-clear-btn" type="button" title="Clear genre filter" aria-label="Clear genre filter">&times;</button>
+            </span>
+          </div>
         </div>
         <div class="list" id="searchList"></div>
       </section>
@@ -363,7 +539,10 @@ class EmbeddedWebPages {
           document.getElementById('view-' + v).classList.toggle('hidden', v !== btn.dataset.view);
         });
         document.getElementById('viewsScroll').scrollTop = 0;
-        if (btn.dataset.view === 'library') runSearch();
+        if (btn.dataset.view === 'library') {
+          runSearch();
+          if (!genresLoaded) loadGenres(false);
+        }
       };
     });
 
@@ -463,10 +642,134 @@ class EmbeddedWebPages {
     let searchQuery = '';
     const SEARCH_PAGE_SIZE = 80;
 
+    let availableGenres = [];
+    let genresLoaded = false;
+    let genresLoading = false;
+    let selectedGenre = '';
+
+    const genreFilterBtn = document.getElementById('genreFilterBtn');
+    const genrePopover = document.getElementById('genrePopover');
+    const genreQuickFilter = document.getElementById('genreQuickFilter');
+    const genreOptions = document.getElementById('genreOptions');
+    const genreActiveBar = document.getElementById('genreActiveBar');
+    const genreActiveLabel = document.getElementById('genreActiveLabel');
+    const genreClearBtn = document.getElementById('genreClearBtn');
+
+    function closeGenrePopover() {
+      genrePopover.classList.add('hidden');
+      genreFilterBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function openGenrePopover() {
+      genreQuickFilter.value = '';
+      renderGenreOptions();
+      genrePopover.classList.remove('hidden');
+      genreFilterBtn.setAttribute('aria-expanded', 'true');
+      if (!genresLoaded) loadGenres(false);
+    }
+
+    function updateGenreUi() {
+      const hasGenre = !!selectedGenre;
+      genreFilterBtn.classList.toggle('active', hasGenre);
+      genreFilterBtn.title = hasGenre
+        ? ('Genre: ' + selectedGenre + ' — click to change')
+        : 'Filter by genre';
+      genreActiveBar.classList.toggle('hidden', !hasGenre);
+      genreActiveLabel.textContent = hasGenre ? ('Genre: ' + selectedGenre) : '';
+    }
+
+    function renderGenreOptions() {
+      if (genresLoading && !genresLoaded) {
+        genreOptions.innerHTML = '<div class="genre-opt-empty">Loading genres...</div>';
+        return;
+      }
+      const q = genreQuickFilter.value.trim().toLowerCase();
+      const filtered = q
+        ? availableGenres.filter(g => g.genre.toLowerCase().includes(q))
+        : availableGenres;
+      const parts = [];
+      if (!q || 'all genres'.includes(q)) {
+        const allSelected = !selectedGenre;
+        parts.push(
+          `<button type="button" class="genre-opt ${allSelected ? 'selected' : ''}" role="option" aria-selected="${allSelected}" data-genre="">` +
+          `<span class="genre-opt-name">All genres</span>` +
+          `</button>`
+        );
+      }
+      for (const g of filtered) {
+        const isSel = selectedGenre.toLowerCase() === g.genre.toLowerCase();
+        parts.push(
+          `<button type="button" class="genre-opt ${isSel ? 'selected' : ''}" role="option" aria-selected="${isSel}" data-genre="${esc(g.genre)}">` +
+          `<span class="genre-opt-name">${esc(g.genre)}</span>` +
+          `<span class="genre-opt-count">${g.count}</span>` +
+          `</button>`
+        );
+      }
+      if (parts.length === 0) {
+        genreOptions.innerHTML = '<div class="genre-opt-empty">No genres found</div>';
+      } else {
+        genreOptions.innerHTML = parts.join('');
+      }
+    }
+
+    async function loadGenres(force = false) {
+      if (genresLoading || (genresLoaded && !force)) return;
+      genresLoading = true;
+      renderGenreOptions();
+      try {
+        const res = await fetch('/api/library/genres');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        availableGenres = Array.isArray(data.genres) ? data.genres : [];
+        genresLoaded = true;
+      } catch (_) {
+        if (!genresLoaded) availableGenres = [];
+      } finally {
+        genresLoading = false;
+        renderGenreOptions();
+      }
+    }
+
+    function selectGenre(genre) {
+      selectedGenre = genre || '';
+      closeGenrePopover();
+      updateGenreUi();
+      runSearch(false);
+    }
+
+    genreFilterBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (genrePopover.classList.contains('hidden')) {
+        openGenrePopover();
+      } else {
+        closeGenrePopover();
+      }
+    });
+    genrePopover.addEventListener('click', (ev) => ev.stopPropagation());
+    genreOptions.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('.genre-opt');
+      if (!btn) return;
+      selectGenre(btn.dataset.genre || '');
+    });
+    genreQuickFilter.addEventListener('input', renderGenreOptions);
+    genreClearBtn.addEventListener('click', () => selectGenre(''));
+    document.addEventListener('click', () => {
+      if (!genrePopover.classList.contains('hidden')) closeGenrePopover();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && !genrePopover.classList.contains('hidden')) {
+        closeGenrePopover();
+      }
+    });
+
     function renderSearchList() {
       const list = document.getElementById('searchList');
       if (searchTracks.length === 0) {
-        list.innerHTML = '<div style="font-size:13px;color:var(--muted);">No matching tracks found.</div>';
+        list.innerHTML = '<div style="font-size:13px;color:var(--muted);">' +
+          (selectedGenre
+            ? ('No matching tracks found in "' + esc(selectedGenre) + '".')
+            : 'No matching tracks found.') +
+          '</div>';
         return;
       }
       const rowsHtml = searchTracks.map(t => `
@@ -499,6 +802,7 @@ class EmbeddedWebPages {
       try {
         const res = await fetch(
           '/api/library/search?q=' + encodeURIComponent(searchQuery) +
+          (selectedGenre ? '&genre=' + encodeURIComponent(selectedGenre) : '') +
           '&limit=' + SEARCH_PAGE_SIZE +
           '&offset=' + offset
         );
@@ -619,6 +923,9 @@ class EmbeddedWebPages {
           connectWs();
         }
         await refreshState(manual);
+        if (manual) {
+          loadGenres(true).catch(() => {});
+        }
         const libraryVisible = !document.getElementById('view-library').classList.contains('hidden');
         if (libraryVisible && !searchLoading && (manual || searchTracks.length <= SEARCH_PAGE_SIZE)) {
           await runSearch(false);

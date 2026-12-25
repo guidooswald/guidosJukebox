@@ -169,14 +169,28 @@ class LanServer {
       });
     }
 
+    if (req.method == 'GET' && path == 'api/library/genres') {
+      final genres = database.getGenreCounts(
+        excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
+      );
+      return _jsonOk({
+        'genres': genres
+            .map((g) => {'genre': g.genre, 'count': g.count})
+            .toList(),
+      });
+    }
+
     if (req.method == 'GET' && path == 'api/library/search') {
       final q = req.url.queryParameters['q'] ?? '';
+      final rawGenre = req.url.queryParameters['genre']?.trim();
+      final genre = (rawGenre == null || rawGenre.isEmpty) ? null : rawGenre;
       final parsedLimit = int.tryParse(req.url.queryParameters['limit'] ?? '');
       final parsedOffset = int.tryParse(req.url.queryParameters['offset'] ?? '');
       final limit = (parsedLimit ?? 80).clamp(1, 200);
       final offset = (parsedOffset ?? 0) < 0 ? 0 : (parsedOffset ?? 0);
       final page = database.searchTracksPage(
         q,
+        genre: genre,
         limit: limit,
         offset: offset,
         excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
@@ -187,6 +201,7 @@ class LanServer {
         'total': page.totalCount,
         'offset': offset,
         'limit': limit,
+        'genre': genre,
       });
     }
 
