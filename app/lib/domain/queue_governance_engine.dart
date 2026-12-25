@@ -40,12 +40,18 @@ class EnqueueResult {
 class QueueGovernanceEngine {
   QueueGovernanceEngine({
     Duration cooldownDuration = const Duration(hours: 2),
+    int maxGuestQueueSize = 0,
+    int maxTrackDurationSec = 0,
     Random? random,
   })  : _cooldownDuration =
             cooldownDuration.isNegative ? Duration.zero : cooldownDuration,
+        _maxGuestQueueSize = maxGuestQueueSize < 0 ? 0 : maxGuestQueueSize,
+        _maxTrackDurationSec = maxTrackDurationSec < 0 ? 0 : maxTrackDurationSec,
         _random = random ?? Random();
 
   Duration _cooldownDuration;
+  int _maxGuestQueueSize;
+  int _maxTrackDurationSec;
   final Random _random;
 
   final List<QueueEntry> _entries = [];
@@ -54,6 +60,24 @@ class QueueGovernanceEngine {
   int _idCounter = 1;
 
   Duration get cooldownDuration => _cooldownDuration;
+  int get maxGuestQueueSize => _maxGuestQueueSize;
+  int get maxTrackDurationSec => _maxTrackDurationSec;
+
+  void setMaxGuestQueueSize(int value) {
+    _maxGuestQueueSize = value < 0 ? 0 : value;
+  }
+
+  void setMaxTrackDurationSec(int value) {
+    _maxTrackDurationSec = value < 0 ? 0 : value;
+  }
+
+  static String _formatMinutes(int ms) {
+    final totalSec = max(0, (ms / 1000).round());
+    final m = totalSec ~/ 60;
+    final s = totalSec % 60;
+    if (s == 0) return '${m}m';
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
 
   /// Updates the recently-played block duration (zero disables blocking).
   void setCooldownDuration(Duration value) {
@@ -127,6 +151,7 @@ class QueueGovernanceEngine {
     required String guestId,
     required String guestName,
     bool bypassCooldown = false,
+    bool bypassLimits = false,
     int? nowMs,
   }) {
     final timestamp = nowMs ?? DateTime.now().millisecondsSinceEpoch;
@@ -168,6 +193,25 @@ class QueueGovernanceEngine {
       final cooldownMsg = cooldownRejectionMessage(track, nowMs: timestamp);
       if (cooldownMsg != null) {
         return EnqueueResult.rejected(cooldownMsg);
+      }
+    }
+
+    if (!bypassLimits &&
+        _maxTrackDurationSec > 0 &&
+        track.durationMs > _maxTrackDurationSec * 1000) {
+      return EnqueueResult.rejected(
+        '"${track.title}" is ${_formatMinutes(track.durationMs)} long — max allowed is ${_formatMinutes(_maxTrackDurationSec * 1000)}.',
+      );
+    }
+
+    if (!bypassLimits && _maxGuestQueueSize > 0) {
+      final waitingCount = _entries
+          .where((e) => !e.isAutoDj && e.guestId == guestId)
+          .length;
+      if (waitingCount >= _maxGuestQueueSize) {
+        return EnqueueResult.rejected(
+          'You already have $_maxGuestQueueSize songs waiting in the queue — wait for one to play before adding another.',
+        );
       }
     }
 
@@ -290,6 +334,26 @@ class QueueGovernanceEngine {
     final before = _entries.length;
     _entries.removeWhere((e) => e.id == entryId);
     return _entries.length != before;
+  }
+
+  /// Allows a guest to cancel their own unlocked song from the queue.
+  ({bool ok, String? error}) removeOwnEntry({
+    required String entryId,
+    required String guestId,
+  }) {
+    final idx = _entries.indexWhere((e) => e.id == entryId);
+    if (idx < 0) {
+      return (ok: false, error: 'Song is no longer in the queue.');
+    }
+    if (isLockedNext(entryId)) {
+      return (ok: false, error: 'Next song is locked and cannot be removed.');
+    }
+    final entry = _entries[idx];
+    if (entry.isAutoDj || entry.guestId != guestId) {
+      return (ok: false, error: 'You can only remove songs you added.');
+    }
+    _entries.removeAt(idx);
+    return (ok: true, error: null);
   }
 
   /// Restores persisted non-Auto-DJ entries while avoiding ID collisions.

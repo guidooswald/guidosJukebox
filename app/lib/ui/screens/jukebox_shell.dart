@@ -12,6 +12,7 @@ import '../../audio/dual_deck_orchestrator.dart';
 import '../../core/app_info.dart';
 import '../../core/models/playback_state.dart';
 import '../../core/models/track.dart';
+import '../../core/qr_svg_builder.dart';
 import '../../data/jukebox_database.dart';
 import '../../data/library_scanner.dart';
 import '../../server/lan_server.dart';
@@ -346,6 +347,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
       track: track,
       guestId: 'kiosk',
       guestName: 'Kiosk',
+      bypassLimits: true,
     );
     if (!res.accepted && res.rejectionReason != null) {
       _showToast(
@@ -2108,6 +2110,65 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      if (snap.wifiSsid.trim().isNotEmpty) ...[
+                                        Container(
+                                          padding: const EdgeInsets.all(6),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: QrImageView(
+                                            data: buildWifiQrPayload(
+                                              ssid: snap.wifiSsid,
+                                              password: snap.wifiPassword,
+                                              security: snap.wifiSecurity,
+                                            ),
+                                            size: 96,
+                                            padding: EdgeInsets.zero,
+                                            backgroundColor: Colors.white,
+                                            eyeStyle: const QrEyeStyle(
+                                              eyeShape: QrEyeShape.square,
+                                              color: Color(0xFF111214),
+                                            ),
+                                            dataModuleStyle:
+                                                const QrDataModuleStyle(
+                                              dataModuleShape:
+                                                  QrDataModuleShape.square,
+                                              color: Color(0xFF111214),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '1. JOIN WI-FI',
+                                              style: TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                letterSpacing: 0.8,
+                                                color: pal.accent,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              snap.wifiSsid.trim(),
+                                              style: TextStyle(
+                                                fontFamily: 'monospace',
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: pal.textPrimary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(width: 16),
+                                      ],
                                       Container(
                                         padding: const EdgeInsets.all(6),
                                         decoration: BoxDecoration(
@@ -2139,7 +2200,9 @@ class _JukeboxShellState extends State<JukeboxShell> {
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Text(
-                                            'SCAN TO JOIN',
+                                            snap.wifiSsid.trim().isNotEmpty
+                                                ? '2. OPEN JUKEBOX'
+                                                : 'SCAN TO JOIN',
                                             style: TextStyle(
                                               fontFamily: 'monospace',
                                               fontSize: 11,

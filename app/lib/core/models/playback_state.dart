@@ -1,6 +1,7 @@
 import '../../audio/blendover_curve.dart';
 import '../../audio/silence_detector.dart';
 import 'lyrics_data.dart';
+import 'party_curation.dart';
 import 'queue_entry.dart';
 import 'track.dart';
 import 'track_analysis.dart';
@@ -82,6 +83,16 @@ class PlaybackSnapshot {
     this.loudnessEnhancerEnabled = false,
     this.autoDjEnabled = true,
     this.autoDjPreferredGenre,
+    this.partyMoods = const [],
+    this.activePartyMoodId,
+    this.exclusions = const [],
+    this.maxTrackDurationMinutes = 8,
+    this.maxGuestQueueSize = 4,
+    this.voteToSkipThreshold = 0,
+    this.currentSkipVoteCount = 0,
+    this.requireUploadApproval = false,
+    this.pendingUploads = const [],
+    this.partySessionStartedAtMs = 0,
     this.autoFilterDuplicates = false,
     this.replayCooldownMinutes = 120,
     this.onlineLyricsEnabled = true,
@@ -140,6 +151,16 @@ class PlaybackSnapshot {
   final bool loudnessEnhancerEnabled;
   final bool autoDjEnabled;
   final String? autoDjPreferredGenre;
+  final List<PartyMood> partyMoods;
+  final String? activePartyMoodId;
+  final List<ExclusionRule> exclusions;
+  final int maxTrackDurationMinutes;
+  final int maxGuestQueueSize;
+  final int voteToSkipThreshold;
+  final int currentSkipVoteCount;
+  final bool requireUploadApproval;
+  final List<PendingGuestUpload> pendingUploads;
+  final int partySessionStartedAtMs;
   final bool autoFilterDuplicates;
   final int replayCooldownMinutes;
   final bool onlineLyricsEnabled;
@@ -207,6 +228,17 @@ class PlaybackSnapshot {
     bool? autoDjEnabled,
     String? autoDjPreferredGenre,
     bool clearAutoDjPreferredGenre = false,
+    List<PartyMood>? partyMoods,
+    String? activePartyMoodId,
+    bool clearActivePartyMoodId = false,
+    List<ExclusionRule>? exclusions,
+    int? maxTrackDurationMinutes,
+    int? maxGuestQueueSize,
+    int? voteToSkipThreshold,
+    int? currentSkipVoteCount,
+    bool? requireUploadApproval,
+    List<PendingGuestUpload>? pendingUploads,
+    int? partySessionStartedAtMs,
     bool? autoFilterDuplicates,
     int? replayCooldownMinutes,
     bool? onlineLyricsEnabled,
@@ -299,6 +331,21 @@ class PlaybackSnapshot {
       autoDjPreferredGenre: clearAutoDjPreferredGenre
           ? null
           : (autoDjPreferredGenre ?? this.autoDjPreferredGenre),
+      partyMoods: partyMoods ?? this.partyMoods,
+      activePartyMoodId: clearActivePartyMoodId
+          ? null
+          : (activePartyMoodId ?? this.activePartyMoodId),
+      exclusions: exclusions ?? this.exclusions,
+      maxTrackDurationMinutes:
+          maxTrackDurationMinutes ?? this.maxTrackDurationMinutes,
+      maxGuestQueueSize: maxGuestQueueSize ?? this.maxGuestQueueSize,
+      voteToSkipThreshold: voteToSkipThreshold ?? this.voteToSkipThreshold,
+      currentSkipVoteCount: currentSkipVoteCount ?? this.currentSkipVoteCount,
+      requireUploadApproval:
+          requireUploadApproval ?? this.requireUploadApproval,
+      pendingUploads: pendingUploads ?? this.pendingUploads,
+      partySessionStartedAtMs:
+          partySessionStartedAtMs ?? this.partySessionStartedAtMs,
       autoFilterDuplicates: autoFilterDuplicates ?? this.autoFilterDuplicates,
       replayCooldownMinutes:
           replayCooldownMinutes ?? this.replayCooldownMinutes,

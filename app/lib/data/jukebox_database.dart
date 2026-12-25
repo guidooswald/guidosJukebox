@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/models/lyrics_data.dart';
+import '../core/models/party_curation.dart';
 import '../core/models/queue_entry.dart';
 import '../core/models/track.dart';
 import '../core/models/track_analysis.dart';
@@ -212,6 +213,28 @@ class JukeboxDatabase {
         created_at_ms INTEGER NOT NULL
       );
     ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS party_moods (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        genres_json TEXT NOT NULL DEFAULT '[]',
+        folders_json TEXT NOT NULL DEFAULT '[]',
+        created_at_ms INTEGER NOT NULL
+      );
+    ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS exclusions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        rule_type TEXT NOT NULL,
+        rule_value TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT 'both',
+        label TEXT NOT NULL DEFAULT '',
+        created_at_ms INTEGER NOT NULL,
+        UNIQUE(rule_type, rule_value)
+      );
+    ''');
   }
 
   void upsertTrack(Track track) => upsertTracks([track]);
@@ -313,12 +336,56 @@ class JukeboxDatabase {
     return _rowToTrack(res.first);
   }
 
+  void _appendExclusionSql(
+    List<ExclusionRule> exclusions,
+    List<String> clauses,
+    List<Object?> params,
+  ) {
+    if (exclusions.isEmpty) return;
+    final excludedTrackIds = <String>[];
+    final excludedGenres = <String>[];
+    final excludedFolders = <String>[];
+    for (final rule in exclusions) {
+      final v = rule.value.trim();
+      if (v.isEmpty) continue;
+      switch (rule.type) {
+        case ExclusionRuleType.track:
+          excludedTrackIds.add(v);
+        case ExclusionRuleType.genre:
+          excludedGenres.add(v);
+        case ExclusionRuleType.folder:
+          excludedFolders.add(v);
+      }
+    }
+    if (excludedTrackIds.isNotEmpty) {
+      final ph = List<String>.filled(excludedTrackIds.length, '?').join(', ');
+      clauses.add('t.id NOT IN ($ph)');
+      params.addAll(excludedTrackIds);
+    }
+    for (final g in excludedGenres) {
+      clauses.add('LOWER(TRIM(t.genre)) != LOWER(?)');
+      params.add(g);
+    }
+    for (final f in excludedFolders) {
+      final normDir = p.normalize(f);
+      final sep = normDir.endsWith(r'\') || normDir.endsWith('/') ? '' : r'\';
+      final fwd = normDir.replaceAll(r'\', '/');
+      final fwdSep = fwd.endsWith('/') ? '' : '/';
+      clauses.add(
+        'NOT (LOWER(t.file_path) LIKE LOWER(?) OR LOWER(t.file_path) LIKE LOWER(?))',
+      );
+      params.add('$normDir$sep%');
+      params.add('$fwd$fwdSep%');
+    }
+  }
+
   List<Track> getAllTracks({
     String? genre,
     String? directory,
     int limit = 2000,
     int offset = 0,
     bool excludeHiddenDuplicates = false,
+    List<ExclusionRule> exclusions = const [],
   }) {
     final whereClauses = <String>[];
     final params = <Object?>[];
@@ -344,6 +411,7 @@ class JukeboxDatabase {
     if (excludeHiddenDuplicates) {
       whereClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
     }
+    _appendExclusionSql(exclusions, whereClauses, params);
 
     final whereSql =
         whereClauses.isEmpty ? '' : 'WHERE ${whereClauses.join(' AND ')}';
@@ -357,23 +425,85 @@ class JukeboxDatabase {
     return res.map(_rowToTrack).toList();
   }
 
+  /// Returns candidate tracks belonging to ANY genre or folder configured in [mood].
+  List<Track> getTracksForMood(
+    PartyMood mood, {
+    int limit = 10000,
+    bool excludeHiddenDuplicates = false,
+    List<ExclusionRule> exclusions = const [],
+  }) {
+    final moodGenres = mood.genres
+        .map((g) => g.trim())
+        .where((g) => g.isNotEmpty)
+        .toList();
+    final moodFolders = mood.folders
+        .map((f) => f.trim())
+        .where((f) => f.isNotEmpty)
+        .toList();
+    if (moodGenres.isEmpty && moodFolders.isEmpty) {
+      return getAllTracks(
+        limit: limit,
+        excludeHiddenDuplicates: excludeHiddenDuplicates,
+        exclusions: exclusions,
+      );
+    }
+
+    final orParts = <String>[];
+    final params = <Object?>[];
+    for (final g in moodGenres) {
+      orParts.add('LOWER(TRIM(t.genre)) = LOWER(?)');
+      params.add(g);
+    }
+    for (final f in moodFolders) {
+      final normDir = p.normalize(f);
+      final sep = normDir.endsWith(r'\') || normDir.endsWith('/') ? '' : r'\';
+      final fwd = normDir.replaceAll(r'\', '/');
+      final fwdSep = fwd.endsWith('/') ? '' : '/';
+      orParts.add(
+        '(LOWER(t.file_path) LIKE LOWER(?) OR LOWER(t.file_path) LIKE LOWER(?))',
+      );
+      params.add('$normDir$sep%');
+      params.add('$fwd$fwdSep%');
+    }
+
+    final whereClauses = <String>['(${orParts.join(' OR ')})'];
+    final joinSql = excludeHiddenDuplicates
+        ? 'LEFT JOIN track_duplicates td ON td.track_id = t.id'
+        : '';
+    if (excludeHiddenDuplicates) {
+      whereClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
+    }
+    _appendExclusionSql(exclusions, whereClauses, params);
+    params.add(limit);
+
+    final res = _db.select(
+      'SELECT t.* FROM tracks t $joinSql WHERE ${whereClauses.join(' AND ')} LIMIT ?;',
+      params,
+    );
+    return res.map(_rowToTrack).toList();
+  }
+
   List<({String genre, int count})> getGenreCounts({
     bool excludeHiddenDuplicates = false,
+    List<ExclusionRule> exclusions = const [],
   }) {
     final joinSql = excludeHiddenDuplicates
         ? 'LEFT JOIN track_duplicates td ON td.track_id = t.id'
         : '';
-    final dupClause = excludeHiddenDuplicates
-        ? 'AND (td.is_primary IS NULL OR td.is_primary = 1)'
-        : '';
+    final whereClauses = <String>["TRIM(t.genre) != ''"];
+    final params = <Object?>[];
+    if (excludeHiddenDuplicates) {
+      whereClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
+    }
+    _appendExclusionSql(exclusions, whereClauses, params);
     final res = _db.select('''
       SELECT TRIM(t.genre) AS g, COUNT(*) AS cnt
       FROM tracks t
       $joinSql
-      WHERE TRIM(t.genre) != '' $dupClause
+      WHERE ${whereClauses.join(' AND ')}
       GROUP BY LOWER(TRIM(t.genre))
       ORDER BY cnt DESC, g COLLATE NOCASE ASC;
-    ''');
+    ''', params);
     return res
         .map((r) => (genre: r['g'] as String, count: r['cnt'] as int))
         .toList();
@@ -408,6 +538,7 @@ class JukeboxDatabase {
     int limit = 120,
     int offset = 0,
     bool excludeHiddenDuplicates = false,
+    List<ExclusionRule> exclusions = const [],
   }) {
     final cleaned = query.trim();
     if (cleaned.isEmpty) {
@@ -417,6 +548,7 @@ class JukeboxDatabase {
         limit: limit,
         offset: offset,
         excludeHiddenDuplicates: excludeHiddenDuplicates,
+        exclusions: exclusions,
       );
     }
 
@@ -433,6 +565,7 @@ class JukeboxDatabase {
         limit: limit,
         offset: offset,
         excludeHiddenDuplicates: excludeHiddenDuplicates,
+        exclusions: exclusions,
       );
     }
 
@@ -459,6 +592,7 @@ class JukeboxDatabase {
     if (excludeHiddenDuplicates) {
       extraClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
     }
+    _appendExclusionSql(exclusions, extraClauses, extraParams);
     final extraSql =
         extraClauses.isEmpty ? '' : 'AND ${extraClauses.join(' AND ')}';
     final safeOffset = offset < 0 ? 0 : offset;
@@ -502,6 +636,7 @@ class JukeboxDatabase {
     String? genre,
     String? directory,
     bool excludeHiddenDuplicates = false,
+    List<ExclusionRule> exclusions = const [],
   }) {
     final cleaned = query.trim();
     final extraClauses = <String>[];
@@ -527,6 +662,7 @@ class JukeboxDatabase {
     if (excludeHiddenDuplicates) {
       extraClauses.add('(td.is_primary IS NULL OR td.is_primary = 1)');
     }
+    _appendExclusionSql(exclusions, extraClauses, extraParams);
 
     final tokens = cleaned.isEmpty
         ? const <String>[]
@@ -580,6 +716,7 @@ class JukeboxDatabase {
     int limit = 200,
     int offset = 0,
     bool excludeHiddenDuplicates = false,
+    List<ExclusionRule> exclusions = const [],
   }) {
     final safeLimit = limit < 1 ? 1 : limit;
     final safeOffset = offset < 0 ? 0 : offset;
@@ -590,6 +727,7 @@ class JukeboxDatabase {
       limit: safeLimit + 1,
       offset: safeOffset,
       excludeHiddenDuplicates: excludeHiddenDuplicates,
+      exclusions: exclusions,
     );
     final hasMore = raw.length > safeLimit;
     final tracks = hasMore ? raw.sublist(0, safeLimit) : raw;
@@ -598,6 +736,7 @@ class JukeboxDatabase {
       genre: genre,
       directory: directory,
       excludeHiddenDuplicates: excludeHiddenDuplicates,
+      exclusions: exclusions,
     );
     return LibrarySearchPage(
       tracks: tracks,
@@ -1658,6 +1797,159 @@ class JukeboxDatabase {
       requestedBy: rawReq.isEmpty ? null : rawReq,
       positionMs: rawPos < 0 ? 0 : rawPos,
     );
+  }
+
+  /// Lists all saved Auto-DJ Party Mood profiles ordered by name.
+  List<PartyMood> listPartyMoods() {
+    final res = _db.select(
+      'SELECT * FROM party_moods ORDER BY name COLLATE NOCASE ASC;',
+    );
+    final list = <PartyMood>[];
+    for (final row in res) {
+      List<String> genres = const [];
+      List<String> folders = const [];
+      try {
+        final decG = jsonDecode(row['genres_json'] as String? ?? '[]');
+        if (decG is List) genres = decG.whereType<String>().toList();
+      } catch (_) {}
+      try {
+        final decF = jsonDecode(row['folders_json'] as String? ?? '[]');
+        if (decF is List) folders = decF.whereType<String>().toList();
+      } catch (_) {}
+      list.add(
+        PartyMood(
+          id: row['id'] as String,
+          name: row['name'] as String,
+          genres: genres,
+          folders: folders,
+          createdAtMs: row['created_at_ms'] as int? ?? 0,
+        ),
+      );
+    }
+    return list;
+  }
+
+  void upsertPartyMood(PartyMood mood) {
+    final now = mood.createdAtMs > 0
+        ? mood.createdAtMs
+        : DateTime.now().millisecondsSinceEpoch;
+    _db.execute('''
+      INSERT INTO party_moods (id, name, genres_json, folders_json, created_at_ms)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        genres_json = excluded.genres_json,
+        folders_json = excluded.folders_json;
+    ''', [
+      mood.id,
+      mood.name.trim(),
+      jsonEncode(mood.genres),
+      jsonEncode(mood.folders),
+      now,
+    ]);
+  }
+
+  void deletePartyMood(String id) {
+    _db.execute('DELETE FROM party_moods WHERE id = ?;', [id]);
+  }
+
+  /// Lists all active "Do Not Play" exclusion rules.
+  List<ExclusionRule> listExclusions() {
+    final res = _db.select(
+      'SELECT * FROM exclusions ORDER BY rule_type ASC, label COLLATE NOCASE ASC, rule_value COLLATE NOCASE ASC;',
+    );
+    return res.map((row) {
+      final typeStr = row['rule_type'] as String? ?? 'track';
+      final scopeStr = row['scope'] as String? ?? 'both';
+      return ExclusionRule(
+        id: row['id'] as int,
+        type: ExclusionRuleType.values.firstWhere(
+          (t) => t.name == typeStr,
+          orElse: () => ExclusionRuleType.track,
+        ),
+        value: row['rule_value'] as String? ?? '',
+        scope: ExclusionScope.values.firstWhere(
+          (s) => s.name == scopeStr,
+          orElse: () => ExclusionScope.both,
+        ),
+        label: row['label'] as String? ?? '',
+        createdAtMs: row['created_at_ms'] as int? ?? 0,
+      );
+    }).toList();
+  }
+
+  ExclusionRule addExclusion({
+    required ExclusionRuleType type,
+    required String value,
+    ExclusionScope scope = ExclusionScope.both,
+    String label = '',
+  }) {
+    final cleanVal = value.trim();
+    final cleanLabel = label.trim().isNotEmpty ? label.trim() : cleanVal;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _db.execute('''
+      INSERT INTO exclusions (rule_type, rule_value, scope, label, created_at_ms)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(rule_type, rule_value) DO UPDATE SET
+        scope = excluded.scope,
+        label = excluded.label;
+    ''', [type.name, cleanVal, scope.name, cleanLabel, now]);
+    final row = _db.select(
+      'SELECT * FROM exclusions WHERE rule_type = ? AND rule_value = ? LIMIT 1;',
+      [type.name, cleanVal],
+    ).first;
+    return ExclusionRule(
+      id: row['id'] as int,
+      type: type,
+      value: cleanVal,
+      scope: scope,
+      label: cleanLabel,
+      createdAtMs: row['created_at_ms'] as int? ?? now,
+    );
+  }
+
+  void removeExclusion(int id) {
+    _db.execute('DELETE FROM exclusions WHERE id = ?;', [id]);
+  }
+
+  void removeExclusionByTypeValue(ExclusionRuleType type, String value) {
+    _db.execute(
+      'DELETE FROM exclusions WHERE rule_type = ? AND rule_value = ?;',
+      [type.name, value.trim()],
+    );
+  }
+
+  /// Returns joined play history rows starting at or after [sinceMs] (newest first).
+  List<SessionHistoryEntry> getSessionHistory({
+    required int sinceMs,
+    int limit = 2000,
+  }) {
+    final rows = _db.select('''
+      SELECT ph.id AS hist_id, ph.track_id, ph.guest_name, ph.started_at_ms, ph.was_skipped,
+             t.title, t.artist, t.album, t.genre, t.file_path, t.duration_ms
+      FROM play_history ph
+      INNER JOIN tracks t ON t.id = ph.track_id
+      WHERE ph.started_at_ms >= ?
+      ORDER BY ph.started_at_ms DESC
+      LIMIT ?;
+    ''', [sinceMs, limit]);
+    return rows
+        .map(
+          (r) => SessionHistoryEntry(
+            id: r['hist_id'] as int,
+            trackId: r['track_id'] as String,
+            title: r['title'] as String? ?? '',
+            artist: r['artist'] as String? ?? '',
+            album: r['album'] as String? ?? '',
+            genre: r['genre'] as String? ?? '',
+            filePath: r['file_path'] as String? ?? '',
+            durationMs: r['duration_ms'] as int? ?? 0,
+            guestName: r['guest_name'] as String? ?? 'Unknown',
+            startedAtMs: r['started_at_ms'] as int? ?? 0,
+            wasSkipped: (r['was_skipped'] as int? ?? 0) != 0,
+          ),
+        )
+        .toList();
   }
 
   Track _rowToTrack(Row row) {

@@ -239,6 +239,7 @@ class LanServer {
     if (req.method == 'GET' && path == 'api/library/genres') {
       final genres = database.getGenreCounts(
         excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
+        exclusions: orchestrator.guestExclusions,
       );
       return _jsonOk({
         'genres': genres
@@ -261,6 +262,7 @@ class LanServer {
         limit: limit,
         offset: offset,
         excludeHiddenDuplicates: orchestrator.snapshot.autoFilterDuplicates,
+        exclusions: orchestrator.guestExclusions,
       );
       return _jsonOk({
         'tracks': page.tracks.map((t) => t.toJson()).toList(),
@@ -286,14 +288,50 @@ class LanServer {
         'currentTrack': currentJson,
         'requestedBy': snap.currentRequestedBy,
         'isPlaying': snap.isPlaying,
+        'voteToSkipThreshold': snap.voteToSkipThreshold,
+        'skipVoteCount': snap.currentSkipVoteCount,
+        'hasVotedSkip': orchestrator.hasGuestVotedSkip(viewerId),
+        'maxGuestQueueSize': snap.maxGuestQueueSize,
+        'maxTrackDurationMinutes': snap.maxTrackDurationMinutes,
+        'requireUploadApproval': snap.requireUploadApproval,
         'queue': [
           for (var i = 0; i < snap.queue.length; i++)
             {
               ...snap.queue[i].toJson(viewerGuestId: viewerId),
               'isLockedNext': i == 0 && !snap.queue[i].isAutoDj,
+              'canRemove': viewerId != null &&
+                  !snap.queue[i].isAutoDj &&
+                  snap.queue[i].guestId == viewerId &&
+                  !(i == 0 && !snap.queue[i].isAutoDj),
             },
         ],
       });
+    }
+
+    if (req.method == 'POST' && path == 'api/playback/vote-skip') {
+      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final guestId = (body['guestId'] as String?)?.trim() ?? '';
+      if (guestId.isEmpty) {
+        return _jsonError(400, 'Missing guestId');
+      }
+      final res = await orchestrator.toggleSkipVote(guestId);
+      return _jsonOk({
+        'ok': res.ok,
+        'votes': res.votes,
+        'threshold': res.threshold,
+        'skipped': res.skipped,
+        'error': res.error,
+      });
+    }
+
+    if (req.method == 'DELETE' && path.startsWith('api/queue/')) {
+      final entryId = Uri.decodeComponent(path.substring('api/queue/'.length));
+      final guestId = req.url.queryParameters['guestId']?.trim() ?? '';
+      final res = orchestrator.removeOwnQueueEntry(
+        entryId: entryId,
+        guestId: guestId,
+      );
+      return _jsonOk({'ok': res.ok, 'error': res.error});
     }
 
     if (req.method == 'POST' && path == 'api/queue') {
@@ -467,7 +505,85 @@ class LanServer {
             (g == null || g.isEmpty) ? null : g,
           );
         }
+        if (body.containsKey('activePartyMoodId')) {
+          final m = (body['activePartyMoodId'] as String?)?.trim();
+          orchestrator.setActivePartyMood((m == null || m.isEmpty) ? null : m);
+        }
+        if (body['maxTrackDurationMinutes'] is num) {
+          orchestrator.setMaxTrackDurationMinutes(
+            (body['maxTrackDurationMinutes'] as num).round(),
+          );
+        }
+        if (body['maxGuestQueueSize'] is num) {
+          orchestrator.setMaxGuestQueueSize(
+            (body['maxGuestQueueSize'] as num).round(),
+          );
+        }
+        if (body['voteToSkipThreshold'] is num) {
+          orchestrator.setVoteToSkipThreshold(
+            (body['voteToSkipThreshold'] as num).round(),
+          );
+        }
+        if (body['requireUploadApproval'] is bool) {
+          orchestrator.setRequireUploadApproval(
+            body['requireUploadApproval'] as bool,
+          );
+        }
         return _jsonOk(_buildHostStateMap());
+      }
+
+      if (req.method == 'POST' &&
+          path.startsWith('api/host/uploads/') &&
+          path.endsWith('/approve')) {
+        final parts = path.split('/');
+        if (parts.length == 5) {
+          final id = Uri.decodeComponent(parts[3]);
+          final res = await orchestrator.approvePendingUpload(id);
+          return _jsonOk({
+            'ok': res?.accepted ?? false,
+            'error': res?.rejectionReason,
+            ..._buildHostStateMap(),
+          });
+        }
+      }
+
+      if (req.method == 'DELETE' && path.startsWith('api/host/uploads/')) {
+        final id = Uri.decodeComponent(
+          path.substring('api/host/uploads/'.length),
+        );
+        final ok = orchestrator.rejectPendingUpload(id);
+        return _jsonOk({'ok': ok, ..._buildHostStateMap()});
+      }
+
+      if (req.method == 'GET' && path == 'api/host/history') {
+        return _jsonOk(orchestrator.getPartyRecapStats().toJson());
+      }
+
+      if (req.method == 'POST' && path == 'api/host/session/reset') {
+        orchestrator.startNewPartySession();
+        return _jsonOk(_buildHostStateMap());
+      }
+
+      if (req.method == 'GET' && path == 'api/host/export.m3u') {
+        final m3u = orchestrator.getPartyRecapStats().toM3u();
+        return Response.ok(
+          m3u,
+          headers: {
+            'Content-Type': 'audio/x-mpegurl; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="party-playlist.m3u"',
+          },
+        );
+      }
+
+      if (req.method == 'GET' && path == 'api/host/export.csv') {
+        final csv = orchestrator.getPartyRecapStats().toCsv();
+        return Response.ok(
+          csv,
+          headers: {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="party-history.csv"',
+          },
+        );
       }
 
       if (req.method == 'POST' && path == 'api/host/announce') {
@@ -566,6 +682,20 @@ class LanServer {
     );
     if (track == null) {
       return _jsonError(500, 'Could not index uploaded track.');
+    }
+
+    if (orchestrator.snapshot.requireUploadApproval) {
+      orchestrator.addPendingUpload(
+        track: track,
+        guestId: guestId,
+        guestName: guestName,
+      );
+      return _jsonOk({
+        'accepted': true,
+        'pendingApproval': true,
+        'title': track.title,
+        'message': 'Uploaded "${track.title}" — waiting for host approval.',
+      });
     }
 
     final res = await orchestrator.enqueueTrack(
@@ -678,6 +808,14 @@ class LanServer {
       'maxVolumeCeiling': snap.maxVolumeCeiling,
       'autoDjEnabled': snap.autoDjEnabled,
       'autoDjPreferredGenre': snap.autoDjPreferredGenre,
+      'partyMoods': snap.partyMoods.map((m) => m.toJson()).toList(),
+      'activePartyMoodId': snap.activePartyMoodId,
+      'maxTrackDurationMinutes': snap.maxTrackDurationMinutes,
+      'maxGuestQueueSize': snap.maxGuestQueueSize,
+      'voteToSkipThreshold': snap.voteToSkipThreshold,
+      'requireUploadApproval': snap.requireUploadApproval,
+      'pendingUploads': snap.pendingUploads.map((u) => u.toJson()).toList(),
+      'sessionPlayedCount': orchestrator.getPartyRecapStats().totalPlayed,
       'guestUploadsEnabled': snap.guestUploadsEnabled,
       'connectedGuests': connectedGuestCount,
       'announcement': snap.activeStageAnnouncement,
@@ -727,6 +865,10 @@ class LanServer {
       'isPlaying': snap.isPlaying,
       'showQrInStageView': snap.showQrInStageView,
       'guestUrl': lanUrl,
+      'wifiSsid': snap.wifiSsid.trim(),
+      'hasWifiQr': snap.wifiSsid.trim().isNotEmpty,
+      'wifiQrKey':
+          '${snap.wifiSsid}_${snap.wifiPassword.hashCode}_${snap.wifiSecurity}',
       'isBlending': snap.isBlending,
       'blendProgress': orchestrator.blendProgressNotifier.value,
       'lyrics': stageLyrics?.lines.map((l) => l.toJson()).toList() ?? [],

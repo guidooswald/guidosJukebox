@@ -8,6 +8,8 @@ import '../../data/library_scanner.dart';
 import '../core/jukebox_themes.dart';
 import 'database_maintenance_dialog.dart';
 import 'duplicate_finder_dialog.dart';
+import 'party_curation_dialog.dart';
+import 'party_history_dialog.dart';
 
 /// Host Settings & PIN Administration Dialog.
 class HostSettingsDialog extends StatefulWidget {
@@ -768,6 +770,151 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       ),
                     ),
                     _buildReplayCooldownSetting(p, snap.replayCooldownMinutes),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Crowd Rules & Party Mood',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: p.raised,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String?>(
+                                value: snap.partyMoods.any(
+                                  (m) => m.id == snap.activePartyMoodId,
+                                )
+                                    ? snap.activePartyMoodId
+                                    : null,
+                                isExpanded: true,
+                                dropdownColor: p.surface,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13,
+                                ),
+                                items: [
+                                  const DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text(
+                                      'Active Mood: Default Auto-DJ',
+                                    ),
+                                  ),
+                                  for (final m in snap.partyMoods)
+                                    DropdownMenuItem<String?>(
+                                      value: m.id,
+                                      child: Text('Mood: ${m.name}'),
+                                    ),
+                                ],
+                                onChanged:
+                                    widget.orchestrator.setActivePartyMood,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Max Guest Track Duration',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final mins in const [0, 5, 8, 10, 15])
+                                ChoiceChip(
+                                  label: Text(
+                                    mins == 0 ? 'Off' : '${mins}m',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  selected:
+                                      snap.maxTrackDurationMinutes == mins,
+                                  onSelected: (_) => widget.orchestrator
+                                      .setMaxTrackDurationMinutes(mins),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Max Active Songs per Guest',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final cap in const [0, 2, 3, 4, 5, 8])
+                                ChoiceChip(
+                                  label: Text(
+                                    cap == 0 ? 'Unlimited' : '$cap',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  selected: snap.maxGuestQueueSize == cap,
+                                  onSelected: (_) => widget.orchestrator
+                                      .setMaxGuestQueueSize(cap),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Crowd Vote-to-Skip Threshold',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final t in const [0, 2, 3, 4, 5])
+                                ChoiceChip(
+                                  label: Text(
+                                    t == 0 ? 'Off' : '$t guests',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  selected: snap.voteToSkipThreshold == t,
+                                  onSelected: (_) => widget.orchestrator
+                                      .setVoteToSkipThreshold(t),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Require Host Approval for Guest Uploads',
+                      ),
+                      subtitle: const Text(
+                        'Hold uploaded audio on /host until approved (off = auto-approve for trusted friends)',
+                      ),
+                      value: snap.requireUploadApproval,
+                      onChanged: widget.orchestrator.setRequireUploadApproval,
+                    ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Online Lyrics & Cover Art'),
@@ -830,6 +977,31 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            showDialog<void>(
+                              context: context,
+                              builder: (_) => PartyCurationDialog(
+                                orchestrator: widget.orchestrator,
+                                database: widget.database,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                          label: const Text('Party Moods & Do Not Play...'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            showDialog<void>(
+                              context: context,
+                              builder: (_) => PartyHistoryDialog(
+                                orchestrator: widget.orchestrator,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.history, size: 16),
+                          label: const Text('Party History & Export...'),
+                        ),
                         OutlinedButton.icon(
                           onPressed: () {
                             showDialog<void>(

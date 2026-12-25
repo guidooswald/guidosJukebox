@@ -501,6 +501,31 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
                         ),
                         if (widget.orchestrator != null) ...[
                           OutlinedButton.icon(
+                            onPressed: () {
+                              final excluded = widget.orchestrator!
+                                  .toggleTrackDoNotPlay(_track);
+                              if (mounted) {
+                                setState(() {
+                                  _statusIsError = false;
+                                  _statusMessage = excluded
+                                      ? 'Added to Do Not Play list.'
+                                      : 'Removed from Do Not Play list.';
+                                });
+                              }
+                            },
+                            icon: Icon(
+                              widget.orchestrator!.isTrackExcluded(_track.id)
+                                  ? Icons.check_circle_outline
+                                  : Icons.block,
+                              size: 16,
+                            ),
+                            label: Text(
+                              widget.orchestrator!.isTrackExcluded(_track.id)
+                                  ? 'Allow Song'
+                                  : 'Do Not Play',
+                            ),
+                          ),
+                          OutlinedButton.icon(
                             onPressed: _openArtworkSearch,
                             icon: const Icon(
                               Icons.image_search_outlined,

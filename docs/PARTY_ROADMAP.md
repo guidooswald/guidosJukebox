@@ -34,7 +34,7 @@ Goal: 6+ hours of worry-free party uptime and effortless host control from a pho
 
 ---
 
-## Phase 2 — Library Curation, Auto-DJ Moods & Crowd Governance
+## Phase 2 — Library Curation, Auto-DJ Moods & Crowd Governance *(Implemented in `v0.1.0+29` + Wi-Fi QR in Stage View)*
 
 Goal: Keep a 77,639-track library tightly curated for the vibe of the night with fair crowd moderation.
 

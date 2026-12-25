@@ -377,6 +377,7 @@ class EmbeddedWebPages {
           <div class="np-title" id="npTitle">Nothing playing yet</div>
           <div class="np-sub" id="npSub">Pick a song below to start the party</div>
         </div>
+        <button class="btn hidden" id="skipVoteBtn" type="button" title="Vote to skip the current song" style="white-space:nowrap;">Skip</button>
       </section>
       <div class="tabs">
         <button class="tab active" data-view="queue">Up Next</button>
@@ -548,7 +549,7 @@ class EmbeddedWebPages {
 
     let lastQueueSig = '';
     function renderQueueAnimated(qList, queue) {
-      const sig = queue.map(e => `${e.id}:${e.voteScore}:${e.hasVoted ? 1 : 0}:${e.isOwn ? 1 : 0}:${e.isLockedNext ? 1 : 0}:${e.guestName}`).join('|');
+      const sig = queue.map(e => `${e.id}:${e.voteScore}:${e.hasVoted ? 1 : 0}:${e.isOwn ? 1 : 0}:${e.canRemove ? 1 : 0}:${e.isLockedNext ? 1 : 0}:${e.guestName}`).join('|');
       if (sig === lastQueueSig) return;
       lastQueueSig = sig;
 
@@ -575,7 +576,10 @@ class EmbeddedWebPages {
           </div>
           ${e.isLockedNext
             ? '<span class="lock-badge" title="Locked as next song — upvotes move songs up to #2 max">&#128274; Next</span>'
-            : `<button class="btn ${e.hasVoted ? 'voted' : ''}" ${e.isOwn ? 'disabled title="Your song (cannot self-upvote)"' : `onclick="vote('${e.id}')"`}>&#9650; ${e.voteScore}</button>`}
+            : `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                <button class="btn ${e.hasVoted ? 'voted' : ''}" ${e.isOwn ? 'disabled title="Your song (cannot self-upvote)"' : `onclick="vote('${e.id}')"`}>&#9650; ${e.voteScore}</button>
+                ${e.canRemove ? `<button class="btn" title="Remove your song from queue" aria-label="Remove song" onclick="removeOwn('${e.id}')" style="padding:7px 9px;color:var(--muted);">&times;</button>` : ''}
+              </div>`}
         </div>
       `).join('');
 
@@ -630,6 +634,16 @@ class EmbeddedWebPages {
         art.style.visibility = 'visible';
       } else {
         art.style.visibility = 'hidden';
+      }
+
+      const skipBtn = document.getElementById('skipVoteBtn');
+      const skipThresh = data.voteToSkipThreshold || 0;
+      if (np && skipThresh > 0) {
+        skipBtn.classList.remove('hidden');
+        skipBtn.classList.toggle('voted', !!data.hasVotedSkip);
+        skipBtn.textContent = 'Skip (' + (data.skipVoteCount || 0) + '/' + skipThresh + ')';
+      } else {
+        skipBtn.classList.add('hidden');
       }
 
       renderQueueAnimated(document.getElementById('queueList'), data.queue || []);
@@ -847,6 +861,33 @@ class EmbeddedWebPages {
       refreshState();
     };
 
+    window.removeOwn = async (entryId) => {
+      const res = await fetch(
+        '/api/queue/' + encodeURIComponent(entryId) + '?guestId=' + encodeURIComponent(guestId),
+        { method: 'DELETE' }
+      );
+      const data = await res.json();
+      showToast(data.ok ? 'Removed from queue' : (data.error || 'Could not remove'));
+      refreshState();
+    };
+
+    document.getElementById('skipVoteBtn').onclick = async () => {
+      const res = await fetch('/api/playback/vote-skip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ guestId })
+      });
+      const data = await res.json();
+      if (!data.ok && data.error) {
+        showToast(data.error);
+      } else if (data.skipped) {
+        showToast('Crowd voted to skip!');
+      } else {
+        showToast('Skip vote: ' + data.votes + '/' + data.threshold);
+      }
+      refreshState();
+    };
+
     let searchTimer;
     document.getElementById('searchBox').addEventListener('input', () => {
       clearTimeout(searchTimer);
@@ -873,7 +914,9 @@ class EmbeddedWebPages {
       });
       const data = await res.json();
       if (res.ok && data.accepted) {
-        status.textContent = 'Uploaded & queued: ' + data.title;
+        status.textContent = data.pendingApproval
+          ? (data.message || ('Uploaded — waiting for host approval: ' + data.title))
+          : ('Uploaded & queued: ' + data.title);
         input.value = '';
         refreshState();
       } else {
@@ -1032,6 +1075,9 @@ class EmbeddedWebPages {
       cursor: pointer; flex-shrink: 0;
     }
     .fs-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .stage-qr-group {
+      display: flex; align-items: stretch; gap: 10px; flex-shrink: 0;
+    }
     .stage-qr-card {
       display: flex; align-items: center; gap: 12px;
       padding: 10px 14px 10px 10px;
@@ -1210,11 +1256,20 @@ class EmbeddedWebPages {
         </div>
       </div>
       <span class="pill accent" id="mixBadge" style="display:none;">MIXING</span>
-      <div class="stage-qr-card" id="stageQrCard" style="display:none;">
-        <img class="stage-qr-img" id="stageQrImg" src="/api/qr.svg" alt="QR Code" />
-        <div>
-          <div class="stage-qr-label">Scan to Add Songs</div>
-          <div class="stage-qr-url" id="stageQrUrl"></div>
+      <div class="stage-qr-group" id="stageQrGroup" style="display:none;">
+        <div class="stage-qr-card" id="stageWifiQrCard" style="display:none;">
+          <img class="stage-qr-img" id="stageWifiQrImg" src="/api/wifi-qr.svg" alt="Wi-Fi QR Code" />
+          <div>
+            <div class="stage-qr-label">1. Join Wi-Fi</div>
+            <div class="stage-qr-url" id="stageWifiSsid"></div>
+          </div>
+        </div>
+        <div class="stage-qr-card" id="stageQrCard" style="display:none;">
+          <img class="stage-qr-img" id="stageQrImg" src="/api/qr.svg" alt="QR Code" />
+          <div>
+            <div class="stage-qr-label" id="stageQrLabel">Scan to Add Songs</div>
+            <div class="stage-qr-url" id="stageQrUrl"></div>
+          </div>
         </div>
       </div>
       <button class="fs-btn" id="fsBtn" title="Enter Fullscreen" aria-label="Enter Fullscreen">
@@ -1473,12 +1528,30 @@ class EmbeddedWebPages {
           } else {
             reqBadge.style.display = 'none';
           }
+          const qrGroup = document.getElementById('stageQrGroup');
           const qrCard = document.getElementById('stageQrCard');
+          const wifiCard = document.getElementById('stageWifiQrCard');
           if (msg.showQrInStageView && msg.guestUrl) {
+            qrGroup.style.display = 'flex';
             document.getElementById('stageQrUrl').textContent = msg.guestUrl;
             qrCard.style.display = 'flex';
+            if (msg.hasWifiQr && msg.wifiSsid) {
+              document.getElementById('stageWifiSsid').textContent = msg.wifiSsid;
+              const wifiImg = document.getElementById('stageWifiQrImg');
+              const desiredSrc = '/api/wifi-qr.svg?v=' + encodeURIComponent(msg.wifiQrKey || '');
+              if (wifiImg.getAttribute('src') !== desiredSrc) {
+                wifiImg.setAttribute('src', desiredSrc);
+              }
+              wifiCard.style.display = 'flex';
+              document.getElementById('stageQrLabel').textContent = '2. Open Jukebox';
+            } else {
+              wifiCard.style.display = 'none';
+              document.getElementById('stageQrLabel').textContent = 'Scan to Add Songs';
+            }
           } else {
+            qrGroup.style.display = 'none';
             qrCard.style.display = 'none';
+            wifiCard.style.display = 'none';
           }
           syncStageArt(np ? np.id : null, !!(np && np.hasArtwork), np ? np.artworkKey : '');
           currentPosMs = msg.positionMs || 0;
@@ -1690,6 +1763,11 @@ class EmbeddedWebPages {
         </div>
       </section>
 
+      <section class="card hidden" id="pendingUploadsCard">
+        <div class="card-title">Pending Guest Uploads</div>
+        <div id="pendingUploadsList" class="q-list"></div>
+      </section>
+
       <section class="card">
         <div class="card-title">Up Next Queue</div>
         <div id="queueList" class="q-list"></div>
@@ -1705,11 +1783,64 @@ class EmbeddedWebPages {
           <span>Allow Guest Phone Uploads</span>
           <input id="uploadsChk" type="checkbox" />
         </label>
+        <label class="toggle-row">
+          <span>Require Approval for Uploads</span>
+          <input id="reqApprovalChk" type="checkbox" />
+        </label>
+        <div>
+          <div class="card-title" style="margin:6px 0;">Party Mood (Auto-DJ)</div>
+          <select id="moodSelect">
+            <option value="">Default Auto-DJ</option>
+          </select>
+        </div>
         <div>
           <div class="card-title" style="margin:6px 0;">Auto-DJ Preferred Genre</div>
           <select id="genreSelect">
             <option value="">Any Genre (All Tracks)</option>
           </select>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:4px;">
+          <div>
+            <div class="card-title" style="margin-bottom:4px;">Max Length</div>
+            <select id="maxDurSelect">
+              <option value="0">Off</option>
+              <option value="5">5m</option>
+              <option value="8">8m</option>
+              <option value="10">10m</option>
+              <option value="15">15m</option>
+            </select>
+          </div>
+          <div>
+            <div class="card-title" style="margin-bottom:4px;">Cap / Guest</div>
+            <select id="maxQueueSelect">
+              <option value="0">Off</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="8">8</option>
+            </select>
+          </div>
+          <div>
+            <div class="card-title" style="margin-bottom:4px;">Vote Skip</div>
+            <select id="skipThreshSelect">
+              <option value="0">Off</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Party Session Recap &amp; Export</div>
+        <div style="font-size:13px;color:var(--muted);" id="sessionSummaryText">0 tracks played this session</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <button type="button" class="btn" id="exportM3uBtn" style="flex:1;">Export M3U</button>
+          <button type="button" class="btn" id="exportCsvBtn" style="flex:1;">Export CSV</button>
+          <button type="button" class="btn danger" id="resetSessionBtn">New Session</button>
         </div>
       </section>
     </div>
@@ -1784,6 +1915,41 @@ class EmbeddedWebPages {
 
       document.getElementById('autoDjChk').checked = !!s.autoDjEnabled;
       document.getElementById('uploadsChk').checked = !!s.guestUploadsEnabled;
+      document.getElementById('reqApprovalChk').checked = !!s.requireUploadApproval;
+      document.getElementById('maxDurSelect').value = String(s.maxTrackDurationMinutes ?? 8);
+      document.getElementById('maxQueueSelect').value = String(s.maxGuestQueueSize ?? 4);
+      document.getElementById('skipThreshSelect').value = String(s.voteToSkipThreshold ?? 0);
+      document.getElementById('sessionSummaryText').textContent = (s.sessionPlayedCount || 0) + ' track(s) played this session';
+
+      const moodSel = document.getElementById('moodSelect');
+      const curMood = s.activePartyMoodId || '';
+      const moodOpts = ['<option value="">Default Auto-DJ</option>'];
+      for (const m of (s.partyMoods || [])) {
+        const sel = curMood === m.id ? ' selected' : '';
+        moodOpts.push(`<option value="${esc(m.id)}"${sel}>${esc(m.name)}</option>`);
+      }
+      moodSel.innerHTML = moodOpts.join('');
+
+      const pendCard = document.getElementById('pendingUploadsCard');
+      const pendList = document.getElementById('pendingUploadsList');
+      const pending = s.pendingUploads || [];
+      if (pending.length > 0) {
+        pendCard.classList.remove('hidden');
+        pendList.innerHTML = pending.map(u => `
+          <div class="q-row">
+            <div class="q-info">
+              <div class="q-title">${esc(u.track.title)}</div>
+              <div class="q-sub">${esc(u.track.artist)} • Uploaded by ${esc(u.guestName)}</div>
+            </div>
+            <div class="q-actions">
+              <button type="button" class="btn sm primary" data-uact="approve" data-uid="${esc(u.id)}">Approve</button>
+              <button type="button" class="btn sm danger" data-uact="reject" data-uid="${esc(u.id)}">Reject</button>
+            </div>
+          </div>
+        `).join('');
+      } else {
+        pendCard.classList.add('hidden');
+      }
 
       const genreSel = document.getElementById('genreSelect');
       const curGenre = s.autoDjPreferredGenre || '';
@@ -1948,7 +2114,45 @@ class EmbeddedWebPages {
     }
     document.getElementById('autoDjChk').onchange = (ev) => saveQuickSettings({ autoDjEnabled: ev.target.checked }).catch(() => {});
     document.getElementById('uploadsChk').onchange = (ev) => saveQuickSettings({ guestUploadsEnabled: ev.target.checked }).catch(() => {});
+    document.getElementById('reqApprovalChk').onchange = (ev) => saveQuickSettings({ requireUploadApproval: ev.target.checked }).catch(() => {});
+    document.getElementById('moodSelect').onchange = (ev) => saveQuickSettings({ activePartyMoodId: ev.target.value }).catch(() => {});
     document.getElementById('genreSelect').onchange = (ev) => saveQuickSettings({ autoDjPreferredGenre: ev.target.value }).catch(() => {});
+    document.getElementById('maxDurSelect').onchange = (ev) => saveQuickSettings({ maxTrackDurationMinutes: Number(ev.target.value) }).catch(() => {});
+    document.getElementById('maxQueueSelect').onchange = (ev) => saveQuickSettings({ maxGuestQueueSize: Number(ev.target.value) }).catch(() => {});
+    document.getElementById('skipThreshSelect').onchange = (ev) => saveQuickSettings({ voteToSkipThreshold: Number(ev.target.value) }).catch(() => {});
+
+    document.getElementById('pendingUploadsList').addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button[data-uact]');
+      if (!btn) return;
+      const uid = btn.dataset.uid;
+      if (btn.dataset.uact === 'approve') {
+        const res = await hostFetch('/api/host/uploads/' + encodeURIComponent(uid) + '/approve', { method: 'POST' });
+        if (res.ok) { renderState(await res.json()); showToast('Approved & queued'); }
+      } else {
+        const res = await hostFetch('/api/host/uploads/' + encodeURIComponent(uid), { method: 'DELETE' });
+        if (res.ok) { renderState(await res.json()); showToast('Upload rejected'); }
+      }
+    });
+
+    async function downloadProtectedExport(url, filename) {
+      const res = await hostFetch(url);
+      if (!res.ok) { showToast('Export failed'); return; }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+    document.getElementById('exportM3uBtn').onclick = () => downloadProtectedExport('/api/host/export.m3u', 'party-playlist.m3u').catch(() => {});
+    document.getElementById('exportCsvBtn').onclick = () => downloadProtectedExport('/api/host/export.csv', 'party-history.csv').catch(() => {});
+    document.getElementById('resetSessionBtn').onclick = async () => {
+      if (!confirm('Start a new party session recap? (Full history stays in SQLite.)')) return;
+      const res = await hostFetch('/api/host/session/reset', { method: 'POST' });
+      if (res.ok) { renderState(await res.json()); showToast('New party session started'); }
+    };
 
     function connectWs() {
       const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';

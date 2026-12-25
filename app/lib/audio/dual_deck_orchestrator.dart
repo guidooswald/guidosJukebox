@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../core/models/lyrics_data.dart';
+import '../core/models/party_curation.dart';
 import '../core/models/playback_state.dart';
 import '../core/models/queue_entry.dart';
 import '../core/models/track.dart';
@@ -86,6 +87,16 @@ class DualDeckOrchestrator extends ChangeNotifier {
   Timer? _announcementTimer;
   bool _announcementAutoDucked = false;
   int _lastSessionSaveMs = 0;
+
+  final Set<String> _skipVoterIds = <String>{};
+  final List<PendingGuestUpload> _pendingUploads = <PendingGuestUpload>[];
+  int _pendingUploadCounter = 1;
+
+  List<ExclusionRule> get guestExclusions =>
+      _snapshot.exclusions.where((e) => e.appliesToGuests).toList(growable: false);
+
+  bool hasGuestVotedSkip(String? guestId) =>
+      guestId != null && _skipVoterIds.contains(guestId);
 
   final StreamController<String> _events = StreamController<String>.broadcast();
   Stream<String> get serverEvents => _events.stream;
@@ -219,6 +230,35 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final wifiPassword = database.getSetting('wifi_password') ?? '';
     final wifiSecurity = database.getSetting('wifi_security') ?? 'WPA';
 
+    final partyMoods = database.listPartyMoods();
+    final rawMoodId = database.getSetting('active_party_mood_id')?.trim();
+    final activeMoodId = (rawMoodId != null &&
+            rawMoodId.isNotEmpty &&
+            partyMoods.any((m) => m.id == rawMoodId))
+        ? rawMoodId
+        : null;
+    final exclusions = database.listExclusions();
+    final rawMaxDur =
+        int.tryParse(database.getSetting('max_track_duration_min') ?? '');
+    final maxDurMin = (rawMaxDur ?? 8).clamp(0, 60);
+    final rawMaxQueue =
+        int.tryParse(database.getSetting('max_guest_queue_size') ?? '');
+    final maxGuestQueue = (rawMaxQueue ?? 4).clamp(0, 30);
+    final rawSkipThresh =
+        int.tryParse(database.getSetting('vote_to_skip_threshold') ?? '');
+    final voteToSkip = (rawSkipThresh ?? 0).clamp(0, 25);
+    final reqUploadApproval =
+        database.getSetting('require_upload_approval') == 'true';
+    var sessionStarted =
+        int.tryParse(database.getSetting('party_session_started_at_ms') ?? '') ??
+            0;
+    if (sessionStarted <= 0) {
+      sessionStarted = DateTime.now().millisecondsSinceEpoch;
+      database.setSetting('party_session_started_at_ms', '$sessionStarted');
+    }
+    queueEngine.setMaxGuestQueueSize(maxGuestQueue);
+    queueEngine.setMaxTrackDurationSec(maxDurMin * 60);
+
     _snapshot = _snapshot.copyWith(
       volume: math.min(vol ?? 0.85, maxCeiling),
       maxVolumeCeiling: maxCeiling,
@@ -227,6 +267,17 @@ class DualDeckOrchestrator extends ChangeNotifier {
       wifiSsid: wifiSsid,
       wifiPassword: wifiPassword,
       wifiSecurity: wifiSecurity.isEmpty ? 'WPA' : wifiSecurity,
+      partyMoods: partyMoods,
+      activePartyMoodId: activeMoodId,
+      clearActivePartyMoodId: activeMoodId == null,
+      exclusions: exclusions,
+      maxTrackDurationMinutes: maxDurMin,
+      maxGuestQueueSize: maxGuestQueue,
+      voteToSkipThreshold: voteToSkip,
+      currentSkipVoteCount: _skipVoterIds.length,
+      requireUploadApproval: reqUploadApproval,
+      pendingUploads: List.unmodifiable(_pendingUploads),
+      partySessionStartedAtMs: sessionStarted,
       blendDurationSec: blendSec ?? 8.0,
       beatDetectionEnabled: beatDet != 'false',
       silenceCutEnabled: silenceCut != 'false',
@@ -386,6 +437,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     queueEngine.markTrackPlayed(track.id);
     database.recordPlayHistory(trackId: track.id, guestName: requestedBy);
     _currentRequestedByGuestId = requestedByGuestId;
+    _skipVoterIds.clear();
     _skippedSilenceStarts.clear();
     if (_autoDjPreviewTrack?.id == track.id) {
       _autoDjPreviewTrack = null;
@@ -403,6 +455,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       isPlaying: true,
       isBlending: false,
       blendProgress: 0.0,
+      currentSkipVoteCount: 0,
       clearPreviousTrack: true,
       clearNextTrack: true,
       clearFollowingTrack: true,
@@ -629,6 +682,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     required String guestId,
     required String guestName,
     bool bypassCooldown = false,
+    bool bypassLimits = false,
   }) async {
     if (_snapshot.currentTrack?.id == track.id) {
       return EnqueueResult.rejected(
@@ -636,6 +690,16 @@ class DualDeckOrchestrator extends ChangeNotifier {
       );
     }
     track = database.getTrackById(track.id) ?? track;
+
+    if (!bypassLimits) {
+      for (final rule in guestExclusions) {
+        if (rule.matchesTrack(track)) {
+          return EnqueueResult.rejected(
+            '"${track.title}" is on the host\'s Do Not Play list.',
+          );
+        }
+      }
+    }
 
     if (!bypassCooldown) {
       final cooldownMsg = queueEngine.cooldownRejectionMessage(track);
@@ -646,6 +710,13 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
     // If completely idle, start playing right away for instant jukebox gratification.
     if (_snapshot.currentTrack == null && queueEngine.entries.isEmpty) {
+      if (!bypassLimits &&
+          _snapshot.maxTrackDurationMinutes > 0 &&
+          track.durationMs > _snapshot.maxTrackDurationMinutes * 60000) {
+        return EnqueueResult.rejected(
+          '"${track.title}" exceeds the ${_snapshot.maxTrackDurationMinutes}m max track length.',
+        );
+      }
       await playTrackNow(
         track,
         requestedBy: guestName,
@@ -671,6 +742,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       guestId: guestId,
       guestName: guestName,
       bypassCooldown: bypassCooldown,
+      bypassLimits: bypassLimits,
     );
     if (result.accepted) {
       _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
@@ -968,6 +1040,315 @@ class DualDeckOrchestrator extends ChangeNotifier {
       wifiSecurity: cleanSec,
     );
     notifyListeners();
+    _events.add('state_sync');
+  }
+
+  /// Allows a guest to cancel their own unlocked queued track.
+  ({bool ok, String? error}) removeOwnQueueEntry({
+    required String entryId,
+    required String guestId,
+  }) {
+    final res = queueEngine.removeOwnEntry(entryId: entryId, guestId: guestId);
+    if (res.ok) {
+      _snapshot = _snapshot.copyWith(queue: queueEngine.entries);
+      _persistSessionQueue();
+      _syncNextTrackPreview(notify: false);
+      notifyListeners();
+      _events.add('queue_updated');
+      _prefetchUpcomingArtwork();
+      unawaited(_ensureAnalysisForCurrentAndNext());
+    }
+    return res;
+  }
+
+  /// Toggles a crowd vote-to-skip for [guestId] and skips once threshold is reached.
+  Future<({bool ok, int votes, int threshold, bool skipped, String? error})>
+      toggleSkipVote(String guestId) async {
+    final thresh = _snapshot.voteToSkipThreshold;
+    if (thresh <= 0) {
+      return (
+        ok: false,
+        votes: 0,
+        threshold: 0,
+        skipped: false,
+        error: 'Vote-to-skip is disabled by the host.',
+      );
+    }
+    if (_snapshot.currentTrack == null) {
+      return (
+        ok: false,
+        votes: 0,
+        threshold: thresh,
+        skipped: false,
+        error: 'Nothing is playing right now.',
+      );
+    }
+    if (_skipVoterIds.contains(guestId)) {
+      _skipVoterIds.remove(guestId);
+    } else {
+      _skipVoterIds.add(guestId);
+    }
+    final count = _skipVoterIds.length;
+    if (count >= thresh) {
+      _skipVoterIds.clear();
+      _snapshot = _snapshot.copyWith(currentSkipVoteCount: 0);
+      noticeNotifier.value = 'Crowd voted to skip!';
+      showStageAnnouncement('Crowd voted to skip — next track!', durationSec: 5);
+      await blendNext(manualSkip: true);
+      return (
+        ok: true,
+        votes: count,
+        threshold: thresh,
+        skipped: true,
+        error: null,
+      );
+    }
+    _snapshot = _snapshot.copyWith(currentSkipVoteCount: count);
+    notifyListeners();
+    _events.add('state_sync');
+    return (
+      ok: true,
+      votes: count,
+      threshold: thresh,
+      skipped: false,
+      error: null,
+    );
+  }
+
+  PendingGuestUpload addPendingUpload({
+    required Track track,
+    required String guestId,
+    required String guestName,
+  }) {
+    final item = PendingGuestUpload(
+      id: 'upl_${_pendingUploadCounter++}',
+      track: track,
+      guestId: guestId,
+      guestName: guestName,
+      uploadedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    _pendingUploads.add(item);
+    _snapshot = _snapshot.copyWith(
+      pendingUploads: List.unmodifiable(_pendingUploads),
+    );
+    notifyListeners();
+    _events.add('queue_updated');
+    return item;
+  }
+
+  Future<EnqueueResult?> approvePendingUpload(String uploadId) async {
+    final idx = _pendingUploads.indexWhere((u) => u.id == uploadId);
+    if (idx < 0) return null;
+    final item = _pendingUploads.removeAt(idx);
+    _snapshot = _snapshot.copyWith(
+      pendingUploads: List.unmodifiable(_pendingUploads),
+    );
+    final res = await enqueueTrack(
+      track: item.track,
+      guestId: item.guestId,
+      guestName: item.guestName,
+      bypassCooldown: true,
+      bypassLimits: true,
+    );
+    notifyListeners();
+    _events.add('queue_updated');
+    return res;
+  }
+
+  bool rejectPendingUpload(String uploadId) {
+    final idx = _pendingUploads.indexWhere((u) => u.id == uploadId);
+    if (idx < 0) return false;
+    final item = _pendingUploads.removeAt(idx);
+    _snapshot = _snapshot.copyWith(
+      pendingUploads: List.unmodifiable(_pendingUploads),
+    );
+    database.deleteTrack(item.track.id);
+    if (item.track.sourceType == TrackSourceType.guestSession) {
+      try {
+        final f = File(item.track.filePath);
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
+    libraryVersionNotifier.value++;
+    notifyListeners();
+    _events.add('queue_updated');
+    return true;
+  }
+
+  void savePartyMood(PartyMood mood) {
+    final cleanName = mood.name.trim();
+    if (cleanName.isEmpty) return;
+    final normalized = mood.copyWith(
+      id: mood.id.trim().isEmpty
+          ? 'mood_${DateTime.now().millisecondsSinceEpoch}'
+          : mood.id.trim(),
+      name: cleanName,
+      createdAtMs: mood.createdAtMs > 0
+          ? mood.createdAtMs
+          : DateTime.now().millisecondsSinceEpoch,
+    );
+    database.upsertPartyMood(normalized);
+    final updated = database.listPartyMoods();
+    _snapshot = _snapshot.copyWith(partyMoods: updated);
+    if (_snapshot.activePartyMoodId == normalized.id) {
+      _autoDjPreviewTrack = null;
+      _autoDjFollowingPreviewTrack = null;
+      _syncNextTrackPreview(notify: false);
+    }
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void deletePartyMood(String id) {
+    database.deletePartyMood(id);
+    final updated = database.listPartyMoods();
+    final clearActive = _snapshot.activePartyMoodId == id;
+    if (clearActive) {
+      database.setSetting('active_party_mood_id', '');
+      _autoDjPreviewTrack = null;
+      _autoDjFollowingPreviewTrack = null;
+    }
+    _snapshot = _snapshot.copyWith(
+      partyMoods: updated,
+      clearActivePartyMoodId: clearActive,
+    );
+    if (clearActive) {
+      _syncNextTrackPreview(notify: false);
+    }
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void setActivePartyMood(String? moodId) {
+    final clean = moodId?.trim() ?? '';
+    final exists =
+        clean.isNotEmpty && _snapshot.partyMoods.any((m) => m.id == clean);
+    database.setSetting('active_party_mood_id', exists ? clean : '');
+    _autoDjPreviewTrack = null;
+    _autoDjFollowingPreviewTrack = null;
+    _snapshot = _snapshot.copyWith(
+      activePartyMoodId: exists ? clean : null,
+      clearActivePartyMoodId: !exists,
+    );
+    _syncNextTrackPreview(notify: false);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void addExclusion({
+    required ExclusionRuleType type,
+    required String value,
+    ExclusionScope scope = ExclusionScope.both,
+    String label = '',
+  }) {
+    if (value.trim().isEmpty) return;
+    database.addExclusion(
+      type: type,
+      value: value,
+      scope: scope,
+      label: label,
+    );
+    _snapshot = _snapshot.copyWith(exclusions: database.listExclusions());
+    _autoDjPreviewTrack = null;
+    _autoDjFollowingPreviewTrack = null;
+    _syncNextTrackPreview(notify: false);
+    libraryVersionNotifier.value++;
+    notifyListeners();
+    _events.add('queue_updated');
+  }
+
+  void removeExclusion(int id) {
+    database.removeExclusion(id);
+    _snapshot = _snapshot.copyWith(exclusions: database.listExclusions());
+    _autoDjPreviewTrack = null;
+    _autoDjFollowingPreviewTrack = null;
+    _syncNextTrackPreview(notify: false);
+    libraryVersionNotifier.value++;
+    notifyListeners();
+    _events.add('queue_updated');
+  }
+
+  bool isTrackExcluded(String trackId) => _snapshot.exclusions.any(
+        (e) => e.type == ExclusionRuleType.track && e.value == trackId,
+      );
+
+  /// Toggles a track on the "Do Not Play" exclusion list. Returns true if now excluded.
+  bool toggleTrackDoNotPlay(Track track) {
+    if (isTrackExcluded(track.id)) {
+      database.removeExclusionByTypeValue(ExclusionRuleType.track, track.id);
+      _snapshot = _snapshot.copyWith(exclusions: database.listExclusions());
+      _syncNextTrackPreview(notify: false);
+      libraryVersionNotifier.value++;
+      notifyListeners();
+      _events.add('queue_updated');
+      return false;
+    }
+    addExclusion(
+      type: ExclusionRuleType.track,
+      value: track.id,
+      scope: ExclusionScope.both,
+      label: '${track.artist} — ${track.title}',
+    );
+    return true;
+  }
+
+  void setMaxTrackDurationMinutes(int minutes) {
+    final clamped = minutes.clamp(0, 60);
+    database.setSetting('max_track_duration_min', '$clamped');
+    queueEngine.setMaxTrackDurationSec(clamped * 60);
+    _snapshot = _snapshot.copyWith(maxTrackDurationMinutes: clamped);
+    _autoDjPreviewTrack = null;
+    _autoDjFollowingPreviewTrack = null;
+    _syncNextTrackPreview(notify: false);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void setMaxGuestQueueSize(int count) {
+    final clamped = count.clamp(0, 30);
+    database.setSetting('max_guest_queue_size', '$clamped');
+    queueEngine.setMaxGuestQueueSize(clamped);
+    _snapshot = _snapshot.copyWith(maxGuestQueueSize: clamped);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void setVoteToSkipThreshold(int threshold) {
+    final clamped = threshold.clamp(0, 25);
+    database.setSetting('vote_to_skip_threshold', '$clamped');
+    if (clamped == 0) {
+      _skipVoterIds.clear();
+    }
+    _snapshot = _snapshot.copyWith(
+      voteToSkipThreshold: clamped,
+      currentSkipVoteCount: _skipVoterIds.length,
+    );
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void setRequireUploadApproval(bool enabled) {
+    database.setSetting('require_upload_approval', enabled.toString());
+    _snapshot = _snapshot.copyWith(requireUploadApproval: enabled);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void startNewPartySession() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    database.setSetting('party_session_started_at_ms', '$now');
+    _snapshot = _snapshot.copyWith(partySessionStartedAtMs: now);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  PartyRecapStats getPartyRecapStats() {
+    final since = _snapshot.partySessionStartedAtMs;
+    final entries = database.getSessionHistory(sinceMs: since);
+    return PartyRecapStats.fromEntries(
+      sessionStartedAtMs: since,
+      entries: entries,
+    );
   }
 
   void showStageAnnouncement(
@@ -1112,6 +1493,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _currentRequestedByGuestId = null;
     _incomingRequestedBy = null;
     _incomingRequestedByGuestId = null;
+    _skipVoterIds.clear();
     _clearPreload();
     _snapshot = _snapshot.copyWith(
       clearCurrentTrack: true,
@@ -1129,6 +1511,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       isPlaying: false,
       isBlending: false,
       blendProgress: 0.0,
+      currentSkipVoteCount: 0,
       positionMs: 0,
       durationMs: 0,
       queue: const [],
@@ -1197,21 +1580,60 @@ class DualDeckOrchestrator extends ChangeNotifier {
   }
 
   List<Track> _getAutoDjLibraryPool() {
-    final pref = _snapshot.autoDjPreferredGenre;
-    if (pref != null && pref.trim().isNotEmpty) {
-      final genreTracks = database.getAllTracks(
-        genre: pref,
-        limit: 10000,
-        excludeHiddenDuplicates: _snapshot.autoFilterDuplicates,
-      );
-      if (genreTracks.isNotEmpty) {
-        return genreTracks;
+    List<Track> rawPool;
+    final moodId = _snapshot.activePartyMoodId;
+    PartyMood? activeMood;
+    if (moodId != null) {
+      for (final m in _snapshot.partyMoods) {
+        if (m.id == moodId) {
+          activeMood = m;
+          break;
+        }
       }
     }
-    return database.getAllTracks(
-      limit: 10000,
-      excludeHiddenDuplicates: _snapshot.autoFilterDuplicates,
-    );
+
+    if (activeMood != null) {
+      rawPool = database.getTracksForMood(
+        activeMood,
+        limit: 10000,
+        excludeHiddenDuplicates: _snapshot.autoFilterDuplicates,
+        exclusions: _snapshot.exclusions,
+      );
+    } else {
+      final pref = _snapshot.autoDjPreferredGenre;
+      if (pref != null && pref.trim().isNotEmpty) {
+        final genreTracks = database.getAllTracks(
+          genre: pref,
+          limit: 10000,
+          excludeHiddenDuplicates: _snapshot.autoFilterDuplicates,
+          exclusions: _snapshot.exclusions,
+        );
+        rawPool = genreTracks.isNotEmpty
+            ? genreTracks
+            : database.getAllTracks(
+                limit: 10000,
+                excludeHiddenDuplicates: _snapshot.autoFilterDuplicates,
+                exclusions: _snapshot.exclusions,
+              );
+      } else {
+        rawPool = database.getAllTracks(
+          limit: 10000,
+          excludeHiddenDuplicates: _snapshot.autoFilterDuplicates,
+          exclusions: _snapshot.exclusions,
+        );
+      }
+    }
+
+    final maxDurMs = _snapshot.maxTrackDurationMinutes * 60000;
+    if (maxDurMs > 0 && rawPool.isNotEmpty) {
+      final bounded = rawPool
+          .where((t) => t.durationMs <= 0 || t.durationMs <= maxDurMs)
+          .toList();
+      if (bounded.isNotEmpty) {
+        return bounded;
+      }
+    }
+    return rawPool;
   }
 
   /// Scans the library for duplicate recordings in a low-priority background isolate.
@@ -1442,8 +1864,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
             isPlaying: false,
             positionMs: 0,
             durationMs: 0,
+            currentSkipVoteCount: 0,
             queue: queueEngine.entries,
           );
+          _skipVoterIds.clear();
           positionNotifier.value = 0;
           blendProgressNotifier.value = 0.0;
           _persistSessionQueue();
@@ -1611,6 +2035,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
     _transitionActive = true;
     _transitionStartedAt = DateTime.now();
+    _skipVoterIds.clear();
     _skippedSilenceStarts.clear();
 
     queueEngine.markTrackPlayed(incoming.id);
