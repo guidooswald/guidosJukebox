@@ -339,7 +339,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
       beatDetectionEnabled: beatDet != 'false',
       silenceCutEnabled: silenceCut != 'false',
       silenceMinDurationSec: (silenceMinSec ?? 2.0).clamp(0.5, 10.0),
-      silenceThresholdDb: (silenceThreshDb ?? -45.0).clamp(-65.0, -20.0),
+      silenceThresholdDb: (silenceThreshDb ?? -60.0).clamp(-75.0, -20.0),
       eqSweepEnabled: eqSweep != 'false',
       loudnessEnhancerEnabled: loudnessEnhancer == 'true',
       autoDjEnabled: autoDj != 'false',
@@ -1890,7 +1890,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
   }
 
   void setSilenceThresholdDb(double db) {
-    final clamped = db.clamp(-65.0, -20.0);
+    final clamped = db.clamp(-75.0, -20.0);
     database.setSetting('silence_threshold_db', clamped.toStringAsFixed(0));
     _snapshot = _snapshot.copyWith(silenceThresholdDb: clamped);
     _skippedSilenceStarts.clear();

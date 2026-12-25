@@ -82,7 +82,7 @@ class PlaybackSnapshot {
     this.beatDetectionEnabled = true,
     this.silenceCutEnabled = true,
     this.silenceMinDurationSec = 2.0,
-    this.silenceThresholdDb = -45.0,
+    this.silenceThresholdDb = -60.0,
     this.currentSilenceSpans = const [],
     this.eqSweepEnabled = true,
     this.loudnessEnhancerEnabled = false,

@@ -49,7 +49,7 @@ class SilenceDetector {
   SilenceDetector._();
 
   static const int defaultMinDurationMs = 2000;
-  static const double defaultThresholdDb = -45.0;
+  static const double defaultThresholdDb = -60.0;
 
   /// Analyzes [analysis] for contiguous silent regions at or below [thresholdDb]
   /// lasting at least [minDurationMs].

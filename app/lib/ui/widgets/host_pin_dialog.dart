@@ -693,10 +693,10 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                               ],
                             ),
                             Slider(
-                              value: snap.silenceThresholdDb.clamp(-65.0, -20.0),
-                              min: -65.0,
+                              value: snap.silenceThresholdDb.clamp(-75.0, -20.0),
+                              min: -75.0,
                               max: -20.0,
-                              divisions: 45,
+                              divisions: 55,
                               label: '${snap.silenceThresholdDb.round()} dB',
                               onChanged:
                                   widget.orchestrator.setSilenceThresholdDb,

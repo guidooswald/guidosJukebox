@@ -1,12 +1,21 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:guidos_jukebox/audio/dual_deck_orchestrator.dart';
+import 'package:guidos_jukebox/audio/soloud_audio_engine.dart';
 import 'package:guidos_jukebox/audio/soundboard_engine.dart';
+import 'package:guidos_jukebox/audio/track_analyzer.dart';
 import 'package:guidos_jukebox/core/models/party_curation.dart';
 import 'package:guidos_jukebox/core/models/track.dart';
 import 'package:guidos_jukebox/data/jukebox_database.dart';
+import 'package:guidos_jukebox/domain/artwork_resolver.dart';
+import 'package:guidos_jukebox/domain/lyrics_resolver.dart';
 import 'package:guidos_jukebox/domain/queue_governance_engine.dart';
 import 'package:guidos_jukebox/server/embedded_web_pages.dart';
+import 'package:guidos_jukebox/ui/core/jukebox_themes.dart';
+import 'package:guidos_jukebox/ui/widgets/host_alerts_dialog.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -182,6 +191,84 @@ void main() {
       expect(EmbeddedWebPages.hostHtml, contains('soundboardCard'));
       expect(EmbeddedWebPages.hostHtml, contains('/api/host/soundboard'));
       expect(EmbeddedWebPages.hostHtml, contains('photosCard'));
+      expect(EmbeddedWebPages.hostHtml, contains('photoLightbox'));
+      expect(EmbeddedWebPages.hostHtml, contains('photoLightboxImg'));
+      expect(EmbeddedWebPages.hostHtml, contains('data-pact="view"'));
+    });
+
+    testWidgets(
+        'HostAlertsDialog shows pending photo & song request, opens lightbox, and approves photo',
+        (tester) async {
+      // 1x1 transparent PNG so Image.file decodes cleanly in widget tests.
+      final pngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      );
+      final photoFile = File(p.join(tempDir.path, 'party.png'))
+        ..writeAsBytesSync(pngBytes);
+
+      final orchestrator = DualDeckOrchestrator(
+        database: db,
+        audioEngine: SoLoudAudioEngine(),
+        queueEngine: QueueGovernanceEngine(),
+        lyricsResolver: LyricsResolver(database: db),
+        artworkResolver: ArtworkResolver(
+          database: db,
+          artworkDirectory: Directory(p.join(tempDir.path, 'art')),
+        ),
+        trackAnalyzer: TrackAnalyzer(database: db),
+      );
+      orchestrator.setRequireUploadApproval(true);
+      final photo = orchestrator.addPartyPhoto(
+        filePath: photoFile.path,
+        caption: 'Birthday Toast!',
+        guestId: 'g1',
+        guestName: 'Alex',
+      );
+      await orchestrator.submitWishListRequest(
+        query: 'Bohemian Rhapsody',
+        guestId: 'g2',
+        guestName: 'Sam',
+      );
+      expect(photo.approved, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: JukeboxThemes.buildThemeData(JukeboxThemes.byId('obsidian')),
+          home: Scaffold(
+            body: HostAlertsDialog(orchestrator: orchestrator),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Auto-selects Party Photos tab when a pending photo exists.
+      expect(find.text('Birthday Toast!'), findsOneWidget);
+      expect(find.text('PENDING'), findsOneWidget);
+
+      // Click thumbnail to open enlarged lightbox preview.
+      await tester.tap(find.byIcon(Icons.zoom_in));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.text('Approve for TV'), findsOneWidget);
+
+      // Approve from inside the lightbox.
+      await tester.tap(find.text('Approve for TV'));
+      await tester.pumpAndSettle();
+      expect(
+        orchestrator.snapshot.partyPhotos.firstWhere((ph) => ph.id == photo.id).approved,
+        isTrue,
+      );
+      expect(find.text('LIVE'), findsWidgets);
+
+      // Close lightbox and switch to Requested Songs tab.
+      await tester.tap(find.byTooltip('Close preview'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Requested Songs'));
+      await tester.pumpAndSettle();
+      expect(find.text('Requested by Sam'), findsOneWidget);
+      expect(find.text('Bohemian Rhapsody'), findsOneWidget);
+
+      await orchestrator.dispose();
     });
   });
 }

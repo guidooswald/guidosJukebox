@@ -22,6 +22,7 @@ import '../core/turntable_icon_painter.dart';
 import '../core/window_controls.dart';
 import '../widgets/animated_queue_list.dart';
 import '../widgets/audio_visualizer.dart';
+import '../widgets/host_alerts_dialog.dart';
 import '../widgets/host_pin_dialog.dart';
 import '../widgets/lyrics_panel.dart';
 import '../widgets/lyrics_search_dialog.dart';
@@ -786,6 +787,8 @@ class _JukeboxShellState extends State<JukeboxShell> {
             label: const Text('Stage'),
           ),
           const SizedBox(width: 8),
+          _buildAlertsButton(pal, snap),
+          const SizedBox(width: 8),
           FilledButton.icon(
             onPressed: () {
               showDialog<void>(
@@ -815,6 +818,93 @@ class _JukeboxShellState extends State<JukeboxShell> {
         ],
       ),
     ),
+    );
+  }
+
+  Widget _buildAlertsButton(JukeboxPalette pal, PlaybackSnapshot snap) {
+    final pendingPhotos = snap.partyPhotos.where((ph) => !ph.approved).length;
+    final pendingWishes = snap.wishList
+        .where(
+          (w) =>
+              w.status == WishListStatus.pending ||
+              w.status == WishListStatus.fetching ||
+              w.status == WishListStatus.failed,
+        )
+        .length;
+    final pendingUploads = snap.pendingUploads.length;
+    final alertCount = pendingPhotos + pendingWishes + pendingUploads;
+    final hasAlerts = alertCount > 0;
+
+    final tooltipParts = <String>[];
+    if (pendingPhotos > 0) tooltipParts.add('$pendingPhotos photo(s)');
+    if (pendingWishes > 0) tooltipParts.add('$pendingWishes song request(s)');
+    if (pendingUploads > 0) tooltipParts.add('$pendingUploads upload(s)');
+    final tooltip = hasAlerts
+        ? 'Pending: ${tooltipParts.join(', ')}'
+        : 'Photos & Requested Songs (no pending alerts)';
+
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: hasAlerts ? pal.accent.withValues(alpha: 0.18) : pal.raised,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () {
+            showDialog<void>(
+              context: context,
+              builder: (_) => HostAlertsDialog(
+                orchestrator: widget.orchestrator,
+              ),
+            );
+          },
+          child: Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: hasAlerts ? pal.accent : pal.border,
+                width: hasAlerts ? 1.4 : 1.0,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  hasAlerts
+                      ? Icons.notifications_active
+                      : Icons.notifications_none,
+                  size: 18,
+                  color: hasAlerts ? pal.accent : pal.textSecondary,
+                ),
+                if (hasAlerts) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5.5,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: pal.accent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$alertCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 

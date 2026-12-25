@@ -2196,6 +2196,35 @@ class EmbeddedWebPages {
       background: var(--raised); border: 1px solid var(--accent); color: var(--text);
       padding: 9px 14px; border-radius: 9px; font-size: 12.5px; display: none; z-index: 50;
     }
+    .photo-thumb {
+      width: 52px; height: 52px; object-fit: cover; border-radius: 7px;
+      border: 1px solid var(--border); flex-shrink: 0; cursor: pointer;
+      transition: border-color 140ms ease, transform 140ms ease;
+    }
+    .photo-thumb:hover { border-color: var(--accent); transform: scale(1.05); }
+    .photo-lightbox {
+      position: fixed; inset: 0; z-index: 80;
+      background: rgba(0, 0, 0, 0.88);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+    }
+    .photo-lightbox-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px;
+      max-width: min(96vw, 960px); max-height: 92vh;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .photo-lightbox-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .photo-lightbox-img {
+      max-width: 90vw; max-height: 70vh;
+      object-fit: contain; border-radius: 9px; background: #000;
+      display: block; margin: 0 auto;
+    }
+    .photo-lightbox-actions {
+      display: flex; justify-content: flex-end; gap: 8px;
+    }
   </style>
 </head>
 <body>
@@ -2412,6 +2441,23 @@ class EmbeddedWebPages {
     </div>
   </div>
 
+  <div id="photoLightbox" class="photo-lightbox hidden" role="dialog" aria-modal="true" aria-labelledby="photoLightboxTitle">
+    <div class="photo-lightbox-card">
+      <div class="photo-lightbox-head">
+        <div style="min-width:0;flex:1;">
+          <div class="q-title" id="photoLightboxTitle" style="font-size:15px;">Party photo</div>
+          <div class="q-sub" id="photoLightboxSub"></div>
+        </div>
+        <button id="photoLightboxCloseBtn" type="button" class="btn sm" aria-label="Close preview">&times;</button>
+      </div>
+      <img id="photoLightboxImg" class="photo-lightbox-img" alt="Enlarged party photo" />
+      <div class="photo-lightbox-actions">
+        <button id="photoLightboxApproveBtn" type="button" class="btn primary hidden">Approve for TV</button>
+        <button id="photoLightboxDeleteBtn" type="button" class="btn danger">Delete</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -2499,12 +2545,21 @@ class EmbeddedWebPages {
       const photosCard = document.getElementById('photosCard');
       const photosList = document.getElementById('photosList');
       const photos = s.partyPhotos || [];
+      window._partyPhotos = photos;
+      if (window._activeLightboxPhotoId) {
+        const curPh = photos.find(p => p.id === window._activeLightboxPhotoId);
+        if (curPh) {
+          syncPhotoLightboxMeta(curPh);
+        } else {
+          closePhotoLightbox();
+        }
+      }
       if (photos.length > 0) {
         photosCard.classList.remove('hidden');
         photosList.innerHTML = photos.map(ph => `
           <div class="q-row">
-            <img src="${esc(ph.url)}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:7px;border:1px solid var(--border);flex-shrink:0;" />
-            <div class="q-info">
+            <img class="photo-thumb" data-pact="view" data-pid="${esc(ph.id)}" src="${esc(ph.url)}" alt="${esc(ph.caption || 'Party photo')}" title="Click to enlarge" />
+            <div class="q-info" data-pact="view" data-pid="${esc(ph.id)}" style="cursor:pointer;" title="Click to enlarge">
               <div class="q-title">${esc(ph.caption || 'Party photo')}</div>
               <div class="q-sub">${esc(ph.guestName || 'Guest')} • <span style="color:${ph.approved ? 'var(--ok)' : 'var(--accent)'};font-weight:700;">${ph.approved ? 'LIVE' : 'PENDING'}</span></div>
             </div>
@@ -2787,14 +2842,57 @@ class EmbeddedWebPages {
       }
     });
 
+    window._partyPhotos = [];
+    window._activeLightboxPhotoId = null;
+    function syncPhotoLightboxMeta(ph) {
+      document.getElementById('photoLightboxTitle').textContent = ph.caption || 'Party photo';
+      document.getElementById('photoLightboxSub').textContent =
+        (ph.guestName || 'Guest') + ' • ' + (ph.approved ? 'LIVE' : 'PENDING');
+      document.getElementById('photoLightboxApproveBtn').classList.toggle('hidden', !!ph.approved);
+    }
+    function openPhotoLightbox(pid) {
+      const ph = (window._partyPhotos || []).find(p => p.id === pid);
+      if (!ph) return;
+      window._activeLightboxPhotoId = pid;
+      document.getElementById('photoLightboxImg').src = ph.url;
+      syncPhotoLightboxMeta(ph);
+      document.getElementById('photoLightbox').classList.remove('hidden');
+    }
+    function closePhotoLightbox() {
+      window._activeLightboxPhotoId = null;
+      document.getElementById('photoLightbox').classList.add('hidden');
+    }
+    document.getElementById('photoLightboxCloseBtn').onclick = closePhotoLightbox;
+    document.getElementById('photoLightbox').addEventListener('click', (ev) => {
+      if (ev.target.id === 'photoLightbox') closePhotoLightbox();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && window._activeLightboxPhotoId) closePhotoLightbox();
+    });
+    document.getElementById('photoLightboxApproveBtn').onclick = async () => {
+      const pid = window._activeLightboxPhotoId;
+      if (!pid) return;
+      const res = await hostFetch('/api/host/photos/' + encodeURIComponent(pid) + '/approve', { method: 'POST' });
+      if (res.ok) { renderState(await res.json()); showToast('Photo approved for TV'); }
+    };
+    document.getElementById('photoLightboxDeleteBtn').onclick = async () => {
+      const pid = window._activeLightboxPhotoId;
+      if (!pid) return;
+      const res = await hostFetch('/api/host/photos/' + encodeURIComponent(pid), { method: 'DELETE' });
+      if (res.ok) { closePhotoLightbox(); renderState(await res.json()); showToast('Photo removed'); }
+    };
+
     document.getElementById('photosList').addEventListener('click', async (ev) => {
-      const btn = ev.target.closest('button[data-pact]');
-      if (!btn) return;
-      const pid = btn.dataset.pid;
-      if (btn.dataset.pact === 'approve') {
+      const target = ev.target.closest('[data-pact]');
+      if (!target) return;
+      const pid = target.dataset.pid;
+      const act = target.dataset.pact;
+      if (act === 'view') {
+        openPhotoLightbox(pid);
+      } else if (act === 'approve') {
         const res = await hostFetch('/api/host/photos/' + encodeURIComponent(pid) + '/approve', { method: 'POST' });
         if (res.ok) { renderState(await res.json()); showToast('Photo approved for TV'); }
-      } else {
+      } else if (act === 'del') {
         const res = await hostFetch('/api/host/photos/' + encodeURIComponent(pid), { method: 'DELETE' });
         if (res.ok) { renderState(await res.json()); showToast('Photo removed'); }
       }

@@ -6,9 +6,9 @@ import '../../core/models/party_curation.dart';
 import '../../domain/wishlist_fetcher.dart';
 import '../core/jukebox_themes.dart';
 
-/// Host dialog to review, edit search criteria, pick exact results, fetch (via `yt-dlp`), or dismiss guest Wish List requests.
-class WishListDialog extends StatefulWidget {
-  const WishListDialog({
+/// Reusable panel to review, edit search criteria, pick exact results, fetch (via `yt-dlp`), or dismiss guest Wish List requests.
+class WishListPanel extends StatefulWidget {
+  const WishListPanel({
     super.key,
     required this.orchestrator,
   });
@@ -16,10 +16,10 @@ class WishListDialog extends StatefulWidget {
   final DualDeckOrchestrator orchestrator;
 
   @override
-  State<WishListDialog> createState() => _WishListDialogState();
+  State<WishListPanel> createState() => _WishListPanelState();
 }
 
-class _WishListDialogState extends State<WishListDialog> {
+class _WishListPanelState extends State<WishListPanel> {
   static const String _wingetCmd = 'winget install yt-dlp.yt-dlp';
   String? _ytDlpPath;
   bool _checkedYtDlp = false;
@@ -114,28 +114,9 @@ class _WishListDialogState extends State<WishListDialog> {
       listenable: widget.orchestrator,
       builder: (context, _) {
         final items = widget.orchestrator.snapshot.wishList;
-        return AlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.playlist_add, color: p.accent),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Song Wish List',
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: SizedBox(
-            width: 720,
-            height: 540,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
                 if (_checkedYtDlp)
                   Container(
                     padding:
@@ -466,16 +447,51 @@ class _WishListDialogState extends State<WishListDialog> {
                         ),
                 ),
               ],
+            );
+      },
+    );
+  }
+}
+
+/// Host dialog wrapper around [WishListPanel].
+class WishListDialog extends StatelessWidget {
+  const WishListDialog({
+    super.key,
+    required this.orchestrator,
+  });
+
+  final DualDeckOrchestrator orchestrator;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(Icons.playlist_add, color: p.accent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Song Wish List',
+              style: TextStyle(
+                color: p.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text('Close', style: TextStyle(color: p.accent)),
-            ),
-          ],
-        );
-      },
+        ],
+      ),
+      content: SizedBox(
+        width: 720,
+        height: 540,
+        child: WishListPanel(orchestrator: orchestrator),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('Close', style: TextStyle(color: p.accent)),
+        ),
+      ],
     );
   }
 }

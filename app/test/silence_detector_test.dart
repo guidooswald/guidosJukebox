@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:guidos_jukebox/audio/blendover_curve.dart';
 import 'package:guidos_jukebox/audio/silence_detector.dart';
 import 'package:guidos_jukebox/audio/track_analyzer.dart';
+import 'package:guidos_jukebox/core/models/playback_state.dart';
 import 'package:guidos_jukebox/core/models/track_analysis.dart';
 
 Uint8List _synthesizeWithSilence({
@@ -170,6 +171,11 @@ void main() {
       );
       expect(plan.blendDurationMs, 8000);
       expect(plan.triggerPositionMs, 177000);
+    });
+
+    test('Default silence threshold is -60 dB across detector and playback snapshot', () {
+      expect(SilenceDetector.defaultThresholdDb, -60.0);
+      expect(const PlaybackSnapshot().silenceThresholdDb, -60.0);
     });
   });
 }
