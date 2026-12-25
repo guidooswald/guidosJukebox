@@ -1462,6 +1462,51 @@ class _JukeboxShellState extends State<JukeboxShell> {
               ),
               const Spacer(),
               Tooltip(
+                message: snap.karaokeProcessing
+                    ? 'Processing Karaoke audio...'
+                    : (snap.karaokeEnabled
+                        ? 'Disable Karaoke vocal reduction'
+                        : 'Karaoke Mode — reduce lead vocals while preserving bass'),
+                child: snap.karaokeEnabled
+                    ? FilledButton.tonalIcon(
+                        onPressed: (snap.canHostControl && !snap.karaokeProcessing)
+                            ? widget.orchestrator.toggleKaraokeMode
+                            : null,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: pal.accent.withValues(alpha: 0.2),
+                          foregroundColor: pal.accent,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: Icon(
+                          snap.karaokeProcessing
+                              ? Icons.hourglass_top
+                              : Icons.mic_off,
+                          size: 16,
+                        ),
+                        label: Text(
+                          snap.karaokeProcessing ? 'Karaoke...' : 'Karaoke',
+                        ),
+                      )
+                    : OutlinedButton.icon(
+                        onPressed: (snap.canHostControl && !snap.karaokeProcessing)
+                            ? widget.orchestrator.toggleKaraokeMode
+                            : null,
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: Icon(
+                          snap.karaokeProcessing
+                              ? Icons.hourglass_top
+                              : Icons.mic_off_outlined,
+                          size: 16,
+                        ),
+                        label: Text(
+                          snap.karaokeProcessing ? 'Karaoke...' : 'Karaoke',
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 8),
+              Tooltip(
                 message: snap.isSpeechDucked
                     ? 'Restore music volume'
                     : 'Speech Duck — smoothly lower music to 15%',
@@ -2469,6 +2514,80 @@ class _JukeboxShellState extends State<JukeboxShell> {
               ),
             ),
           ),
+          if (snap.activeStageAnnouncement != null &&
+              snap.activeStageAnnouncement!.trim().isNotEmpty)
+            Positioned(
+              top: 32,
+              left: 32,
+              right: 32,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1120),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 36,
+                      vertical: 28,
+                    ),
+                    decoration: BoxDecoration(
+                      color: pal.canvas.withValues(alpha: 0.96),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: pal.accent, width: 3),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          blurRadius: 48,
+                          offset: const Offset(0, 18),
+                        ),
+                      ],
+                    ),
+                    child: Stack(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 28),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'ANNOUNCEMENT',
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 2.2,
+                                  color: pal.accent,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                snap.activeStageAnnouncement!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: pal.textPrimary,
+                                  fontSize: 48,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.15,
+                                  letterSpacing: -0.6,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Positioned(
+                          top: -8,
+                          right: -12,
+                          child: IconButton(
+                            tooltip: 'Dismiss announcement',
+                            icon: Icon(Icons.close, color: pal.textMuted),
+                            onPressed:
+                                widget.orchestrator.clearStageAnnouncement,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

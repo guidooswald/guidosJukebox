@@ -11,12 +11,15 @@ import '../core/models/queue_entry.dart';
 import '../core/models/track.dart';
 import '../data/audio_file_validator.dart';
 import '../data/jukebox_database.dart';
+import '../data/library_scanner.dart';
 import '../domain/artwork_resolver.dart';
 import '../domain/duplicate_finder.dart';
 import '../domain/lyrics_resolver.dart';
 import '../domain/queue_governance_engine.dart';
+import '../domain/wishlist_fetcher.dart';
 import '../ui/core/window_controls.dart';
 import 'blendover_curve.dart';
+import 'karaoke_processor.dart';
 import 'silence_detector.dart';
 import 'soloud_audio_engine.dart';
 import 'track_analyzer.dart';
@@ -30,6 +33,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     required this.lyricsResolver,
     required this.artworkResolver,
     required this.trackAnalyzer,
+    this.scanner,
+    this.wishListFetcher,
+    this.karaokeProcessor,
   });
 
   final JukeboxDatabase database;
@@ -38,6 +44,24 @@ class DualDeckOrchestrator extends ChangeNotifier {
   final LyricsResolver lyricsResolver;
   final ArtworkResolver artworkResolver;
   final TrackAnalyzer trackAnalyzer;
+  final LibraryScanner? scanner;
+  final WishListFetcher? wishListFetcher;
+  final KaraokeProcessor? karaokeProcessor;
+
+  double _preGainForTrack(Track? track) =>
+      (_snapshot.loudnessNormEnabled && track != null)
+          ? BlendoverCurve.linearPreGainFromDb(track.replayGainDb)
+          : 1.0;
+
+  Future<String> _resolvePlaybackPath(Track track) async {
+    if (_snapshot.karaokeEnabled && karaokeProcessor != null) {
+      final processed = await karaokeProcessor!.getOrCreateKaraokeFile(track);
+      if (processed != null && processed.isNotEmpty) {
+        return processed;
+      }
+    }
+    return track.filePath;
+  }
 
   PlaybackSnapshot _snapshot = const PlaybackSnapshot();
   PlaybackSnapshot get snapshot => _snapshot;
@@ -259,6 +283,13 @@ class DualDeckOrchestrator extends ChangeNotifier {
     queueEngine.setMaxGuestQueueSize(maxGuestQueue);
     queueEngine.setMaxTrackDurationSec(maxDurMin * 60);
 
+    final loudnessNorm = database.getSetting('loudness_norm_enabled') != 'false';
+    final karaokeOn = database.getSetting('karaoke_enabled') == 'true';
+    final wishlistOn = database.getSetting('wishlist_enabled') != 'false';
+    final wishlistAuto = database.getSetting('wishlist_auto_fetch') == 'true';
+    final ytDlpPath = database.getSetting('yt_dlp_path') ?? '';
+    final wishList = database.listWishList();
+
     _snapshot = _snapshot.copyWith(
       volume: math.min(vol ?? 0.85, maxCeiling),
       maxVolumeCeiling: maxCeiling,
@@ -278,6 +309,12 @@ class DualDeckOrchestrator extends ChangeNotifier {
       requireUploadApproval: reqUploadApproval,
       pendingUploads: List.unmodifiable(_pendingUploads),
       partySessionStartedAtMs: sessionStarted,
+      loudnessNormEnabled: loudnessNorm,
+      karaokeEnabled: karaokeOn,
+      wishlistEnabled: wishlistOn,
+      wishlistAutoFetch: wishlistAuto,
+      ytDlpPath: ytDlpPath,
+      wishList: wishList,
       blendDurationSec: blendSec ?? 8.0,
       beatDetectionEnabled: beatDet != 'false',
       silenceCutEnabled: silenceCut != 'false',
@@ -409,14 +446,15 @@ class DualDeckOrchestrator extends ChangeNotifier {
     const slot = DeckSlot.deckA;
     final int loadedMs;
     try {
-      loadedMs = await audioEngine.loadDeck(slot, track.filePath);
+      final playPath = await _resolvePlaybackPath(track);
+      loadedMs = await audioEngine.loadDeck(slot, playPath);
     } catch (_) {
       _evictUnplayableTrack(track);
       return;
     }
     final effectiveDuration =
         loadedMs > 0 ? loadedMs : math.max(0, track.durationMs);
-    final preGain = BlendoverCurve.linearPreGainFromDb(track.replayGainDb);
+    final preGain = _preGainForTrack(track);
     final cachedAnalysis =
         database.getTrackAnalysis(track.id, track.fileMtimeMs);
     final startSilence = SilenceDetector.analyze(
@@ -844,9 +882,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
             return;
           }
           try {
+            final playPath = await _resolvePlaybackPath(track);
             final loadedMs = await audioEngine.loadDeck(
               _snapshot.activeDeck,
-              track.filePath,
+              playPath,
             );
             final effDur = loadedMs > 0 ? loadedMs : track.durationMs;
             final int startAt =
@@ -855,7 +894,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
             _applyEffectiveMasterVolume();
             await audioEngine.playDeck(
               _snapshot.activeDeck,
-              volume: BlendoverCurve.linearPreGainFromDb(track.replayGainDb),
+              volume: _preGainForTrack(track),
               startAtMs: startAt,
             );
             _snapshot = _snapshot.copyWith(
@@ -1353,7 +1392,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
   void showStageAnnouncement(
     String message, {
-    int durationSec = 12,
+    int durationSec = 15,
     bool duckAudio = false,
   }) {
     final trimmed = message.trim();
@@ -1362,11 +1401,14 @@ class DualDeckOrchestrator extends ChangeNotifier {
       return;
     }
     final capped = trimmed.length > 160 ? trimmed.substring(0, 160) : trimmed;
-    final clampedSec = durationSec.clamp(3, 60);
-    final expiresAt =
-        DateTime.now().millisecondsSinceEpoch + clampedSec * 1000;
+    final persistent = durationSec <= 0;
+    final clampedSec = persistent ? 0 : durationSec.clamp(3, 300);
+    final expiresAt = persistent
+        ? null
+        : DateTime.now().millisecondsSinceEpoch + clampedSec * 1000;
 
     _announcementTimer?.cancel();
+    _announcementTimer = null;
     if (duckAudio && !_snapshot.isSpeechDucked) {
       _announcementAutoDucked = true;
       setSpeechDucked(true);
@@ -1374,13 +1416,259 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _snapshot = _snapshot.copyWith(
       activeStageAnnouncement: capped,
       stageAnnouncementExpiresAtMs: expiresAt,
+      clearStageAnnouncementExpiry: persistent,
     );
     notifyListeners();
     _events.add('state_sync');
 
-    _announcementTimer = Timer(Duration(seconds: clampedSec), () {
-      clearStageAnnouncement();
-    });
+    if (!persistent) {
+      _announcementTimer = Timer(Duration(seconds: clampedSec), () {
+        clearStageAnnouncement();
+      });
+    }
+  }
+
+  void setLoudnessNormEnabled(bool enabled) {
+    database.setSetting('loudness_norm_enabled', enabled.toString());
+    _snapshot = _snapshot.copyWith(loudnessNormEnabled: enabled);
+    if (!_transitionActive &&
+        _snapshot.currentTrack != null &&
+        audioEngine.isHandleValid(_snapshot.activeDeck)) {
+      audioEngine.setDeckVolume(
+        _snapshot.activeDeck,
+        _preGainForTrack(_snapshot.currentTrack),
+      );
+    }
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  Future<void> setKaraokeEnabled(bool enabled) async {
+    if (_snapshot.karaokeEnabled == enabled) return;
+    database.setSetting('karaoke_enabled', enabled.toString());
+    _snapshot = _snapshot.copyWith(karaokeEnabled: enabled);
+    _clearPreload();
+    notifyListeners();
+    _events.add('state_sync');
+
+    final track = _snapshot.currentTrack;
+    if (track == null ||
+        _transitionActive ||
+        !audioEngine.isHandleValid(_snapshot.activeDeck)) {
+      return;
+    }
+
+    _snapshot = _snapshot.copyWith(karaokeProcessing: true);
+    notifyListeners();
+    _events.add('state_sync');
+    try {
+      final targetPath = await _resolvePlaybackPath(track);
+      if (_snapshot.currentTrack?.id != track.id || _transitionActive) return;
+      final slot = _snapshot.activeDeck;
+      final posMs = audioEngine.getDeckPositionMs(slot);
+      final wasPlaying = _snapshot.isPlaying;
+      await audioEngine.loadDeck(slot, targetPath);
+      if (_snapshot.currentTrack?.id != track.id) return;
+      await audioEngine.playDeck(
+        slot,
+        volume: _preGainForTrack(track),
+        startAtMs: posMs,
+      );
+      if (!wasPlaying) {
+        audioEngine.setPaused(slot, true);
+      }
+      if (enabled && targetPath == track.filePath) {
+        noticeNotifier.value = 'Karaoke processing unavailable (check ffmpeg)';
+      }
+    } catch (_) {
+      noticeNotifier.value = 'Could not toggle Karaoke mode for current track';
+    } finally {
+      _snapshot = _snapshot.copyWith(karaokeProcessing: false);
+      notifyListeners();
+      _events.add('state_sync');
+    }
+  }
+
+  Future<void> toggleKaraokeMode() =>
+      setKaraokeEnabled(!_snapshot.karaokeEnabled);
+
+  void setWishlistEnabled(bool enabled) {
+    database.setSetting('wishlist_enabled', enabled.toString());
+    _snapshot = _snapshot.copyWith(wishlistEnabled: enabled);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void setWishlistAutoFetch(bool enabled) {
+    database.setSetting('wishlist_auto_fetch', enabled.toString());
+    _snapshot = _snapshot.copyWith(wishlistAutoFetch: enabled);
+    notifyListeners();
+    _events.add('state_sync');
+  }
+
+  void setYtDlpPath(String path) {
+    final cleaned = path.trim();
+    database.setSetting('yt_dlp_path', cleaned);
+    _snapshot = _snapshot.copyWith(ytDlpPath: cleaned);
+    notifyListeners();
+  }
+
+  Future<({bool ok, WishListItem? item, String? message, String? error})>
+      submitWishListRequest({
+    required String query,
+    required String guestId,
+    required String guestName,
+  }) async {
+    if (!_snapshot.wishlistEnabled) {
+      return (
+        ok: false,
+        item: null,
+        message: null,
+        error: 'Song Wish List is disabled by the host.',
+      );
+    }
+    final cleaned = query.trim();
+    if (cleaned.length < 2) {
+      return (
+        ok: false,
+        item: null,
+        message: null,
+        error: 'Enter at least 2 characters for the song request.',
+      );
+    }
+    final capped = cleaned.length > 140 ? cleaned.substring(0, 140) : cleaned;
+    final lower = capped.toLowerCase();
+    for (final existing in _snapshot.wishList) {
+      if ((existing.status == WishListStatus.pending ||
+              existing.status == WishListStatus.fetching) &&
+          existing.query.trim().toLowerCase() == lower) {
+        return (
+          ok: true,
+          item: existing,
+          message: '"$capped" is already on the Host Wish List!',
+          error: null,
+        );
+      }
+    }
+    final item = database.addWishListItem(
+      query: capped,
+      guestId: guestId,
+      guestName: guestName.trim().isEmpty ? 'Guest' : guestName.trim(),
+    );
+    _snapshot = _snapshot.copyWith(wishList: database.listWishList());
+    notifyListeners();
+    _events.add('queue_updated');
+
+    if (_snapshot.wishlistAutoFetch) {
+      unawaited(approveAndFetchWishListItem(item.id));
+      return (
+        ok: true,
+        item: item,
+        message: 'Requested "$capped" — fetching now!',
+        error: null,
+      );
+    }
+    return (
+      ok: true,
+      item: item,
+      message: 'Added "$capped" to the Host Wish List!',
+      error: null,
+    );
+  }
+
+  Future<({bool ok, String? error, Track? track})> approveAndFetchWishListItem(
+    int id,
+  ) async {
+    WishListItem? item;
+    for (final w in _snapshot.wishList) {
+      if (w.id == id) {
+        item = w;
+        break;
+      }
+    }
+    if (item == null) {
+      return (ok: false, error: 'Wish list item not found.', track: null);
+    }
+    if (wishListFetcher == null || scanner == null) {
+      const msg = 'Wish List fetcher is not configured.';
+      database.updateWishListStatus(
+        id,
+        status: WishListStatus.failed,
+        errorMessage: msg,
+      );
+      _snapshot = _snapshot.copyWith(wishList: database.listWishList());
+      notifyListeners();
+      _events.add('queue_updated');
+      return (ok: false, error: msg, track: null);
+    }
+
+    database.updateWishListStatus(id, status: WishListStatus.fetching);
+    _snapshot = _snapshot.copyWith(wishList: database.listWishList());
+    notifyListeners();
+    _events.add('queue_updated');
+
+    final fetchRes = await wishListFetcher!.fetchAudio(
+      query: item.query,
+      maxDurationSec: _snapshot.maxTrackDurationMinutes > 0
+          ? _snapshot.maxTrackDurationMinutes * 60
+          : 0,
+      ytDlpPath: _snapshot.ytDlpPath,
+    );
+    if (fetchRes.file == null) {
+      final err = fetchRes.error ?? 'Could not fetch requested song.';
+      database.updateWishListStatus(
+        id,
+        status: WishListStatus.failed,
+        errorMessage: err,
+      );
+      _snapshot = _snapshot.copyWith(wishList: database.listWishList());
+      notifyListeners();
+      _events.add('queue_updated');
+      return (ok: false, error: err, track: null);
+    }
+
+    final track = await scanner!.indexSingleFile(
+      fetchRes.file!,
+      sourceType: TrackSourceType.guestSession,
+    );
+    if (track == null) {
+      const err = 'Downloaded file could not be indexed.';
+      database.updateWishListStatus(
+        id,
+        status: WishListStatus.failed,
+        errorMessage: err,
+      );
+      _snapshot = _snapshot.copyWith(wishList: database.listWishList());
+      notifyListeners();
+      _events.add('queue_updated');
+      return (ok: false, error: err, track: null);
+    }
+
+    database.updateWishListStatus(
+      id,
+      status: WishListStatus.queued,
+      resolvedTrackId: track.id,
+    );
+    _snapshot = _snapshot.copyWith(wishList: database.listWishList());
+    libraryVersionNotifier.value++;
+    await enqueueTrack(
+      track: track,
+      guestId: item.guestId,
+      guestName: item.guestName,
+      bypassCooldown: true,
+      bypassLimits: true,
+    );
+    noticeNotifier.value = 'Fetched & queued "${track.title}"';
+    notifyListeners();
+    _events.add('queue_updated');
+    return (ok: true, error: null, track: track);
+  }
+
+  void rejectWishListItem(int id) {
+    database.deleteWishListItem(id);
+    _snapshot = _snapshot.copyWith(wishList: database.listWishList());
+    notifyListeners();
+    _events.add('queue_updated');
   }
 
   void clearStageAnnouncement() {
@@ -1946,9 +2234,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
       loadedDurationMs = _preloadedDurationMs;
     } else {
       try {
+        final playPath = await _resolvePlaybackPath(incoming);
         loadedDurationMs = await audioEngine.loadDeck(
           incomingSlot,
-          incoming.filePath,
+          playPath,
         );
       } catch (_) {
         _evictUnplayableTrack(incoming);
@@ -2131,12 +2420,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
       final t = (elapsedMs / math.max(500, _activeBlendDurationMs))
           .clamp(0.0, 1.0);
 
-      final outPre = BlendoverCurve.linearPreGainFromDb(
-        _snapshot.previousTrack?.replayGainDb ?? 0.0,
-      );
-      final inPre = BlendoverCurve.linearPreGainFromDb(
-        _snapshot.currentTrack!.replayGainDb,
-      );
+      final outPre = _preGainForTrack(_snapshot.previousTrack);
+      final inPre = _preGainForTrack(_snapshot.currentTrack);
 
       final outGain = BlendoverCurve.outgoingGain(t) * outPre;
       final rawIn = BlendoverCurve.computeAdaptiveIncomingGain(
@@ -2232,7 +2517,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
           _evictUnplayableTrack(next);
           return;
         }
-        final dur = await audioEngine.loadDeck(targetSlot, next.filePath);
+        final playPath = await _resolvePlaybackPath(next);
+        final dur = await audioEngine.loadDeck(targetSlot, playPath);
         _preloadedSlot = targetSlot;
         _preloadedTrack = next;
         _preloadedDurationMs = dur;
@@ -2479,7 +2765,19 @@ class DualDeckOrchestrator extends ChangeNotifier {
         return;
       }
       if (curRes != null) {
-        _snapshot = _snapshot.copyWith(currentAnalysis: curRes);
+        final refreshed = database.getTrackById(current.id) ?? current;
+        _snapshot = _snapshot.copyWith(
+          currentTrack: refreshed,
+          currentAnalysis: curRes,
+        );
+        if (!_transitionActive &&
+            _snapshot.isPlaying &&
+            audioEngine.isHandleValid(_snapshot.activeDeck)) {
+          audioEngine.setDeckVolume(
+            _snapshot.activeDeck,
+            _preGainForTrack(refreshed),
+          );
+        }
         currentChanged = true;
         _recomputeSilenceAndPlans();
         // If playback is still sitting inside qualifying leading silence, jump past it.

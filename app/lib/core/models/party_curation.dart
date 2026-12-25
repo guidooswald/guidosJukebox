@@ -329,3 +329,68 @@ class PartyRecapStats {
         'entries': entries.map((e) => e.toJson()).toList(),
       };
 }
+
+/// Lifecycle state for a guest's missing-song Wish List request.
+enum WishListStatus {
+  pending('PENDING'),
+  fetching('FETCHING'),
+  queued('QUEUED'),
+  failed('FAILED'),
+  rejected('REJECTED');
+
+  const WishListStatus(this.label);
+  final String label;
+}
+
+/// Guest request for a song not found in the local library.
+class WishListItem {
+  const WishListItem({
+    required this.id,
+    required this.query,
+    required this.guestId,
+    required this.guestName,
+    this.status = WishListStatus.pending,
+    this.errorMessage,
+    this.resolvedTrackId,
+    required this.createdAtMs,
+  });
+
+  final int id;
+  final String query;
+  final String guestId;
+  final String guestName;
+  final WishListStatus status;
+  final String? errorMessage;
+  final String? resolvedTrackId;
+  final int createdAtMs;
+
+  WishListItem copyWith({
+    WishListStatus? status,
+    String? errorMessage,
+    bool clearErrorMessage = false,
+    String? resolvedTrackId,
+  }) {
+    return WishListItem(
+      id: id,
+      query: query,
+      guestId: guestId,
+      guestName: guestName,
+      status: status ?? this.status,
+      errorMessage:
+          clearErrorMessage ? null : (errorMessage ?? this.errorMessage),
+      resolvedTrackId: resolvedTrackId ?? this.resolvedTrackId,
+      createdAtMs: createdAtMs,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'query': query,
+        'guestId': guestId,
+        'guestName': guestName,
+        'status': status.name,
+        'errorMessage': errorMessage,
+        'resolvedTrackId': resolvedTrackId,
+        'createdAtMs': createdAtMs,
+      };
+}

@@ -81,6 +81,13 @@ class PlaybackSnapshot {
     this.currentSilenceSpans = const [],
     this.eqSweepEnabled = true,
     this.loudnessEnhancerEnabled = false,
+    this.loudnessNormEnabled = true,
+    this.karaokeEnabled = false,
+    this.karaokeProcessing = false,
+    this.wishlistEnabled = true,
+    this.wishlistAutoFetch = false,
+    this.ytDlpPath = '',
+    this.wishList = const [],
     this.autoDjEnabled = true,
     this.autoDjPreferredGenre,
     this.partyMoods = const [],
@@ -149,6 +156,13 @@ class PlaybackSnapshot {
   final List<SilenceSpan> currentSilenceSpans;
   final bool eqSweepEnabled;
   final bool loudnessEnhancerEnabled;
+  final bool loudnessNormEnabled;
+  final bool karaokeEnabled;
+  final bool karaokeProcessing;
+  final bool wishlistEnabled;
+  final bool wishlistAutoFetch;
+  final String ytDlpPath;
+  final List<WishListItem> wishList;
   final bool autoDjEnabled;
   final String? autoDjPreferredGenre;
   final List<PartyMood> partyMoods;
@@ -217,6 +231,7 @@ class PlaybackSnapshot {
     String? activeStageAnnouncement,
     bool clearActiveStageAnnouncement = false,
     int? stageAnnouncementExpiresAtMs,
+    bool clearStageAnnouncementExpiry = false,
     double? blendDurationSec,
     bool? beatDetectionEnabled,
     bool? silenceCutEnabled,
@@ -225,6 +240,13 @@ class PlaybackSnapshot {
     List<SilenceSpan>? currentSilenceSpans,
     bool? eqSweepEnabled,
     bool? loudnessEnhancerEnabled,
+    bool? loudnessNormEnabled,
+    bool? karaokeEnabled,
+    bool? karaokeProcessing,
+    bool? wishlistEnabled,
+    bool? wishlistAutoFetch,
+    String? ytDlpPath,
+    List<WishListItem>? wishList,
     bool? autoDjEnabled,
     String? autoDjPreferredGenre,
     bool clearAutoDjPreferredGenre = false,
@@ -314,9 +336,11 @@ class PlaybackSnapshot {
       activeStageAnnouncement: clearActiveStageAnnouncement
           ? null
           : (activeStageAnnouncement ?? this.activeStageAnnouncement),
-      stageAnnouncementExpiresAtMs: clearActiveStageAnnouncement
-          ? null
-          : (stageAnnouncementExpiresAtMs ?? this.stageAnnouncementExpiresAtMs),
+      stageAnnouncementExpiresAtMs:
+          (clearActiveStageAnnouncement || clearStageAnnouncementExpiry)
+              ? null
+              : (stageAnnouncementExpiresAtMs ??
+                  this.stageAnnouncementExpiresAtMs),
       blendDurationSec: blendDurationSec ?? this.blendDurationSec,
       beatDetectionEnabled: beatDetectionEnabled ?? this.beatDetectionEnabled,
       silenceCutEnabled: silenceCutEnabled ?? this.silenceCutEnabled,
@@ -327,6 +351,13 @@ class PlaybackSnapshot {
       eqSweepEnabled: eqSweepEnabled ?? this.eqSweepEnabled,
       loudnessEnhancerEnabled:
           loudnessEnhancerEnabled ?? this.loudnessEnhancerEnabled,
+      loudnessNormEnabled: loudnessNormEnabled ?? this.loudnessNormEnabled,
+      karaokeEnabled: karaokeEnabled ?? this.karaokeEnabled,
+      karaokeProcessing: karaokeProcessing ?? this.karaokeProcessing,
+      wishlistEnabled: wishlistEnabled ?? this.wishlistEnabled,
+      wishlistAutoFetch: wishlistAutoFetch ?? this.wishlistAutoFetch,
+      ytDlpPath: ytDlpPath ?? this.ytDlpPath,
+      wishList: wishList ?? this.wishList,
       autoDjEnabled: autoDjEnabled ?? this.autoDjEnabled,
       autoDjPreferredGenre: clearAutoDjPreferredGenre
           ? null

@@ -294,6 +294,8 @@ class LanServer {
         'maxGuestQueueSize': snap.maxGuestQueueSize,
         'maxTrackDurationMinutes': snap.maxTrackDurationMinutes,
         'requireUploadApproval': snap.requireUploadApproval,
+        'wishlistEnabled': snap.wishlistEnabled,
+        'karaokeEnabled': snap.karaokeEnabled,
         'queue': [
           for (var i = 0; i < snap.queue.length; i++)
             {
@@ -321,6 +323,33 @@ class LanServer {
         'threshold': res.threshold,
         'skipped': res.skipped,
         'error': res.error,
+      });
+    }
+
+    if (req.method == 'GET' && path == 'api/wishlist') {
+      return _jsonOk({
+        'items': orchestrator.snapshot.wishList
+            .take(20)
+            .map((w) => w.toJson())
+            .toList(),
+      });
+    }
+
+    if (req.method == 'POST' && path == 'api/wishlist') {
+      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final query = (body['query'] as String?)?.trim() ?? '';
+      final guestId = (body['guestId'] as String?)?.trim() ?? 'lan_guest';
+      final guestName = (body['guestName'] as String?)?.trim() ?? 'Guest';
+      final res = await orchestrator.submitWishListRequest(
+        query: query,
+        guestId: guestId,
+        guestName: guestName,
+      );
+      return _jsonOk({
+        'ok': res.ok,
+        'message': res.message,
+        'error': res.error,
+        'item': res.item?.toJson(),
       });
     }
 
@@ -448,6 +477,14 @@ class LanServer {
               orchestrator.toggleSpeechDuck();
             }
             break;
+          case 'karaoke':
+            final enabled = body['enabled'];
+            if (enabled is bool) {
+              await orchestrator.setKaraokeEnabled(enabled);
+            } else {
+              await orchestrator.toggleKaraokeMode();
+            }
+            break;
           case 'volume':
             final val = body['value'];
             if (val is num) {
@@ -529,7 +566,41 @@ class LanServer {
             body['requireUploadApproval'] as bool,
           );
         }
+        if (body['loudnessNormEnabled'] is bool) {
+          orchestrator.setLoudnessNormEnabled(
+            body['loudnessNormEnabled'] as bool,
+          );
+        }
+        if (body['wishlistEnabled'] is bool) {
+          orchestrator.setWishlistEnabled(body['wishlistEnabled'] as bool);
+        }
+        if (body['wishlistAutoFetch'] is bool) {
+          orchestrator.setWishlistAutoFetch(body['wishlistAutoFetch'] as bool);
+        }
         return _jsonOk(_buildHostStateMap());
+      }
+
+      if (req.method == 'POST' &&
+          path.startsWith('api/host/wishlist/') &&
+          path.endsWith('/fetch')) {
+        final parts = path.split('/');
+        if (parts.length == 5) {
+          final id = int.tryParse(parts[3]);
+          if (id == null) return _jsonError(400, 'Invalid wish list id');
+          final res = await orchestrator.approveAndFetchWishListItem(id);
+          return _jsonOk({
+            'ok': res.ok,
+            'error': res.error,
+            ..._buildHostStateMap(),
+          });
+        }
+      }
+
+      if (req.method == 'DELETE' && path.startsWith('api/host/wishlist/')) {
+        final id = int.tryParse(path.substring('api/host/wishlist/'.length));
+        if (id == null) return _jsonError(400, 'Invalid wish list id');
+        orchestrator.rejectWishListItem(id);
+        return _jsonOk({'ok': true, ..._buildHostStateMap()});
       }
 
       if (req.method == 'POST' &&
@@ -592,7 +663,7 @@ class LanServer {
         final message = (body['message'] as String?)?.trim() ?? '';
         final dur = body['durationSec'] is num
             ? (body['durationSec'] as num).round()
-            : 12;
+            : 15;
         final duck = body['duckAudio'] == true;
         orchestrator.showStageAnnouncement(
           message,
@@ -814,6 +885,12 @@ class LanServer {
       'maxGuestQueueSize': snap.maxGuestQueueSize,
       'voteToSkipThreshold': snap.voteToSkipThreshold,
       'requireUploadApproval': snap.requireUploadApproval,
+      'loudnessNormEnabled': snap.loudnessNormEnabled,
+      'karaokeEnabled': snap.karaokeEnabled,
+      'karaokeProcessing': snap.karaokeProcessing,
+      'wishlistEnabled': snap.wishlistEnabled,
+      'wishlistAutoFetch': snap.wishlistAutoFetch,
+      'wishList': snap.wishList.map((w) => w.toJson()).toList(),
       'pendingUploads': snap.pendingUploads.map((u) => u.toJson()).toList(),
       'sessionPlayedCount': orchestrator.getPartyRecapStats().totalPlayed,
       'guestUploadsEnabled': snap.guestUploadsEnabled,

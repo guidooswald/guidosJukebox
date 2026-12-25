@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'audio/dual_deck_orchestrator.dart';
+import 'audio/karaoke_processor.dart';
 import 'audio/soloud_audio_engine.dart';
 import 'audio/track_analyzer.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
@@ -13,6 +14,7 @@ import 'data/library_scanner.dart';
 import 'domain/artwork_resolver.dart';
 import 'domain/lyrics_resolver.dart';
 import 'domain/queue_governance_engine.dart';
+import 'domain/wishlist_fetcher.dart';
 import 'server/lan_server.dart';
 import 'ui/core/jukebox_themes.dart';
 import 'ui/screens/jukebox_shell.dart';
@@ -48,6 +50,12 @@ Future<void> main() async {
         .readSamplesFromFile(filePath, bins, average: true),
   );
 
+  final wishListFetcher = WishListFetcher(
+    outputDirectory: Directory(p.join(dataRoot.path, 'wishlist_cache')),
+  );
+  final karaokeProcessor = KaraokeProcessor(
+    cacheDirectory: Directory(p.join(dataRoot.path, 'karaoke_cache')),
+  );
   final orchestrator = DualDeckOrchestrator(
     database: database,
     audioEngine: audioEngine,
@@ -55,6 +63,9 @@ Future<void> main() async {
     lyricsResolver: lyricsResolver,
     artworkResolver: artworkResolver,
     trackAnalyzer: trackAnalyzer,
+    scanner: scanner,
+    wishListFetcher: wishListFetcher,
+    karaokeProcessor: karaokeProcessor,
   );
   try {
     await orchestrator.initialize();

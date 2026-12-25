@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import '../core/models/track.dart';
 import '../core/models/track_analysis.dart';
 import '../data/jukebox_database.dart';
+import 'loudness_analyzer.dart';
 
 /// Analyzes full-song audio into clearly separated bands:
 /// - **Bass** (< 180 Hz, 4th-order Butterworth low-pass)
@@ -165,6 +166,12 @@ class TrackAnalyzer {
 
     if (analysis != null) {
       database.saveTrackAnalysis(analysis);
+      if (analysis.integratedLufs != null) {
+        final gainDb = LoudnessAnalyzer.computeReplayGainDb(
+          analysis.integratedLufs!,
+        );
+        database.updateTrackReplayGain(track.id, gainDb);
+      }
     }
     return analysis;
   }
@@ -408,6 +415,11 @@ class TrackAnalyzer {
     final bpm = _estimateBpm(beatTimesMs);
     final (beatStartMs, beatEndMs) =
         _computeBeatBoundaries(beatTimesMs, durationMs);
+    final integratedLufs = LoudnessAnalyzer.measureIntegratedLufsPcm16(
+      pcm16Bytes,
+      sampleRate: sampleRate,
+      isStereo: isStereo,
+    );
 
     return TrackAnalysis(
       trackId: trackId,
@@ -421,6 +433,7 @@ class TrackAnalyzer {
       vocalBins: vocalActivity,
       instrumentBins: instrumentBins,
       rmsDbBins: rmsDbBins,
+      integratedLufs: integratedLufs,
       beatTimesMs: beatTimesMs,
     );
   }

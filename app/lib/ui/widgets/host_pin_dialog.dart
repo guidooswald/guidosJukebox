@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../audio/dual_deck_orchestrator.dart';
 import '../../audio/soloud_audio_engine.dart';
+import '../../core/models/party_curation.dart';
 import '../../data/jukebox_database.dart';
 import '../../data/library_scanner.dart';
 import '../core/jukebox_themes.dart';
@@ -10,6 +13,7 @@ import 'database_maintenance_dialog.dart';
 import 'duplicate_finder_dialog.dart';
 import 'party_curation_dialog.dart';
 import 'party_history_dialog.dart';
+import 'wishlist_dialog.dart';
 
 /// Host Settings & PIN Administration Dialog.
 class HostSettingsDialog extends StatefulWidget {
@@ -34,6 +38,7 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
   final TextEditingController _pinController = TextEditingController();
   final TextEditingController _wifiSsidController = TextEditingController();
   final TextEditingController _wifiPassController = TextEditingController();
+  final TextEditingController _ytDlpController = TextEditingController();
   String _wifiSecurity = 'WPA';
   bool _obscureWifiPass = true;
   String? _pinError;
@@ -46,6 +51,7 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
     final snap = widget.orchestrator.snapshot;
     _wifiSsidController.text = snap.wifiSsid;
     _wifiPassController.text = snap.wifiPassword;
+    _ytDlpController.text = snap.ytDlpPath;
     _wifiSecurity = snap.wifiSecurity == 'NOPASS' ? 'NOPASS' : 'WPA';
     _refreshAudioDevices();
   }
@@ -223,6 +229,7 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
     _pinController.dispose();
     _wifiSsidController.dispose();
     _wifiPassController.dispose();
+    _ytDlpController.dispose();
     super.dispose();
   }
 
@@ -537,7 +544,7 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
             ],
           ),
           content: SizedBox(
-            width: 550,
+            width: math.min(688.0, MediaQuery.of(context).size.width - 80),
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -716,6 +723,30 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       value: snap.loudnessEnhancerEnabled,
                       onChanged: (v) =>
                           widget.orchestrator.setLoudnessEnhancerEnabled(v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Per-Track Loudness Normalization (EBU R128)',
+                      ),
+                      subtitle: const Text(
+                        'Measures integrated LUFS during analysis and applies safe ReplayGain trim to target -14 LUFS',
+                      ),
+                      value: snap.loudnessNormEnabled,
+                      onChanged: widget.orchestrator.setLoudnessNormEnabled,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Karaoke Mode (Bass-Preserving Vocal Reduction)',
+                      ),
+                      subtitle: const Text(
+                        'Reduces center-panned lead vocals using L−R cancellation above 180 Hz while keeping bass punchy',
+                      ),
+                      value: snap.karaokeEnabled,
+                      onChanged: snap.karaokeProcessing
+                          ? null
+                          : (v) => widget.orchestrator.setKaraokeEnabled(v),
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -917,6 +948,60 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
+                      title: const Text('Allow Guest Song Wish List'),
+                      subtitle: const Text(
+                        'Let guests request songs missing from the local library (fetch manually or auto-fetch via yt-dlp)',
+                      ),
+                      value: snap.wishlistEnabled,
+                      onChanged: widget.orchestrator.setWishlistEnabled,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Auto-Fetch Wish List via yt-dlp'),
+                      subtitle: const Text(
+                        'Automatically download & queue Wish List requests (respects max track duration)',
+                      ),
+                      value: snap.wishlistAutoFetch,
+                      onChanged: widget.orchestrator.setWishlistAutoFetch,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _ytDlpController,
+                              decoration: InputDecoration(
+                                labelText:
+                                    'yt-dlp Executable Path (optional, blank = auto-detect)',
+                                isDense: true,
+                                filled: true,
+                                fillColor: p.raised,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () {
+                              widget.orchestrator
+                                  .setYtDlpPath(_ytDlpController.text);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Saved yt-dlp path'),
+                                  duration: Duration(seconds: 2),
+                                ),
+                              );
+                            },
+                            child: const Text('Save'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
                       title: const Text('Online Lyrics & Cover Art'),
                       subtitle: const Text(
                         'Fallback lookup (LRCLIB / iTunes / Cover Art Archive) when missing locally',
@@ -977,6 +1062,31 @@ class _HostSettingsDialogState extends State<HostSettingsDialog> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            showDialog<void>(
+                              context: context,
+                              builder: (_) => WishListDialog(
+                                orchestrator: widget.orchestrator,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.playlist_add, size: 16),
+                          label: Text(
+                            () {
+                              final pending = snap.wishList
+                                  .where(
+                                    (w) =>
+                                        w.status == WishListStatus.pending ||
+                                        w.status == WishListStatus.fetching,
+                                  )
+                                  .length;
+                              return pending > 0
+                                  ? 'Song Wish List ($pending)...'
+                                  : 'Song Wish List...';
+                            }(),
+                          ),
+                        ),
                         OutlinedButton.icon(
                           onPressed: () {
                             showDialog<void>(

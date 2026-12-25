@@ -56,7 +56,7 @@ Goal: Keep a 77,639-track library tightly curated for the vibe of the night with
 
 ---
 
-## Phase 3 — Hybrid Song Wish List & Audio Polish
+## Phase 3 — Hybrid Song Wish List & Audio Polish *(Implemented in `v0.1.0+30` + Larger Configurable Announcements & 25% Wider Settings)*
 
 Goal: Handle songs missing from the local library natively inside SoLoud and refine club-grade audio consistency.
 

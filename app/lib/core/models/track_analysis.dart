@@ -17,6 +17,7 @@ class TrackAnalysis {
     required this.vocalBins,
     required this.instrumentBins,
     Uint8List? rmsDbBins,
+    this.integratedLufs,
     required this.beatTimesMs,
   }) : rmsDbBins = rmsDbBins ?? Uint8List(0);
 
@@ -42,6 +43,9 @@ class TrackAnalysis {
 
   /// Per-bin full-band RMS loudness encoded from `[-96.0, 0.0]` dBFS to `0..255`.
   final Uint8List rmsDbBins;
+
+  /// ITU-R BS.1770 / EBU R128 integrated loudness in LUFS, when computed.
+  final double? integratedLufs;
 
   final List<int> beatTimesMs;
 

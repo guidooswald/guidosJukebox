@@ -645,6 +645,9 @@ class EmbeddedWebPages {
       } else {
         skipBtn.classList.add('hidden');
       }
+      if (typeof data.wishlistEnabled === 'boolean') {
+        wishlistEnabled = data.wishlistEnabled;
+      }
 
       renderQueueAnimated(document.getElementById('queueList'), data.queue || []);
     }
@@ -654,6 +657,7 @@ class EmbeddedWebPages {
     let searchTotal = 0;
     let searchLoading = false;
     let searchQuery = '';
+    let wishlistEnabled = true;
     const SEARCH_PAGE_SIZE = 80;
 
     let availableGenres = [];
@@ -778,12 +782,22 @@ class EmbeddedWebPages {
 
     function renderSearchList() {
       const list = document.getElementById('searchList');
+      const trimmedQ = searchQuery.trim();
+      const wishHtml = (wishlistEnabled && trimmedQ.length >= 2)
+        ? `<div class="row" style="margin-top:6px;border-style:dashed;">
+            <div class="row-info">
+              <div class="row-title">Can't find &ldquo;${esc(trimmedQ)}&rdquo;?</div>
+              <div class="row-sub">Send a Wish List request to the host</div>
+            </div>
+            <button type="button" class="btn primary" id="wishRequestBtn" onclick="requestWishList()">Request Song</button>
+          </div>`
+        : '';
       if (searchTracks.length === 0) {
         list.innerHTML = '<div style="font-size:13px;color:var(--muted);">' +
           (selectedGenre
             ? ('No matching tracks found in "' + esc(selectedGenre) + '".')
             : 'No matching tracks found.') +
-          '</div>';
+          '</div>' + wishHtml;
         return;
       }
       const rowsHtml = searchTracks.map(t => `
@@ -798,8 +812,28 @@ class EmbeddedWebPages {
       const moreHtml = searchHasMore
         ? `<button class="btn show-more-btn" id="showMoreBtn" ${searchLoading ? 'disabled' : ''} onclick="loadMoreSearch()">${searchLoading ? 'Loading...' : `Show More (${searchTracks.length} of ${searchTotal})`}</button>`
         : '';
-      list.innerHTML = rowsHtml + moreHtml;
+      list.innerHTML = rowsHtml + moreHtml + wishHtml;
     }
+
+    window.requestWishList = async () => {
+      const q = searchQuery.trim();
+      if (q.length < 2) return;
+      const btn = document.getElementById('wishRequestBtn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/wishlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: q, guestId, guestName })
+        });
+        const data = await res.json();
+        showToast(data.message || data.error || 'Wish List updated');
+      } catch (_) {
+        showToast('Could not submit request.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    };
 
     async function runSearch(append = false) {
       if (append && (searchLoading || !searchHasMore)) return;
@@ -1107,15 +1141,15 @@ class EmbeddedWebPages {
     }
     .announcement-banner {
       position: fixed;
-      top: clamp(18px, 3vh, 36px);
+      top: clamp(24px, 4.5vh, 56px);
       left: 50%;
-      transform: translateX(-50%) translateY(-16px);
-      max-width: min(86vw, 920px);
-      padding: 16px 26px;
-      border-radius: 14px;
-      background: rgba(17, 18, 20, 0.94);
-      border: 2px solid var(--accent);
-      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.58);
+      transform: translateX(-50%) translateY(-18px);
+      width: min(92vw, 1180px);
+      padding: clamp(22px, 3vh, 38px) clamp(26px, 4vw, 52px);
+      border-radius: 18px;
+      background: rgba(17, 18, 20, 0.96);
+      border: 3px solid var(--accent);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
       text-align: center;
       z-index: 25;
       opacity: 0;
@@ -1128,19 +1162,20 @@ class EmbeddedWebPages {
     }
     .announcement-eyebrow {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px;
+      font-size: clamp(12px, 1.3vw, 16px);
       font-weight: 700;
-      letter-spacing: 0.14em;
+      letter-spacing: 0.16em;
       text-transform: uppercase;
       color: var(--accent);
-      margin-bottom: 6px;
+      margin-bottom: 10px;
     }
     .announcement-text {
-      font-size: clamp(22px, 3vw, 40px);
-      font-weight: 700;
-      line-height: 1.2;
+      font-size: clamp(34px, 5vw, 68px);
+      font-weight: 800;
+      line-height: 1.15;
       color: var(--text);
       letter-spacing: -0.02em;
+      word-break: break-word;
     }
     .lyrics {
       flex: 1; min-height: 0;
@@ -1719,10 +1754,11 @@ class EmbeddedWebPages {
           <div class="np-title" id="npTitle">Nothing playing</div>
           <div class="np-sub" id="npSub">Ready to start</div>
         </div>
-        <div class="ctrl-grid">
+        <div class="ctrl-grid" style="grid-template-columns:repeat(2,1fr);">
           <button class="btn primary" id="playPauseBtn" type="button">Play</button>
           <button class="btn" id="skipBtn" type="button">Blend Skip</button>
           <button class="btn" id="duckBtn" type="button">Duck 15%</button>
+          <button class="btn" id="karaokeBtn" type="button">Karaoke</button>
         </div>
         <div>
           <div class="card-title" style="margin-bottom:6px;">Master Volume</div>
@@ -1753,7 +1789,18 @@ class EmbeddedWebPages {
           <span>Duck music while announcement is shown</span>
           <input id="annDuckChk" type="checkbox" />
         </label>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="annDurationSelect" style="width:138px;flex-shrink:0;" title="Announcement duration">
+            <option value="5">5 sec</option>
+            <option value="10">10 sec</option>
+            <option value="15" selected>15 sec</option>
+            <option value="20">20 sec</option>
+            <option value="30">30 sec</option>
+            <option value="45">45 sec</option>
+            <option value="60">60 sec</option>
+            <option value="120">2 min</option>
+            <option value="0">Until cleared</option>
+          </select>
           <button id="annSendBtn" type="button" class="btn primary" style="flex:1;">Send to TV</button>
           <button id="annClearBtn" type="button" class="btn">Clear</button>
         </div>
@@ -1761,6 +1808,11 @@ class EmbeddedWebPages {
           <span id="annActiveText" style="min-width:0;overflow:hidden;text-overflow:ellipsis;"></span>
           <button id="annClearInline" type="button" class="btn sm danger">Hide</button>
         </div>
+      </section>
+
+      <section class="card hidden" id="wishListCard">
+        <div class="card-title">Song Wish List</div>
+        <div id="wishListBody" class="q-list"></div>
       </section>
 
       <section class="card hidden" id="pendingUploadsCard">
@@ -1786,6 +1838,18 @@ class EmbeddedWebPages {
         <label class="toggle-row">
           <span>Require Approval for Uploads</span>
           <input id="reqApprovalChk" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>Loudness Normalization (EBU R128)</span>
+          <input id="loudnessNormChk" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>Allow Guest Song Wish List</span>
+          <input id="wishlistChk" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>Auto-Fetch Wish List (yt-dlp)</span>
+          <input id="wishlistAutoChk" type="checkbox" />
         </label>
         <div>
           <div class="card-title" style="margin:6px 0;">Party Mood (Auto-DJ)</div>
@@ -1904,6 +1968,13 @@ class EmbeddedWebPages {
       duckBtn.textContent = s.isDucked ? 'Ducked (On)' : 'Duck 15%';
       duckBtn.classList.toggle('active', !!s.isDucked);
 
+      const karBtn = document.getElementById('karaokeBtn');
+      karBtn.textContent = s.karaokeProcessing
+        ? 'Karaoke...'
+        : (s.karaokeEnabled ? 'Karaoke (On)' : 'Karaoke');
+      karBtn.classList.toggle('active', !!s.karaokeEnabled);
+      karBtn.disabled = !!s.karaokeProcessing;
+
       const ceilPct = Math.round((s.maxVolumeCeiling ?? 1) * 100);
       const volPct = Math.round((s.volume ?? 0.85) * 100);
       const volSlider = document.getElementById('volSlider');
@@ -1916,6 +1987,30 @@ class EmbeddedWebPages {
       document.getElementById('autoDjChk').checked = !!s.autoDjEnabled;
       document.getElementById('uploadsChk').checked = !!s.guestUploadsEnabled;
       document.getElementById('reqApprovalChk').checked = !!s.requireUploadApproval;
+      document.getElementById('loudnessNormChk').checked = s.loudnessNormEnabled !== false;
+      document.getElementById('wishlistChk').checked = s.wishlistEnabled !== false;
+      document.getElementById('wishlistAutoChk').checked = !!s.wishlistAutoFetch;
+
+      const wishCard = document.getElementById('wishListCard');
+      const wishBody = document.getElementById('wishListBody');
+      const activeWishes = (s.wishList || []).filter(w => w.status === 'pending' || w.status === 'fetching' || w.status === 'failed');
+      if (activeWishes.length > 0) {
+        wishCard.classList.remove('hidden');
+        wishBody.innerHTML = activeWishes.map(w => `
+          <div class="q-row">
+            <div class="q-info">
+              <div class="q-title">${esc(w.query)}</div>
+              <div class="q-sub">${esc(w.guestName)} • ${esc(w.status.toUpperCase())}${w.errorMessage ? ' • ' + esc(w.errorMessage) : ''}</div>
+            </div>
+            <div class="q-actions">
+              <button type="button" class="btn sm primary" data-wact="fetch" data-wid="${w.id}" ${w.status === 'fetching' ? 'disabled' : ''}>${w.status === 'fetching' ? 'Fetching...' : 'Fetch'}</button>
+              <button type="button" class="btn sm danger" data-wact="del" data-wid="${w.id}">&times;</button>
+            </div>
+          </div>
+        `).join('');
+      } else {
+        wishCard.classList.add('hidden');
+      }
       document.getElementById('maxDurSelect').value = String(s.maxTrackDurationMinutes ?? 8);
       document.getElementById('maxQueueSelect').value = String(s.maxGuestQueueSize ?? 4);
       document.getElementById('skipThreshSelect').value = String(s.voteToSkipThreshold ?? 0);
@@ -2046,6 +2141,7 @@ class EmbeddedWebPages {
     document.getElementById('playPauseBtn').onclick = () => sendPlayback({ action: 'play_pause' }).catch(() => {});
     document.getElementById('skipBtn').onclick = () => sendPlayback({ action: 'skip' }).catch(() => {});
     document.getElementById('duckBtn').onclick = () => sendPlayback({ action: 'duck' }).catch(() => {});
+    document.getElementById('karaokeBtn').onclick = () => sendPlayback({ action: 'karaoke' }).catch(() => {});
 
     document.getElementById('volSlider').addEventListener('input', (ev) => {
       const pct = Number(ev.target.value);
@@ -2065,18 +2161,26 @@ class EmbeddedWebPages {
         document.getElementById('annInput').value = chip.dataset.msg;
       };
     });
+    const savedAnnDur = localStorage.getItem('gj_ann_duration');
+    if (savedAnnDur !== null) {
+      document.getElementById('annDurationSelect').value = savedAnnDur;
+    }
+    document.getElementById('annDurationSelect').onchange = (ev) => {
+      localStorage.setItem('gj_ann_duration', ev.target.value);
+    };
     document.getElementById('annSendBtn').onclick = async () => {
       const msg = document.getElementById('annInput').value.trim();
       if (!msg) return;
       const duckAudio = document.getElementById('annDuckChk').checked;
+      const durationSec = Number(document.getElementById('annDurationSelect').value);
       const res = await hostFetch('/api/host/announce', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: msg, durationSec: 12, duckAudio })
+        body: JSON.stringify({ message: msg, durationSec, duckAudio })
       });
       if (res.ok) {
         renderState(await res.json());
-        showToast('Sent to TV stage!');
+        showToast(durationSec === 0 ? 'Pinned on TV stage!' : ('Sent to TV stage (' + durationSec + 's)!'));
       }
     };
     async function clearAnn() {
@@ -2115,6 +2219,28 @@ class EmbeddedWebPages {
     document.getElementById('autoDjChk').onchange = (ev) => saveQuickSettings({ autoDjEnabled: ev.target.checked }).catch(() => {});
     document.getElementById('uploadsChk').onchange = (ev) => saveQuickSettings({ guestUploadsEnabled: ev.target.checked }).catch(() => {});
     document.getElementById('reqApprovalChk').onchange = (ev) => saveQuickSettings({ requireUploadApproval: ev.target.checked }).catch(() => {});
+    document.getElementById('loudnessNormChk').onchange = (ev) => saveQuickSettings({ loudnessNormEnabled: ev.target.checked }).catch(() => {});
+    document.getElementById('wishlistChk').onchange = (ev) => saveQuickSettings({ wishlistEnabled: ev.target.checked }).catch(() => {});
+    document.getElementById('wishlistAutoChk').onchange = (ev) => saveQuickSettings({ wishlistAutoFetch: ev.target.checked }).catch(() => {});
+
+    document.getElementById('wishListBody').addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('button[data-wact]');
+      if (!btn) return;
+      const wid = btn.dataset.wid;
+      if (btn.dataset.wact === 'fetch') {
+        btn.disabled = true;
+        btn.textContent = 'Fetching...';
+        const res = await hostFetch('/api/host/wishlist/' + encodeURIComponent(wid) + '/fetch', { method: 'POST' });
+        if (res.ok) {
+          const data = await res.json();
+          renderState(data);
+          showToast(data.ok ? 'Fetched & queued!' : (data.error || 'Fetch failed'));
+        }
+      } else {
+        const res = await hostFetch('/api/host/wishlist/' + encodeURIComponent(wid), { method: 'DELETE' });
+        if (res.ok) renderState(await res.json());
+      }
+    });
     document.getElementById('moodSelect').onchange = (ev) => saveQuickSettings({ activePartyMoodId: ev.target.value }).catch(() => {});
     document.getElementById('genreSelect').onchange = (ev) => saveQuickSettings({ autoDjPreferredGenre: ev.target.value }).catch(() => {});
     document.getElementById('maxDurSelect').onchange = (ev) => saveQuickSettings({ maxTrackDurationMinutes: Number(ev.target.value) }).catch(() => {});

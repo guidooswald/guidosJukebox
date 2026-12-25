@@ -159,6 +159,7 @@ class JukeboxDatabase {
         vocal_bins BLOB NOT NULL,
         instrument_bins BLOB NOT NULL,
         rms_db_bins BLOB NOT NULL DEFAULT X'',
+        integrated_lufs REAL,
         beats_json TEXT NOT NULL
       );
     ''');
@@ -166,6 +167,13 @@ class JukeboxDatabase {
     try {
       _db.execute(
         "ALTER TABLE track_analysis ADD COLUMN rms_db_bins BLOB NOT NULL DEFAULT X'';",
+      );
+    } catch (_) {
+      // Column already exists on newer databases.
+    }
+    try {
+      _db.execute(
+        'ALTER TABLE track_analysis ADD COLUMN integrated_lufs REAL;',
       );
     } catch (_) {
       // Column already exists on newer databases.
@@ -233,6 +241,19 @@ class JukeboxDatabase {
         label TEXT NOT NULL DEFAULT '',
         created_at_ms INTEGER NOT NULL,
         UNIQUE(rule_type, rule_value)
+      );
+    ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS song_wishlist (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        query TEXT NOT NULL,
+        guest_id TEXT NOT NULL,
+        guest_name TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        error_message TEXT,
+        resolved_track_id TEXT,
+        created_at_ms INTEGER NOT NULL
       );
     ''');
   }
@@ -1179,8 +1200,8 @@ class JukeboxDatabase {
       INSERT INTO track_analysis (
         track_id, file_mtime_ms, duration_ms, bin_duration_ms,
         bpm, beat_start_ms, beat_end_ms,
-        bass_bins, vocal_bins, instrument_bins, rms_db_bins, beats_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        bass_bins, vocal_bins, instrument_bins, rms_db_bins, integrated_lufs, beats_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(track_id) DO UPDATE SET
         file_mtime_ms = excluded.file_mtime_ms,
         duration_ms = excluded.duration_ms,
@@ -1192,6 +1213,7 @@ class JukeboxDatabase {
         vocal_bins = excluded.vocal_bins,
         instrument_bins = excluded.instrument_bins,
         rms_db_bins = excluded.rms_db_bins,
+        integrated_lufs = excluded.integrated_lufs,
         beats_json = excluded.beats_json;
     ''', [
       analysis.trackId,
@@ -1205,8 +1227,16 @@ class JukeboxDatabase {
       analysis.vocalBins,
       analysis.instrumentBins,
       analysis.rmsDbBins,
+      analysis.integratedLufs,
       jsonEncode(analysis.beatTimesMs),
     ]);
+  }
+
+  void updateTrackReplayGain(String trackId, double replayGainDb) {
+    _db.execute(
+      'UPDATE tracks SET replay_gain_db = ? WHERE id = ?;',
+      [replayGainDb.clamp(-12.0, 9.0), trackId],
+    );
   }
 
   TrackAnalysis? getTrackAnalysis(String trackId, int fileMtimeMs) {
@@ -1231,6 +1261,7 @@ class JukeboxDatabase {
       rmsDbBins: Uint8List.fromList(
         (row['rms_db_bins'] as List<int>?) ?? const [],
       ),
+      integratedLufs: (row['integrated_lufs'] as num?)?.toDouble(),
       beatTimesMs: beatsDecoded.map((e) => (e as num).toInt()).toList(),
     );
   }
@@ -1950,6 +1981,68 @@ class JukeboxDatabase {
           ),
         )
         .toList();
+  }
+
+  List<WishListItem> listWishList({int limit = 100}) {
+    final rows = _db.select(
+      'SELECT * FROM song_wishlist ORDER BY created_at_ms DESC LIMIT ?;',
+      [limit],
+    );
+    return rows.map((row) {
+      final statusStr = row['status'] as String? ?? 'pending';
+      return WishListItem(
+        id: row['id'] as int,
+        query: row['query'] as String? ?? '',
+        guestId: row['guest_id'] as String? ?? '',
+        guestName: row['guest_name'] as String? ?? 'Guest',
+        status: WishListStatus.values.firstWhere(
+          (s) => s.name == statusStr,
+          orElse: () => WishListStatus.pending,
+        ),
+        errorMessage: row['error_message'] as String?,
+        resolvedTrackId: row['resolved_track_id'] as String?,
+        createdAtMs: row['created_at_ms'] as int? ?? 0,
+      );
+    }).toList();
+  }
+
+  WishListItem addWishListItem({
+    required String query,
+    required String guestId,
+    required String guestName,
+  }) {
+    final cleanQuery = query.trim();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _db.execute('''
+      INSERT INTO song_wishlist (query, guest_id, guest_name, status, created_at_ms)
+      VALUES (?, ?, ?, 'pending', ?);
+    ''', [cleanQuery, guestId, guestName, now]);
+    final id = _db.lastInsertRowId;
+    return WishListItem(
+      id: id,
+      query: cleanQuery,
+      guestId: guestId,
+      guestName: guestName,
+      status: WishListStatus.pending,
+      createdAtMs: now,
+    );
+  }
+
+  void updateWishListStatus(
+    int id, {
+    required WishListStatus status,
+    String? errorMessage,
+    String? resolvedTrackId,
+  }) {
+    _db.execute('''
+      UPDATE song_wishlist
+      SET status = ?, error_message = ?, resolved_track_id = COALESCE(?, resolved_track_id)
+      WHERE id = ?;
+    ''', [status.name, errorMessage, resolvedTrackId, id]);
+  }
+
+  void deleteWishListItem(int id) {
+    _db.execute('DELETE FROM song_wishlist WHERE id = ?;', [id]);
   }
 
   Track _rowToTrack(Row row) {
