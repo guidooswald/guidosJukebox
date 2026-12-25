@@ -1387,16 +1387,21 @@ class EmbeddedWebPages {
     canvas {
       position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh;
       opacity: 0.72; pointer-events: none; z-index: 2;
+      transition: opacity 600ms ease;
     }
+    body.photo-wall-active canvas { opacity: 0.42; }
     .photo-wall-layer {
-      position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden;
+      position: fixed;
+      inset: clamp(18px, 3vh, 36px) clamp(22px, 3.2vw, 48px);
+      z-index: 1; pointer-events: none; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
       opacity: 0; transition: opacity 900ms ease;
     }
     .photo-slot {
       position: absolute; inset: 0; width: 100%; height: 100%;
-      object-fit: cover; opacity: 0;
+      object-fit: contain; object-position: center; opacity: 0;
       transition: opacity 1600ms ease;
-      filter: saturate(0.84) brightness(0.72);
+      filter: saturate(0.95) brightness(0.92) drop-shadow(0 18px 48px rgba(0, 0, 0, 0.65));
     }
     .photo-slot.active { opacity: 1; }
     .reactions-layer {
@@ -1448,11 +1453,13 @@ class EmbeddedWebPages {
     .title {
       font-size: clamp(22px, 3.2vw, 38px); font-weight: 700; letter-spacing: -0.025em;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.92);
     }
     .meta-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; min-width: 0; }
     .artist {
       font-size: clamp(13px, 1.5vw, 19px); color: var(--muted);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.92);
     }
     .pill {
       padding: 4px 10px; border-radius: 6px;
@@ -1545,27 +1552,42 @@ class EmbeddedWebPages {
       text-align: center; width: 100%; max-width: 1200px; margin: 0 auto;
       gap: clamp(6px, 1.25vh, 14px);
       overflow: hidden;
+      padding: 14px 24px;
+      border-radius: 20px;
+      transition: background 500ms ease;
+    }
+    body.photo-wall-active .lyrics {
+      background: radial-gradient(ellipse at center, rgba(12,13,16,0.56) 0%, rgba(12,13,16,0.24) 56%, rgba(12,13,16,0) 80%);
     }
     .l-prev {
       font-size: clamp(16px, 2.0vw, 26px); color: #7C8490; opacity: 0.72;
       line-height: 1.25;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.96), 0 0 18px rgba(0,0,0,0.94), 0 0 38px rgba(0,0,0,0.86);
     }
     .l-active {
       font-size: clamp(26px, 3.8vw, 52px); font-weight: 700; color: var(--text);
       line-height: 1.18; letter-spacing: -0.02em;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.96), 0 0 18px rgba(0,0,0,0.94), 0 0 38px rgba(0,0,0,0.86);
     }
     .l-next {
       font-size: clamp(16px, 2.05vw, 27px); color: #9AA2AE;
       line-height: 1.25;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.96), 0 0 18px rgba(0,0,0,0.94), 0 0 38px rgba(0,0,0,0.86);
     }
     .l-next-2 {
       font-size: clamp(15px, 1.8vw, 24px); color: #7C8490; opacity: 0.78;
       line-height: 1.25;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.96), 0 0 18px rgba(0,0,0,0.94), 0 0 38px rgba(0,0,0,0.86);
     }
     .l-next-3 {
       font-size: clamp(14px, 1.6vw, 21px); color: #676F7B; opacity: 0.56;
       line-height: 1.25;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.96), 0 0 18px rgba(0,0,0,0.94), 0 0 38px rgba(0,0,0,0.86);
     }
+    body.photo-wall-active .l-prev,
+    body.photo-wall-active .l-next-2 { color: #C2C9D4; opacity: 0.90; }
+    body.photo-wall-active .l-next { color: #D8DEE7; opacity: 0.96; }
+    body.photo-wall-active .l-next-3 { color: #AEB6C2; opacity: 0.80; }
     .bottom-dock {
       flex-shrink: 0; width: 100%;
       display: flex; flex-direction: column; gap: clamp(10px, 1.5vh, 16px);
@@ -1587,12 +1609,14 @@ class EmbeddedWebPages {
       display: flex; justify-content: space-between; align-items: center;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: clamp(11px, 1.1vw, 14px); color: var(--muted);
+      text-shadow: 0 2px 10px rgba(0,0,0,0.92);
     }
     .upnext-wrap { width: 100%; }
     .upnext-label {
       font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-weight: 700; letter-spacing: 0.08em; color: var(--muted);
       margin-bottom: 10px; text-transform: uppercase;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.92);
     }
     .upnext-grid {
       display: grid;
@@ -1733,12 +1757,13 @@ class EmbeddedWebPages {
     function updatePhotoWallOpacity() {
       const layer = document.getElementById('photoWallLayer');
       const hasPhotos = photoWallEnabled && photoList.length > 0;
+      document.body.classList.toggle('photo-wall-active', hasPhotos);
       if (!hasPhotos) {
         layer.style.opacity = '0';
         return;
       }
       const showingLyrics = (lyrics.length > 0 || plainLines.length > 0);
-      layer.style.opacity = showingLyrics ? '0.22' : '0.40';
+      layer.style.opacity = showingLyrics ? '0.68' : '0.88';
     }
 
     function updateStageStatusLine() {
@@ -2260,9 +2285,10 @@ class EmbeddedWebPages {
           <button class="btn primary" id="playPauseBtn" type="button">Play</button>
           <button class="btn" id="skipBtn" type="button">Blend Next</button>
         </div>
-        <div class="ctrl-grid" style="grid-template-columns:1fr 1fr;">
+        <div class="ctrl-grid" style="grid-template-columns:repeat(3,1fr);">
           <button class="btn" id="duckBtn" type="button">Duck 15%</button>
           <button class="btn" id="karaokeBtn" type="button">Karaoke</button>
+          <button class="btn" id="photoWallBtn" type="button">Photo Wall</button>
         </div>
         <div>
           <div class="card-title" style="margin-bottom:6px;">Master Volume</div>
@@ -2329,7 +2355,13 @@ class EmbeddedWebPages {
       </section>
 
       <section class="card hidden" id="photosCard">
-        <div class="card-title">Party Photo Wall</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div class="card-title">Party Photo Wall</div>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;">
+            <input id="photosCardWallChk" type="checkbox" style="width:16px;height:16px;accent-color:var(--accent);" />
+            <span>Show on TV</span>
+          </label>
+        </div>
         <div id="photosList" class="q-list"></div>
       </section>
 
@@ -2540,7 +2572,12 @@ class EmbeddedWebPages {
       document.getElementById('wishlistChk').checked = s.wishlistEnabled !== false;
       document.getElementById('wishlistAutoChk').checked = !!s.wishlistAutoFetch;
       document.getElementById('reactionsChk').checked = s.reactionsEnabled !== false;
-      document.getElementById('photoWallChk').checked = s.photoWallEnabled !== false;
+      const wallOn = s.photoWallEnabled !== false;
+      document.getElementById('photoWallChk').checked = wallOn;
+      document.getElementById('photosCardWallChk').checked = wallOn;
+      const pwBtn = document.getElementById('photoWallBtn');
+      pwBtn.classList.toggle('active', wallOn);
+      pwBtn.textContent = wallOn ? 'Photo Wall: On' : 'Photo Wall: Off';
 
       const photosCard = document.getElementById('photosCard');
       const photosList = document.getElementById('photosList');
@@ -2817,6 +2854,17 @@ class EmbeddedWebPages {
     document.getElementById('wishlistAutoChk').onchange = (ev) => saveQuickSettings({ wishlistAutoFetch: ev.target.checked }).catch(() => {});
     document.getElementById('reactionsChk').onchange = (ev) => saveQuickSettings({ reactionsEnabled: ev.target.checked }).catch(() => {});
     document.getElementById('photoWallChk').onchange = (ev) => saveQuickSettings({ photoWallEnabled: ev.target.checked }).catch(() => {});
+    document.getElementById('photosCardWallChk').onchange = (ev) => {
+      saveQuickSettings({ photoWallEnabled: ev.target.checked })
+        .then(() => showToast(ev.target.checked ? 'Photo Wall enabled on TV' : 'Photo Wall disabled on TV'))
+        .catch(() => {});
+    };
+    document.getElementById('photoWallBtn').onclick = () => {
+      const next = !document.getElementById('photoWallChk').checked;
+      saveQuickSettings({ photoWallEnabled: next })
+        .then(() => showToast(next ? 'Photo Wall enabled on TV' : 'Photo Wall disabled on TV'))
+        .catch(() => {});
+    };
 
     document.getElementById('soundboardCard').addEventListener('click', async (ev) => {
       const btn = ev.target.closest('button[data-jingle]');

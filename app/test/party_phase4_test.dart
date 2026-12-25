@@ -187,10 +187,15 @@ void main() {
       expect(EmbeddedWebPages.stageHtml, contains('photoWallLayer'));
       expect(EmbeddedWebPages.stageHtml, contains('reactionsLayer'));
       expect(EmbeddedWebPages.stageHtml, contains('dedicationPill'));
+      expect(EmbeddedWebPages.stageHtml, contains('object-fit: contain'));
+      expect(EmbeddedWebPages.stageHtml, contains('photo-wall-active'));
+      expect(EmbeddedWebPages.stageHtml, contains('text-shadow:'));
 
       expect(EmbeddedWebPages.hostHtml, contains('soundboardCard'));
       expect(EmbeddedWebPages.hostHtml, contains('/api/host/soundboard'));
       expect(EmbeddedWebPages.hostHtml, contains('photosCard'));
+      expect(EmbeddedWebPages.hostHtml, contains('id="photoWallBtn"'));
+      expect(EmbeddedWebPages.hostHtml, contains('id="photosCardWallChk"'));
       expect(EmbeddedWebPages.hostHtml, contains('photoLightbox'));
       expect(EmbeddedWebPages.hostHtml, contains('photoLightboxImg'));
       expect(EmbeddedWebPages.hostHtml, contains('data-pact="view"'));
@@ -244,6 +249,13 @@ void main() {
       // Auto-selects Party Photos tab when a pending photo exists.
       expect(find.text('Birthday Toast!'), findsOneWidget);
       expect(find.text('PENDING'), findsOneWidget);
+      expect(find.text('Show Photo Wall on Stage View'), findsOneWidget);
+      expect(orchestrator.snapshot.photoWallEnabled, isTrue);
+
+      // Toggle Photo Wall off directly from the Kiosk Party Photos tab.
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(orchestrator.snapshot.photoWallEnabled, isFalse);
 
       // Click thumbnail to open enlarged lightbox preview.
       await tester.tap(find.byIcon(Icons.zoom_in));

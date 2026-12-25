@@ -325,14 +325,73 @@ class _HostAlertsDialogState extends State<HostAlertsDialog> {
     );
   }
 
-  Widget _buildPhotosTab(JukeboxPalette p, List<PartyPhoto> rawPhotos) {
-    if (rawPhotos.isEmpty) {
-      return Center(
-        child: Text(
-          'No guest photos shared yet.\nPhotos uploaded from phones appear here for review.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: p.textMuted, fontSize: 13),
+  Widget _buildPhotosTab(
+    JukeboxPalette p,
+    List<PartyPhoto> rawPhotos,
+    bool photoWallEnabled,
+  ) {
+    final toggleBar = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: p.raised,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: photoWallEnabled ? p.accent.withValues(alpha: 0.45) : p.border,
         ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            photoWallEnabled ? Icons.tv : Icons.tv_off_outlined,
+            size: 18,
+            color: photoWallEnabled ? p.accent : p.textMuted,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Show Photo Wall on Stage View',
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  photoWallEnabled
+                      ? 'Approved photos rotate softly on TV Stage View'
+                      : 'Photo Wall is paused — TV Stage shows lyrics & visualizer only',
+                  style: TextStyle(color: p.textSecondary, fontSize: 11.2),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            value: photoWallEnabled,
+            onChanged: widget.orchestrator.setPhotoWallEnabled,
+          ),
+        ],
+      ),
+    );
+
+    if (rawPhotos.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          toggleBar,
+          Expanded(
+            child: Center(
+              child: Text(
+                'No guest photos shared yet.\nPhotos uploaded from phones appear here for review.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: p.textMuted, fontSize: 13),
+              ),
+            ),
+          ),
+        ],
       );
     }
     final sorted = List<PartyPhoto>.of(rawPhotos)
@@ -341,8 +400,13 @@ class _HostAlertsDialogState extends State<HostAlertsDialog> {
         return b.createdAtMs.compareTo(a.createdAtMs);
       });
 
-    return ListView.separated(
-      itemCount: sorted.length,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        toggleBar,
+        Expanded(
+          child: ListView.separated(
+            itemCount: sorted.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, idx) {
         final photo = sorted[idx];
@@ -494,6 +558,9 @@ class _HostAlertsDialogState extends State<HostAlertsDialog> {
           ),
         );
       },
+          ),
+        ),
+      ],
     );
   }
 
@@ -691,7 +758,11 @@ class _HostAlertsDialogState extends State<HostAlertsDialog> {
                       Expanded(
                         child: switch (effectiveTab) {
                           _HostAlertTab.photos =>
-                            _buildPhotosTab(p, snap.partyPhotos),
+                            _buildPhotosTab(
+                              p,
+                              snap.partyPhotos,
+                              snap.photoWallEnabled,
+                            ),
                           _HostAlertTab.wishes =>
                             WishListPanel(orchestrator: widget.orchestrator),
                           _HostAlertTab.uploads =>
