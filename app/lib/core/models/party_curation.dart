@@ -281,13 +281,26 @@ class PartyRecapStats {
   }
 
   static String _csvCell(String raw) {
-    if (raw.contains(',') ||
-        raw.contains('"') ||
-        raw.contains('\n') ||
-        raw.contains('\r')) {
-      return '"${raw.replaceAll('"', '""')}"';
+    // Neutralize spreadsheet formula injection (CWE-1236) on untrusted tags/names.
+    var safe = raw;
+    if (safe.isNotEmpty) {
+      final first = safe[0];
+      if (first == '=' ||
+          first == '+' ||
+          first == '-' ||
+          first == '@' ||
+          first == '\t' ||
+          first == '\r') {
+        safe = "'$safe";
+      }
     }
-    return raw;
+    if (safe.contains(',') ||
+        safe.contains('"') ||
+        safe.contains('\n') ||
+        safe.contains('\r')) {
+      return '"${safe.replaceAll('"', '""')}"';
+    }
+    return safe;
   }
 
   /// Generates an RFC-4180 escaped CSV export of the session history.

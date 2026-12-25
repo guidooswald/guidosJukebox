@@ -218,6 +218,27 @@ class ArtworkResolver {
       bytes[2] == 0x4E &&
       bytes[3] == 0x47;
 
+  static String? _detectCoverImageExtension(List<int> bytes) {
+    if (bytes.length < 12) return null;
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+      return '.jpg';
+    }
+    if (_isPngBytes(bytes)) {
+      return '.png';
+    }
+    if (bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return '.webp';
+    }
+    return null;
+  }
+
   /// Extracts/pins the track's embedded artwork as `${trackId}_manual_embedded_<ts>.<ext>`
   /// so `Always Fetch Online Cover Art` preserves it.
   Future<({String? path, String? error})> useEmbeddedArtwork(Track track) async {
@@ -1293,8 +1314,10 @@ class ArtworkResolver {
       if (resp.statusCode != 200 || resp.bodyBytes.length < 500) {
         return null;
       }
-      final contentType = (resp.headers['content-type'] ?? '').toLowerCase();
-      final ext = contentType.contains('png') ? '.png' : '.jpg';
+      final ext = _detectCoverImageExtension(resp.bodyBytes);
+      if (ext == null) {
+        return null;
+      }
       final suffix = strictMatch ? '_online_strict' : '_online';
       final file = File(p.join(artworkDirectory.path, '$trackId$suffix$ext'));
       await file.writeAsBytes(resp.bodyBytes, flush: true);
@@ -1790,6 +1813,14 @@ class ArtworkResolver {
               'Downloaded image from ${candidate.source} was empty or invalid.',
         );
       }
+      final ext = _detectCoverImageExtension(resp.bodyBytes);
+      if (ext == null) {
+        return (
+          path: null,
+          error:
+              'Downloaded file from ${candidate.source} is not a valid JPG, PNG, or WebP image.',
+        );
+      }
 
       // Clean up prior manual covers for this track.
       try {
@@ -1801,8 +1832,6 @@ class ArtworkResolver {
         }
       } catch (_) {}
 
-      final contentType = (resp.headers['content-type'] ?? '').toLowerCase();
-      final ext = contentType.contains('png') ? '.png' : '.jpg';
       final ts = DateTime.now().millisecondsSinceEpoch;
       final file =
           File(p.join(artworkDirectory.path, '${trackId}_manual_$ts$ext'));

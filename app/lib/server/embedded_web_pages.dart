@@ -445,12 +445,12 @@ class EmbeddedWebPages {
         </div>
         <div class="reaction-bar hidden" id="reactionBar" aria-label="Send live reaction to TV stage">
           <span class="reaction-label">React</span>
-          <button type="button" class="react-btn" data-emoji="&#128293;" onclick="sendReaction('🔥')" aria-label="Fire reaction">&#128293;</button>
-          <button type="button" class="react-btn" data-emoji="&#10084;&#65039;" onclick="sendReaction('❤️')" aria-label="Heart reaction">&#10084;&#65039;</button>
-          <button type="button" class="react-btn" data-emoji="&#128588;" onclick="sendReaction('🙌')" aria-label="Hands up reaction">&#128588;</button>
-          <button type="button" class="react-btn" data-emoji="&#128131;" onclick="sendReaction('💃')" aria-label="Dance reaction">&#128131;</button>
-          <button type="button" class="react-btn" data-emoji="&#127881;" onclick="sendReaction('🎉')" aria-label="Party reaction">&#127881;</button>
-          <button type="button" class="react-btn" data-emoji="&#128079;" onclick="sendReaction('👏')" aria-label="Clap reaction">&#128079;</button>
+          <button type="button" class="react-btn" data-emoji="&#128293;" aria-label="Fire reaction">&#128293;</button>
+          <button type="button" class="react-btn" data-emoji="&#10084;&#65039;" aria-label="Heart reaction">&#10084;&#65039;</button>
+          <button type="button" class="react-btn" data-emoji="&#128588;" aria-label="Hands up reaction">&#128588;</button>
+          <button type="button" class="react-btn" data-emoji="&#128131;" aria-label="Dance reaction">&#128131;</button>
+          <button type="button" class="react-btn" data-emoji="&#127881;" aria-label="Party reaction">&#127881;</button>
+          <button type="button" class="react-btn" data-emoji="&#128079;" aria-label="Clap reaction">&#128079;</button>
         </div>
       </section>
       <div class="tabs">
@@ -738,8 +738,8 @@ class EmbeddedWebPages {
           ${e.isLockedNext
             ? '<span class="lock-badge" title="Locked as next song — upvotes move songs up to #2 max">&#128274; Next</span>'
             : `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-                <button class="btn ${e.hasVoted ? 'voted' : ''}" ${e.isOwn ? 'disabled title="Your song (cannot self-upvote)"' : `onclick="vote('${e.id}')"`}>&#9650; ${e.voteScore}</button>
-                ${e.canRemove ? `<button class="btn" title="Remove your song from queue" aria-label="Remove song" onclick="removeOwn('${e.id}')" style="padding:7px 9px;color:var(--muted);">&times;</button>` : ''}
+                <button class="btn ${e.hasVoted ? 'voted' : ''}" ${e.isOwn ? 'disabled title="Your song (cannot self-upvote)"' : `data-qact="vote" data-id="${esc(e.id)}"`}>&#9650; ${e.voteScore}</button>
+                ${e.canRemove ? `<button class="btn" title="Remove your song from queue" aria-label="Remove song" data-qact="remove" data-id="${esc(e.id)}" style="padding:7px 9px;color:var(--muted);">&times;</button>` : ''}
               </div>`}
         </div>
       `).join('');
@@ -998,6 +998,27 @@ class EmbeddedWebPages {
         (activeDiscoveryMode === 'folder' && !selectedDirectory);
     }
 
+    document.getElementById('reactionBar').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-emoji]');
+      if (btn) sendReaction(btn.dataset.emoji);
+    });
+    document.getElementById('queueList').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-qact]');
+      if (!btn || btn.disabled) return;
+      if (btn.dataset.qact === 'vote') vote(btn.dataset.id);
+      else if (btn.dataset.qact === 'remove') removeOwn(btn.dataset.id);
+    });
+    document.getElementById('searchList').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-sact]');
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.sact;
+      if (act === 'group') pickBrowseGroup(Number(btn.dataset.idx));
+      else if (act === 'enqueue') enqueue(btn.dataset.id);
+      else if (act === 'more') loadMoreSearch();
+      else if (act === 'shuffle') runSearch(false);
+      else if (act === 'wish') requestWishList();
+    });
+
     function renderBrowseGroups() {
       const list = document.getElementById('searchList');
       if (browseGroups.length === 0) {
@@ -1005,14 +1026,11 @@ class EmbeddedWebPages {
         return;
       }
       list.innerHTML = browseGroups.map((g, idx) => {
-        const displayName = activeDiscoveryMode === 'folder'
-          ? (g.name.split(/[\\/]/).filter(Boolean).pop() || g.name)
-          : g.name;
+        const displayName = g.name;
         return `
-          <button type="button" class="group-row" onclick="pickBrowseGroup(${idx})">
+          <button type="button" class="group-row" data-sact="group" data-idx="${idx}">
             <div class="row-info" style="flex:1;">
               <div class="row-title">${esc(displayName)}</div>
-              ${activeDiscoveryMode === 'folder' ? `<div class="row-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(g.name)}</div>` : ''}
             </div>
             <span class="wait-badge">${g.count}</span>
           </button>
@@ -1025,7 +1043,7 @@ class EmbeddedWebPages {
       if (!g) return;
       if (activeDiscoveryMode === 'artist') selectedArtist = g.name;
       else if (activeDiscoveryMode === 'album') selectedAlbum = g.name;
-      else if (activeDiscoveryMode === 'folder') selectedDirectory = g.name;
+      else if (activeDiscoveryMode === 'folder') selectedDirectory = g.id || g.name;
       updateGenreUi();
       runSearch(false);
     };
@@ -1043,7 +1061,7 @@ class EmbeddedWebPages {
               <div class="row-title">Can't find &ldquo;${esc(trimmedQ)}&rdquo;?</div>
               <div class="row-sub">Send a Wish List request to the host</div>
             </div>
-            <button type="button" class="btn primary" id="wishRequestBtn" onclick="requestWishList()">Request Song</button>
+            <button type="button" class="btn primary" id="wishRequestBtn" data-sact="wish">Request Song</button>
           </div>`
         : '';
       if (searchTracks.length === 0) {
@@ -1060,13 +1078,13 @@ class EmbeddedWebPages {
             <div class="row-title">${esc(t.title)}</div>
             <div class="row-sub">${esc(t.artist)}${t.album ? ' • ' + esc(t.album) : ''}</div>
           </div>
-          <button class="btn primary" onclick="enqueue('${t.id}')">Queue</button>
+          <button class="btn primary" data-sact="enqueue" data-id="${esc(t.id)}">Queue</button>
         </div>
       `).join('');
       const moreHtml = searchHasMore
-        ? `<button class="btn show-more-btn" id="showMoreBtn" ${searchLoading ? 'disabled' : ''} onclick="loadMoreSearch()">${searchLoading ? 'Loading...' : `Show More (${searchTracks.length} of ${searchTotal})`}</button>`
+        ? `<button class="btn show-more-btn" id="showMoreBtn" ${searchLoading ? 'disabled' : ''} data-sact="more">${searchLoading ? 'Loading...' : `Show More (${searchTracks.length} of ${searchTotal})`}</button>`
         : (activeDiscoveryMode === 'surprise'
-          ? `<button class="btn show-more-btn" onclick="runSearch(false)">Shuffle Again</button>`
+          ? `<button class="btn show-more-btn" data-sact="shuffle">Shuffle Again</button>`
           : '');
       list.innerHTML = rowsHtml + moreHtml + wishHtml;
     }
@@ -2595,7 +2613,7 @@ class EmbeddedWebPages {
         photosCard.classList.remove('hidden');
         photosList.innerHTML = photos.map(ph => `
           <div class="q-row">
-            <img class="photo-thumb" data-pact="view" data-pid="${esc(ph.id)}" src="${esc(ph.url)}" alt="${esc(ph.caption || 'Party photo')}" title="Click to enlarge" />
+            <img class="photo-thumb" data-pact="view" data-pid="${esc(ph.id)}" ${ph.approved ? `src="${esc(ph.url)}"` : `data-pending-photo="${esc(ph.id)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"`} alt="${esc(ph.caption || 'Party photo')}" title="Click to enlarge" />
             <div class="q-info" data-pact="view" data-pid="${esc(ph.id)}" style="cursor:pointer;" title="Click to enlarge">
               <div class="q-title">${esc(ph.caption || 'Party photo')}</div>
               <div class="q-sub">${esc(ph.guestName || 'Guest')} • <span style="color:${ph.approved ? 'var(--ok)' : 'var(--accent)'};font-weight:700;">${ph.approved ? 'LIVE' : 'PENDING'}</span></div>
@@ -2606,6 +2624,7 @@ class EmbeddedWebPages {
             </div>
           </div>
         `).join('');
+        photos.filter(ph => !ph.approved).forEach(ph => hydratePendingPhotoThumb(ph.id));
       } else {
         photosCard.classList.add('hidden');
       }
@@ -2751,7 +2770,41 @@ class EmbeddedWebPages {
       }
     });
 
+    window._hostPhotoBlobUrls = {};
+    async function loadProtectedPhotoUrl(pid) {
+      if (window._hostPhotoBlobUrls[pid]) return window._hostPhotoBlobUrls[pid];
+      const res = await hostFetch('/api/host/photos/' + encodeURIComponent(pid) + '/image');
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      window._hostPhotoBlobUrls[pid] = url;
+      return url;
+    }
+    function revokeAllPhotoBlobUrls() {
+      Object.values(window._hostPhotoBlobUrls).forEach(u => { try { URL.revokeObjectURL(u); } catch (_) {} });
+      window._hostPhotoBlobUrls = {};
+    }
+    async function hydratePendingPhotoThumb(pid) {
+      try {
+        const url = await loadProtectedPhotoUrl(pid);
+        if (!url) return;
+        document.querySelectorAll('img[data-pending-photo]').forEach(img => {
+          if (img.dataset.pendingPhoto === pid) img.src = url;
+        });
+        if (window._activeLightboxPhotoId === pid) {
+          document.getElementById('photoLightboxImg').src = url;
+        }
+      } catch (_) {}
+    }
+
     document.getElementById('lockBtn').onclick = () => {
+      if (hostToken) {
+        fetch('/api/host/logout', {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + hostToken }
+        }).catch(() => {});
+      }
+      revokeAllPhotoBlobUrls();
       hostToken = '';
       localStorage.removeItem(tokenKey);
       setLoggedIn(false);
@@ -2902,7 +2955,13 @@ class EmbeddedWebPages {
       const ph = (window._partyPhotos || []).find(p => p.id === pid);
       if (!ph) return;
       window._activeLightboxPhotoId = pid;
-      document.getElementById('photoLightboxImg').src = ph.url;
+      const img = document.getElementById('photoLightboxImg');
+      if (ph.approved) {
+        img.src = ph.url;
+      } else {
+        img.src = window._hostPhotoBlobUrls[pid] || '';
+        hydratePendingPhotoThumb(pid);
+      }
       syncPhotoLightboxMeta(ph);
       document.getElementById('photoLightbox').classList.remove('hidden');
     }

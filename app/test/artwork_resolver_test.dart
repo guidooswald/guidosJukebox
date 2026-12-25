@@ -12,6 +12,15 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
+Uint8List _fakeJpeg(int length, int fill) {
+  final out = Uint8List.fromList(List<int>.filled(length, fill));
+  out[0] = 0xFF;
+  out[1] = 0xD8;
+  out[2] = 0xFF;
+  out[3] = 0xE0;
+  return out;
+}
+
 void main() {
   group('ArtworkResolver', () {
     late Directory tempDir;
@@ -86,7 +95,7 @@ void main() {
       db.upsertTracks([track]);
 
       var httpCalls = 0;
-      final fakeImage = Uint8List.fromList(List<int>.filled(800, 42));
+      final fakeImage = _fakeJpeg(800, 42);
       final client = MockClient((req) async {
         httpCalls++;
         if (req.url.host == 'itunes.apple.com') {
@@ -237,7 +246,7 @@ void main() {
       );
       db.upsertTracks([track]);
 
-      final fakeImage = Uint8List.fromList(List<int>.filled(800, 9));
+      final fakeImage = _fakeJpeg(800, 9);
       String? downloadedUrl;
       final client = MockClient((req) async {
         if (req.url.host == 'itunes.apple.com') {
@@ -413,7 +422,7 @@ void main() {
       expect(failRes.path, isNull);
       expect(failRes.error, contains('HTTP 404'));
 
-      final fakeImage = Uint8List.fromList(List<int>.filled(900, 77));
+      final fakeImage = _fakeJpeg(900, 77);
       var httpCallsAfterApply = 0;
       final okClient = MockClient((_) async {
         httpCallsAfterApply++;
@@ -462,7 +471,7 @@ void main() {
 
       String? capturedTerm;
       String? downloadedUrl;
-      final fakeImage = Uint8List.fromList(List<int>.filled(900, 33));
+      final fakeImage = _fakeJpeg(900, 33);
       final client = MockClient((req) async {
         if (req.url.host == 'itunes.apple.com') {
           capturedTerm = req.url.queryParameters['term'];
@@ -702,7 +711,7 @@ void main() {
 
     test('resolveArtwork recovers cover art via title-only and artist-only fallbacks',
         () async {
-      final fakeImage = Uint8List.fromList(List<int>.filled(800, 55));
+      final fakeImage = _fakeJpeg(800, 55);
 
       // 1. Strict mode recovers via title-only fallback when artist tag is wrong
       //    but title + specific album both match.
@@ -842,7 +851,7 @@ void main() {
       );
       db.upsertTracks([track]);
 
-      final fakeImage = Uint8List.fromList(List<int>.filled(800, 77));
+      final fakeImage = _fakeJpeg(800, 77);
       final client = MockClient((req) async {
         if (req.url.host == 'itunes.apple.com') {
           if (req.url.queryParameters['country'] == 'DE') {
@@ -1037,7 +1046,7 @@ void main() {
       db.upsertTracks([samplerTrack]);
 
       final queriedTerms = <String>[];
-      final fakeJpg = Uint8List.fromList(List<int>.filled(700, 42));
+      final fakeJpg = _fakeJpeg(700, 42);
       final client = MockClient((req) async {
         if (req.url.host == 'itunes.apple.com') {
           final term = req.url.queryParameters['term'] ?? '';
@@ -1107,7 +1116,7 @@ void main() {
       );
       db.upsertTracks([samplerTrack]);
 
-      final fakeJpg = Uint8List.fromList(List<int>.filled(700, 55));
+      final fakeJpg = _fakeJpeg(700, 55);
       final client = MockClient((req) async {
         if (req.url.host == 'itunes.apple.com') {
           final term = req.url.queryParameters['term'] ?? '';
@@ -1174,6 +1183,35 @@ void main() {
         ),
         (artist: 'A-ha', title: 'Take On Me'),
       );
+    });
+
+    test('downloadAndApplyCandidate rejects non-image bytes with invalid magic header',
+        () async {
+      final client = MockClient(
+        (_) async => http.Response.bytes(
+          Uint8List.fromList(List<int>.filled(900, 0x41)),
+          200,
+          headers: {'content-type': 'image/jpeg'},
+        ),
+      );
+      final resolver = ArtworkResolver(
+        database: db,
+        artworkDirectory: artDir,
+        httpClient: client,
+      );
+      final res = await resolver.downloadAndApplyCandidate(
+        trackId: 't_bad_img',
+        candidate: const ArtworkCandidate(
+          title: 'Song',
+          artist: 'Artist',
+          album: 'Album',
+          previewUrl: 'https://img.example/p.jpg',
+          fullUrl: 'https://img.example/f.jpg',
+          source: 'iTunes',
+        ),
+      );
+      expect(res.path, isNull);
+      expect(res.error, contains('not a valid JPG, PNG, or WebP'));
     });
   });
 }

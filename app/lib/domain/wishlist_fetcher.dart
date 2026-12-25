@@ -52,6 +52,28 @@ class WishListFetcher {
   final Directory outputDirectory;
   final WishListProcessRunner? processRunner;
 
+  static const Set<String> _allowedHosts = {
+    'youtube.com',
+    'www.youtube.com',
+    'm.youtube.com',
+    'music.youtube.com',
+    'youtu.be',
+  };
+
+  static final RegExp _urlSchemePattern = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://');
+
+  /// Returns `true` if [input] begins with a URL scheme (e.g. `http://`, `file://`).
+  static bool looksLikeUrl(String input) =>
+      _urlSchemePattern.hasMatch(input.trim());
+
+  /// Returns `true` only for `https://` URLs targeting allowlisted YouTube hosts.
+  static bool isAllowedMediaUrl(String input) {
+    final uri = Uri.tryParse(input.trim());
+    if (uri == null || uri.scheme.toLowerCase() != 'https') return false;
+    final host = uri.host.toLowerCase();
+    return _allowedHosts.contains(host);
+  }
+
   Future<String?> findYtDlpExecutable({String? configuredPath}) async {
     final trimmed = configuredPath?.trim() ?? '';
     if (trimmed.isNotEmpty) {
@@ -111,14 +133,20 @@ class WishListFetcher {
       );
     }
 
-    final isUrl =
-        cleanQuery.startsWith('http://') || cleanQuery.startsWith('https://');
+    final isUrl = looksLikeUrl(cleanQuery);
+    if (isUrl && !isAllowedMediaUrl(cleanQuery)) {
+      return (
+        candidates: const <WishListCandidate>[],
+        error: 'Only YouTube HTTPS URLs or search keywords are allowed.',
+      );
+    }
     final target = isUrl ? cleanQuery : 'ytsearch$limit:$cleanQuery';
     final args = [
       '--no-playlist',
       '--no-warnings',
       '--dump-json',
       if (!isUrl) '--flat-playlist',
+      '--',
       target,
     ];
 
@@ -215,14 +243,20 @@ class WishListFetcher {
       outputDirectory.createSync(recursive: true);
     }
 
-    final isUrl =
-        cleanQuery.startsWith('http://') || cleanQuery.startsWith('https://');
+    final isUrl = looksLikeUrl(cleanQuery);
+    if (isUrl && !isAllowedMediaUrl(cleanQuery)) {
+      return const WishListFetchResult(
+        error: 'Only YouTube HTTPS URLs or search keywords are allowed.',
+      );
+    }
     final target = isUrl ? cleanQuery : 'ytsearch1:$cleanQuery';
     final prefix = 'wish_${DateTime.now().millisecondsSinceEpoch}_';
     final template = p.join(outputDirectory.path, '$prefix%(title).70s.%(ext)s');
 
     final args = [
       '--no-playlist',
+      '--max-filesize',
+      '50M',
       '-x',
       '--audio-format',
       'mp3',
@@ -233,6 +267,7 @@ class WishListFetcher {
       if (maxDurationSec > 0) ...['--match-filter', 'duration <= $maxDurationSec'],
       '-o',
       template,
+      '--',
       target,
     ];
 

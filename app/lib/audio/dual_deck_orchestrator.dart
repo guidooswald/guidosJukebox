@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../core/models/lyrics_data.dart';
@@ -107,9 +109,59 @@ class DualDeckOrchestrator extends ChangeNotifier {
   final Set<int> _skippedSilenceStarts = <int>{};
   int _analysisGen = 0;
 
-  String? _hostPinCode;
+  static const int _pinHashIterations = 20000;
+  static const int _maxConcurrentWishFetches = 2;
+  static const int _maxPendingWishesPerGuest = 5;
+  static const int _wishCooldownMs = 15000;
+
+  String? _hostPinHash;
   int _hostPinVersion = 0;
   int get hostPinVersion => _hostPinVersion;
+  int _activeWishFetches = 0;
+  final Map<String, int> _lastWishByGuestMs = <String, int>{};
+
+  static String _bytesToHex(List<int> bytes) =>
+      bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+  static List<int> _derivePinDigest(String pin, String saltHex) {
+    final pinBytes = utf8.encode(pin);
+    final saltBytes = utf8.encode(saltHex);
+    List<int> digest = sha256.convert([...saltBytes, 0x3A, ...pinBytes]).bytes;
+    for (var i = 1; i < _pinHashIterations; i++) {
+      digest = sha256.convert([...digest, ...saltBytes, ...pinBytes]).bytes;
+    }
+    return digest;
+  }
+
+  /// Hashes [pin] with a CSPRNG 16-byte salt and iterated SHA-256 (`v1:<salt>:<digest>`).
+  static String hashPinForStorage(String pin) {
+    final rng = math.Random.secure();
+    final saltBytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    final saltHex = _bytesToHex(saltBytes);
+    final digest = _derivePinDigest(pin, saltHex);
+    return 'v1:$saltHex:${_bytesToHex(digest)}';
+  }
+
+  static bool _constantTimeEquals(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
+
+  static bool _verifyPinAgainstHash(String candidate, String storedHash) {
+    final parts = storedHash.split(':');
+    if (parts.length != 3 || parts[0] != 'v1') return false;
+    final saltHex = parts[1];
+    final expectedHex = parts[2];
+    final actualHex = _bytesToHex(_derivePinDigest(candidate, saltHex));
+    return _constantTimeEquals(
+      utf8.encode(actualHex),
+      utf8.encode(expectedHex),
+    );
+  }
 
   double _duckMultiplier = 1.0;
   double _pauseFadeMultiplier = 1.0;
@@ -214,6 +266,9 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _tickTimer = Timer.periodic(const Duration(milliseconds: 50), (_) => _onTick());
   }
 
+  @visibleForTesting
+  void loadSettingsForTest() => _loadSettingsFromDb();
+
   void _loadSettingsFromDb() {
     final vol = double.tryParse(database.getSetting('volume') ?? '');
     final blendSec = double.tryParse(database.getSetting('blend_sec') ?? '');
@@ -257,7 +312,18 @@ class DualDeckOrchestrator extends ChangeNotifier {
       orElse: () => WaveformColorScheme.studioBand,
     );
     final pin = database.getSetting('host_pin');
-    _hostPinCode = (pin != null && pin.isNotEmpty) ? pin : null;
+    if (pin != null && pin.isNotEmpty) {
+      if (pin.startsWith('v1:')) {
+        _hostPinHash = pin;
+      } else {
+        // One-time transparent migration from legacy plaintext PIN to salted hash.
+        final migrated = hashPinForStorage(pin);
+        _hostPinHash = migrated;
+        database.setSetting('host_pin', migrated);
+      }
+    } else {
+      _hostPinHash = null;
+    }
     final rawCeiling =
         double.tryParse(database.getSetting('max_volume_ceiling') ?? '');
     final maxCeiling = (rawCeiling ?? 1.0).clamp(0.3, 1.0);
@@ -354,8 +420,8 @@ class DualDeckOrchestrator extends ChangeNotifier {
       guestUploadsEnabled: guestUploads != 'false',
       activeColorScheme: visScheme,
       waveformColorScheme: waveScheme,
-      hostPinEnabled: _hostPinCode != null,
-      hostPinUnlocked: _hostPinCode == null,
+      hostPinEnabled: _hostPinHash != null,
+      hostPinUnlocked: _hostPinHash == null,
     );
   }
 
@@ -1584,19 +1650,55 @@ class DualDeckOrchestrator extends ChangeNotifier {
         error: 'Enter at least 2 characters for the song request.',
       );
     }
+    if (WishListFetcher.looksLikeUrl(cleaned)) {
+      return (
+        ok: false,
+        item: null,
+        message: null,
+        error: 'Please enter a song name or artist rather than a direct URL.',
+      );
+    }
     final capped = cleaned.length > 140 ? cleaned.substring(0, 140) : cleaned;
     final lower = capped.toLowerCase();
+    var guestActiveCount = 0;
     for (final existing in _snapshot.wishList) {
-      if ((existing.status == WishListStatus.pending ||
-              existing.status == WishListStatus.fetching) &&
-          existing.query.trim().toLowerCase() == lower) {
-        return (
-          ok: true,
-          item: existing,
-          message: '"$capped" is already on the Host Wish List!',
-          error: null,
-        );
+      if (existing.status == WishListStatus.pending ||
+          existing.status == WishListStatus.fetching) {
+        if (existing.query.trim().toLowerCase() == lower) {
+          return (
+            ok: true,
+            item: existing,
+            message: '"$capped" is already on the Host Wish List!',
+            error: null,
+          );
+        }
+        if (existing.guestId == guestId) {
+          guestActiveCount++;
+        }
       }
+    }
+    if (guestActiveCount >= _maxPendingWishesPerGuest) {
+      return (
+        ok: false,
+        item: null,
+        message: null,
+        error:
+            'You already have $_maxPendingWishesPerGuest active song requests.',
+      );
+    }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final lastWishMs = _lastWishByGuestMs[guestId] ?? 0;
+    if (nowMs - lastWishMs < _wishCooldownMs) {
+      return (
+        ok: false,
+        item: null,
+        message: null,
+        error: 'Please wait a few seconds before submitting another request.',
+      );
+    }
+    _lastWishByGuestMs[guestId] = nowMs;
+    if (_lastWishByGuestMs.length > 256) {
+      _lastWishByGuestMs.removeWhere((_, ts) => nowMs - ts > 60000);
     }
     final item = database.addWishListItem(
       query: capped,
@@ -1683,18 +1785,38 @@ class DualDeckOrchestrator extends ChangeNotifier {
         ? cleanUrl
         : (cleanOverride.isNotEmpty ? cleanOverride : item.query);
 
+    if (_activeWishFetches >= _maxConcurrentWishFetches) {
+      const msg =
+          'Too many song downloads running right now — try again in a moment.';
+      database.updateWishListStatus(
+        id,
+        status: WishListStatus.failed,
+        errorMessage: msg,
+      );
+      _snapshot = _snapshot.copyWith(wishList: database.listWishList());
+      notifyListeners();
+      _events.add('queue_updated');
+      return (ok: false, error: msg, track: null);
+    }
+
     database.updateWishListStatus(id, status: WishListStatus.fetching);
     _snapshot = _snapshot.copyWith(wishList: database.listWishList());
     notifyListeners();
     _events.add('queue_updated');
 
-    final fetchRes = await wishListFetcher!.fetchAudio(
-      query: fetchTarget,
-      maxDurationSec: _snapshot.maxTrackDurationMinutes > 0
-          ? _snapshot.maxTrackDurationMinutes * 60
-          : 0,
-      ytDlpPath: _snapshot.ytDlpPath,
-    );
+    _activeWishFetches++;
+    final WishListFetchResult fetchRes;
+    try {
+      fetchRes = await wishListFetcher!.fetchAudio(
+        query: fetchTarget,
+        maxDurationSec: _snapshot.maxTrackDurationMinutes > 0
+            ? _snapshot.maxTrackDurationMinutes * 60
+            : 0,
+        ytDlpPath: _snapshot.ytDlpPath,
+      );
+    } finally {
+      _activeWishFetches = math.max(0, _activeWishFetches - 1);
+    }
     if (fetchRes.file == null) {
       final err = fetchRes.error ?? 'Could not fetch requested song.';
       database.updateWishListStatus(
@@ -2238,15 +2360,16 @@ class DualDeckOrchestrator extends ChangeNotifier {
     final cleaned = newPin?.trim() ?? '';
     _hostPinVersion++;
     if (cleaned.isEmpty) {
-      _hostPinCode = null;
+      _hostPinHash = null;
       database.setSetting('host_pin', '');
       _snapshot = _snapshot.copyWith(
         hostPinEnabled: false,
         hostPinUnlocked: true,
       );
     } else {
-      _hostPinCode = cleaned;
-      database.setSetting('host_pin', cleaned);
+      final hashed = hashPinForStorage(cleaned);
+      _hostPinHash = hashed;
+      database.setSetting('host_pin', hashed);
       _snapshot = _snapshot.copyWith(
         hostPinEnabled: true,
         hostPinUnlocked: false,
@@ -2255,14 +2378,15 @@ class DualDeckOrchestrator extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Verifies [candidate] against the configured Host PIN without altering local unlock state.
+  /// Verifies [candidate] against the configured salted Host PIN hash
+  /// using a constant-time comparison without altering local unlock state.
   bool verifyHostPin(String candidate) =>
-      _hostPinCode != null &&
-      _hostPinCode!.isNotEmpty &&
-      candidate == _hostPinCode;
+      _hostPinHash != null &&
+      _hostPinHash!.isNotEmpty &&
+      _verifyPinAgainstHash(candidate, _hostPinHash!);
 
   bool unlockHostPin(String candidate) {
-    if (_hostPinCode == null || candidate == _hostPinCode) {
+    if (_hostPinHash == null || verifyHostPin(candidate)) {
       _snapshot = _snapshot.copyWith(hostPinUnlocked: true);
       notifyListeners();
       return true;
@@ -2271,7 +2395,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
   }
 
   void lockHostPin() {
-    if (_hostPinCode == null) return;
+    if (_hostPinHash == null) return;
     _snapshot = _snapshot.copyWith(hostPinUnlocked: false);
     notifyListeners();
   }

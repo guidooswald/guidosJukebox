@@ -1,7 +1,7 @@
 # Guido's Jukebox — Security & Vulnerability Audit Report
 
 **Assessment Date:** 2026-12-25  
-**Version Audited:** `v0.1.0+35` (`feature/resizable-panes-webui-artwork` → `main`)  
+**Version Audited:** `v0.1.0+35` (`main`) — **Remediated in `v0.1.0+36` (`security/hardening` branch)**  
 **Audit Type:** Static source review & architecture threat-model assessment (defensive only)
 
 ---
@@ -179,11 +179,17 @@
 
 ---
 
-## 5. Prioritized Remediation Checklist
+## 5. Prioritized Remediation Checklist (`v0.1.0+36` Status)
 
-- [ ] **P1 (Before untrusted/shared Wi-Fi use):** Implement H-01 (hashed PIN, constant-time compare, login rate limit, token TTL + logout) and H-02 (`--` delimiter, strict URL host allowlist, guest search-only wish list, concurrency cap).
-- [ ] **P2 (Hardening):** Remove wildcard CORS (M-01), strip `filePath` from public `GET /api/history` and mask folder paths in `GET /api/library/browse?by=folder` (M-02), add `_readJsonObject` body limit + upload disk quota + WebSocket caps + reaction map pruning (M-03).
-- [ ] **P3 (Defense-in-depth):** Add CSP/`nosniff`/`DENY` headers and remove inline `onclick` handlers (L-01), gate unapproved photos behind host auth (L-02), sanitize CSV formula prefixes and verify downloaded cover magic bytes (L-03), and optionally bind guest identity to signed cookies (M-04).
+- [x] **H-01 (Remediated in `v0.1.0+36`):** Salted iterated SHA-256 PIN hashing (`v1:<salt>:<digest>`) with transparent legacy plaintext migration, constant-time compare, per-IP brute-force lockout (5 failures/min → 60s `429` + `Retry-After`), 12-hour Bearer token TTL (capped at 64), and `POST /api/host/logout` revocation wired to **Lock**.
+- [x] **H-02 (Remediated in `v0.1.0+36`):** Strict `https://` YouTube host allowlist in `WishListFetcher`, `--` option delimiter before target, `--max-filesize 50M`, guest URL rejection in `submitWishListRequest()`, per-guest active cap (5) & 15s cooldown, and max 2 concurrent `yt-dlp` fetches.
+- [x] **M-01 (Remediated for CORS in `v0.1.0+36`):** Removed wildcard `Access-Control-Allow-Origin: *`; origins are echoed only when strictly matching the server's own LAN/localhost origin. *(Cleartext HTTP remains intentional for zero-cert LAN QR access; operate on WPA2/WPA3 Wi-Fi.)*
+- [x] **M-02 (Remediated for Path Leaks in `v0.1.0+36`):** Removed `filePath` from public `GET /api/history` and replaced raw absolute folder paths in `GET /api/library/browse?by=folder` with opaque `f_<12hex>` tokens resolved server-side. *(Wi-Fi QR endpoints remain readable on LAN by design for guest joining/printing — use a guest Wi-Fi SSID if needed.)*
+- [x] **M-03 (Remediated in `v0.1.0+36`):** Added bounded `_readJsonObject` (64 KB max, clean `400`/`413`), streaming disk-backed uploads with per-IP rate limits (5/min), concurrency cap (3), and storage quotas (1 GB audio / 250 MB photos), WebSocket caps (150 guest / 20 stage), and per-IP + pruned reaction rate limiting.
+- [~] **M-04 (Partially mitigated by design):** Client-supplied `guestId` remains for zero-friction QR joining on trusted friend LANs, supplemented by server-side per-IP reaction/upload/auth rate limiting.
+- [x] **L-01 (Remediated in `v0.1.0+36`):** Added `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and HTML `Content-Security-Policy`; replaced all inline `onclick=` attributes in `guestHtml` with delegated event listeners.
+- [x] **L-02 (Remediated in `v0.1.0+36`):** Public `GET /api/photos/:id/image` now returns `403` for unapproved photos; `hostHtml` fetches pending previews via authenticated `GET /api/host/photos/:id/image` blob URLs.
+- [x] **L-03 (Remediated in `v0.1.0+36`):** Neutralized CSV formula injection prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) in `PartyRecapStats.toCsv()` and added JPEG/PNG/WebP magic-byte verification to online cover downloads.
 
 ### Party Host Operational Checklist
 - Run on a **WPA2/WPA3 password-protected Wi-Fi** network (never open public Wi-Fi).

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
@@ -39,8 +40,25 @@ class LanServer {
 
   static const int maxUploadBytes = 50 * 1024 * 1024; // 50 MB
   static const int maxPhotoBytes = 10 * 1024 * 1024; // 10 MB
+  static const int maxJsonBodyBytes = 64 * 1024; // 64 KB
+  static const int maxUploadsTotalBytes = 1024 * 1024 * 1024; // 1 GB
+  static const int maxPhotosTotalBytes = 250 * 1024 * 1024; // 250 MB
+  static const int maxConcurrentUploads = 3;
+  static const int maxUploadsPerMinutePerIp = 5;
+  static const int maxGuestSockets = 150;
+  static const int maxStageSockets = 20;
+  static const int maxHostTokens = 64;
+  static const int hostTokenTtlMs = 12 * 60 * 60 * 1000; // 12 hours
+  static const int maxAuthFailuresPerMinute = 5;
+  static const int authLockoutMs = 60 * 1000; // 60 seconds
 
   final Map<String, int> _lastReactionByGuestMs = {};
+  final Map<String, int> _lastReactionByIpMs = {};
+  final Map<String, ({int count, int windowStartMs, int lockedUntilMs})>
+      _authFailuresByIp = {};
+  final Map<String, List<int>> _uploadsByIp = {};
+  final Map<String, String> _folderTokenToPath = {};
+  int _activeUploads = 0;
 
   HttpServer? _server;
   String _lanIp = '127.0.0.1';
@@ -48,7 +66,7 @@ class LanServer {
 
   final Set<WebSocketChannel> _guestSockets = {};
   final Set<WebSocketChannel> _stageSockets = {};
-  final Map<String, int> _hostTokens = {};
+  final Map<String, ({int pinVersion, int expiresAtMs})> _hostTokens = {};
   final Random _secureRandom = Random.secure();
   StreamSubscription<String>? _eventSub;
   Timer? _fftTimer;
@@ -58,26 +76,132 @@ class LanServer {
   String get hostUrl => 'http://$_lanIp:$_port/host';
   int get connectedGuestCount => _guestSockets.length;
 
+  static String _remoteIp(Request req) {
+    final info = req.context['shelf.io.connection_info'];
+    if (info is HttpConnectionInfo) {
+      return info.remoteAddress.address;
+    }
+    return 'unknown';
+  }
+
+  String _folderTokenForPath(String realPath) {
+    final digest = sha256.convert(utf8.encode(realPath)).toString();
+    final token = 'f_${digest.substring(0, 12)}';
+    _folderTokenToPath[token] = realPath;
+    return token;
+  }
+
   String _issueHostToken() {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _hostTokens.removeWhere((_, v) => v.expiresAtMs <= nowMs);
+    while (_hostTokens.length >= maxHostTokens) {
+      _hostTokens.remove(_hostTokens.keys.first);
+    }
     final bytes = List<int>.generate(32, (_) => _secureRandom.nextInt(256));
     final token =
         bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-    _hostTokens[token] = orchestrator.hostPinVersion;
+    _hostTokens[token] = (
+      pinVersion: orchestrator.hostPinVersion,
+      expiresAtMs: nowMs + hostTokenTtlMs,
+    );
     return token;
+  }
+
+  String? _extractBearerToken(Request req) {
+    final auth = req.headers['authorization'] ?? '';
+    if (!auth.startsWith('Bearer ')) return null;
+    final token = auth.substring('Bearer '.length).trim();
+    return token.isEmpty ? null : token;
   }
 
   bool _isValidHostRequest(Request req) {
     if (!orchestrator.snapshot.hostPinEnabled) return false;
-    final auth = req.headers['authorization'] ?? '';
-    if (!auth.startsWith('Bearer ')) return false;
-    final token = auth.substring('Bearer '.length).trim();
-    if (token.isEmpty) return false;
-    final tokenPinVersion = _hostTokens[token];
-    if (tokenPinVersion == null) return false;
-    if (tokenPinVersion != orchestrator.hostPinVersion) {
+    final token = _extractBearerToken(req);
+    if (token == null) return false;
+    final entry = _hostTokens[token];
+    if (entry == null) return false;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (entry.pinVersion != orchestrator.hostPinVersion ||
+        entry.expiresAtMs <= nowMs) {
       _hostTokens.remove(token);
       return false;
     }
+    return true;
+  }
+
+  Future<Map<String, dynamic>> _readJsonObject(
+    Request req, {
+    int maxBytes = maxJsonBodyBytes,
+    bool allowEmpty = false,
+  }) async {
+    final cl = req.contentLength;
+    if (cl != null && cl > maxBytes) {
+      throw const _HttpError(413, 'Request body too large.');
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in req.read()) {
+      builder.add(chunk);
+      if (builder.length > maxBytes) {
+        throw const _HttpError(413, 'Request body too large.');
+      }
+    }
+    final bytes = builder.takeBytes();
+    if (bytes.isEmpty) {
+      if (allowEmpty) return <String, dynamic>{};
+      throw const _HttpError(400, 'Empty JSON request body.');
+    }
+    final String raw;
+    try {
+      raw = utf8.decode(bytes);
+    } catch (_) {
+      throw const _HttpError(400, 'Invalid UTF-8 request body.');
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      throw const _HttpError(400, 'Invalid JSON request body.');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const _HttpError(400, 'Expected a JSON object.');
+    }
+    return decoded;
+  }
+
+  static void _pruneOldTimestamps(Map<String, int> map, int nowMs) {
+    if (map.length > 256) {
+      map.removeWhere((_, ts) => nowMs - ts > 60000);
+    }
+  }
+
+  static int _directorySizeBytes(Directory dir) {
+    if (!dir.existsSync()) return 0;
+    var total = 0;
+    try {
+      for (final entity in dir.listSync(followLinks: false)) {
+        if (entity is File) {
+          total += entity.lengthSync();
+        }
+      }
+    } catch (_) {}
+    return total;
+  }
+
+  bool _checkAndRecordUploadRate(String ip, int nowMs) {
+    if (_uploadsByIp.length > 256) {
+      _uploadsByIp.removeWhere(
+        (_, list) => list.isEmpty || nowMs - list.last > 60000,
+      );
+    }
+    final history = (_uploadsByIp[ip] ?? <int>[])
+        .where((ts) => nowMs - ts < 60000)
+        .toList();
+    if (history.length >= maxUploadsPerMinutePerIp) {
+      _uploadsByIp[ip] = history;
+      return false;
+    }
+    history.add(nowMs);
+    _uploadsByIp[ip] = history;
     return true;
   }
 
@@ -90,7 +214,7 @@ class LanServer {
     _lanIp = await _detectBestLanIp();
 
     final handler = const Pipeline()
-        .addMiddleware(_corsMiddleware())
+        .addMiddleware(_securityHeadersMiddleware())
         .addHandler(_routeRequest);
 
     try {
@@ -135,9 +259,20 @@ class LanServer {
   }
 
   Future<Response> _routeRequest(Request req) async {
+    try {
+      return await _routeRequestInner(req);
+    } on _HttpError catch (e) {
+      return _jsonError(e.status, e.message);
+    }
+  }
+
+  Future<Response> _routeRequestInner(Request req) async {
     final path = req.url.path;
 
     if (path == 'ws/guest') {
+      if (_guestSockets.length >= maxGuestSockets) {
+        return _jsonError(503, 'Too many guest connections.');
+      }
       return webSocketHandler((WebSocketChannel socket, String? _) {
         _guestSockets.add(socket);
         socket.stream.listen(
@@ -149,6 +284,9 @@ class LanServer {
     }
 
     if (path == 'ws/stage') {
+      if (_stageSockets.length >= maxStageSockets) {
+        return _jsonError(503, 'Too many stage display connections.');
+      }
       return webSocketHandler((WebSocketChannel socket, String? _) {
         _stageSockets.add(socket);
         socket.sink.add(_buildStageStateJson());
@@ -270,8 +408,18 @@ class LanServer {
       );
       return _jsonOk({
         'by': by,
-        'groups':
-            groups.map((g) => {'name': g.name, 'count': g.count}).toList(),
+        'groups': groups.map((g) {
+          if (by == 'folder') {
+            final token = _folderTokenForPath(g.name);
+            final label = p.basename(g.name);
+            return {
+              'name': label.isEmpty ? 'Library Folder' : label,
+              'id': token,
+              'count': g.count,
+            };
+          }
+          return {'name': g.name, 'count': g.count};
+        }).toList(),
       });
     }
 
@@ -285,7 +433,20 @@ class LanServer {
       final rawAlbum = req.url.queryParameters['album']?.trim();
       final album = (rawAlbum == null || rawAlbum.isEmpty) ? null : rawAlbum;
       final rawDir = req.url.queryParameters['directory']?.trim();
-      final directory = (rawDir == null || rawDir.isEmpty) ? null : rawDir;
+      String? directory;
+      if (rawDir != null && rawDir.isNotEmpty) {
+        final resolvedDir = _folderTokenToPath[rawDir];
+        if (resolvedDir == null) {
+          return _jsonOk({
+            'tracks': const <Object>[],
+            'hasMore': false,
+            'total': 0,
+            'offset': 0,
+            'limit': 80,
+          });
+        }
+        directory = resolvedDir;
+      }
       final parsedLimit = int.tryParse(req.url.queryParameters['limit'] ?? '');
       final parsedOffset = int.tryParse(req.url.queryParameters['offset'] ?? '');
       final limit = (parsedLimit ?? 80).clamp(1, 200);
@@ -334,14 +495,29 @@ class LanServer {
         'genre': genre,
         'artist': artist,
         'album': album,
-        'directory': directory,
       });
     }
 
     if (req.method == 'GET' && path == 'api/history') {
       final recap = orchestrator.getPartyRecapStats();
       return _jsonOk({
-        'entries': recap.entries.take(25).map((e) => e.toJson()).toList(),
+        'entries': recap.entries
+            .take(25)
+            .map(
+              (e) => {
+                'id': e.id,
+                'trackId': e.trackId,
+                'title': e.title,
+                'artist': e.artist,
+                'album': e.album,
+                'genre': e.genre,
+                'durationMs': e.durationMs,
+                'guestName': e.guestName,
+                'startedAtMs': e.startedAtMs,
+                'wasSkipped': e.wasSkipped,
+              },
+            )
+            .toList(),
       });
     }
 
@@ -349,7 +525,7 @@ class LanServer {
       if (!orchestrator.snapshot.reactionsEnabled) {
         return _jsonError(403, 'Live reactions are disabled by the host.');
       }
-      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final body = await _readJsonObject(req);
       final emoji = (body['emoji'] as String?)?.trim() ?? '';
       final guestId = (body['guestId'] as String?)?.trim() ?? 'lan_guest';
       final guestName = (body['guestName'] as String?)?.trim() ?? 'Guest';
@@ -357,11 +533,16 @@ class LanServer {
         return _jsonError(400, 'Unsupported reaction emoji.');
       }
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final lastMs = _lastReactionByGuestMs[guestId] ?? 0;
-      if (nowMs - lastMs < 2000) {
+      final ip = _remoteIp(req);
+      _pruneOldTimestamps(_lastReactionByGuestMs, nowMs);
+      _pruneOldTimestamps(_lastReactionByIpMs, nowMs);
+      final lastGuestMs = _lastReactionByGuestMs[guestId] ?? 0;
+      final lastIpMs = _lastReactionByIpMs[ip] ?? 0;
+      if (nowMs - lastGuestMs < 2000 || nowMs - lastIpMs < 1000) {
         return _jsonError(429, 'Slow down! Wait a moment before reacting again.');
       }
       _lastReactionByGuestMs[guestId] = nowMs;
+      _lastReactionByIpMs[ip] = nowMs;
       orchestrator.emitStageReaction(
         StageReactionEvent(
           emoji: emoji,
@@ -400,6 +581,9 @@ class LanServer {
         final photoId = Uri.decodeComponent(parts[2]);
         final photo = database.getPartyPhotoById(photoId);
         if (photo == null) return Response.notFound('Photo not found');
+        if (!photo.approved) {
+          return _jsonError(403, 'Photo is awaiting host approval.');
+        }
         final file = File(photo.filePath);
         if (!file.existsSync()) return Response.notFound('Photo missing');
         final ext = p.extension(file.path).toLowerCase();
@@ -467,7 +651,7 @@ class LanServer {
     }
 
     if (req.method == 'POST' && path == 'api/playback/vote-skip') {
-      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final body = await _readJsonObject(req);
       final guestId = (body['guestId'] as String?)?.trim() ?? '';
       if (guestId.isEmpty) {
         return _jsonError(400, 'Missing guestId');
@@ -492,7 +676,7 @@ class LanServer {
     }
 
     if (req.method == 'POST' && path == 'api/wishlist') {
-      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final body = await _readJsonObject(req);
       final query = (body['query'] as String?)?.trim() ?? '';
       final guestId = (body['guestId'] as String?)?.trim() ?? 'lan_guest';
       final guestName = (body['guestName'] as String?)?.trim() ?? 'Guest';
@@ -520,7 +704,7 @@ class LanServer {
     }
 
     if (req.method == 'POST' && path == 'api/queue') {
-      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final body = await _readJsonObject(req);
       final trackId = body['trackId'] as String?;
       final guestId = (body['guestId'] as String?) ?? 'lan_guest';
       final guestName = (body['guestName'] as String?)?.trim() ?? 'Guest';
@@ -552,8 +736,7 @@ class LanServer {
       final parts = path.split('/');
       if (parts.length == 4) {
         final entryId = parts[2];
-        final body =
-            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final body = await _readJsonObject(req);
         final guestId = (body['guestId'] as String?) ?? 'lan_guest';
         final ok = orchestrator.toggleVote(entryId: entryId, guestId: guestId);
         final locked = !ok && orchestrator.queueEngine.isLockedNext(entryId);
@@ -569,7 +752,7 @@ class LanServer {
     }
 
     if (req.method == 'POST' && path == 'api/guest/name') {
-      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final body = await _readJsonObject(req);
       final guestId = (body['guestId'] as String?)?.trim() ?? '';
       final guestName = (body['guestName'] as String?)?.trim() ?? '';
       if (guestId.isEmpty || guestName.isEmpty) {
@@ -598,11 +781,59 @@ class LanServer {
           'Host PIN is not set yet. Set a Host PIN in Kiosk Settings first.',
         );
       }
-      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final ip = _remoteIp(req);
+      if (_authFailuresByIp.length > 512) {
+        _authFailuresByIp.removeWhere(
+          (_, v) => v.lockedUntilMs <= nowMs && nowMs - v.windowStartMs > 60000,
+        );
+      }
+      final failRec = _authFailuresByIp[ip];
+      if (failRec != null && failRec.lockedUntilMs > nowMs) {
+        final retrySec =
+            ((failRec.lockedUntilMs - nowMs) / 1000).ceil().clamp(1, 60);
+        return Response(
+          429,
+          body: jsonEncode({
+            'accepted': false,
+            'error': 'Too many failed PIN attempts. Try again in ${retrySec}s.',
+          }),
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Retry-After': '$retrySec',
+          },
+        );
+      }
+      final body = await _readJsonObject(req);
       final pin = (body['pin'] as String?)?.trim() ?? '';
       if (!orchestrator.verifyHostPin(pin)) {
+        final inWindow =
+            failRec != null && (nowMs - failRec.windowStartMs) < 60000;
+        final nextCount = inWindow ? (failRec.count + 1) : 1;
+        final windowStart = inWindow ? failRec.windowStartMs : nowMs;
+        final lockedUntil =
+            nextCount >= maxAuthFailuresPerMinute ? (nowMs + authLockoutMs) : 0;
+        _authFailuresByIp[ip] = (
+          count: nextCount,
+          windowStartMs: windowStart,
+          lockedUntilMs: lockedUntil,
+        );
+        if (lockedUntil > 0) {
+          return Response(
+            429,
+            body: jsonEncode({
+              'accepted': false,
+              'error': 'Too many failed PIN attempts. Locked for 60s.',
+            }),
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Retry-After': '60',
+            },
+          );
+        }
         return _jsonError(401, 'Incorrect Host PIN.');
       }
+      _authFailuresByIp.remove(ip);
       final token = _issueHostToken();
       return _jsonOk({'ok': true, 'token': token});
     }
@@ -612,13 +843,20 @@ class LanServer {
         return _jsonError(401, 'Host authentication required.');
       }
 
+      if (req.method == 'POST' && path == 'api/host/logout') {
+        final token = _extractBearerToken(req);
+        if (token != null) {
+          _hostTokens.remove(token);
+        }
+        return _jsonOk({'ok': true});
+      }
+
       if (req.method == 'GET' && path == 'api/host/state') {
         return _jsonOk(_buildHostStateMap());
       }
 
       if (req.method == 'POST' && path == 'api/host/playback') {
-        final body =
-            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final body = await _readJsonObject(req);
         final action = (body['action'] as String?)?.trim() ?? '';
         switch (action) {
           case 'play_pause':
@@ -678,8 +916,7 @@ class LanServer {
         final parts = path.split('/');
         if (parts.length == 5) {
           final entryId = Uri.decodeComponent(parts[3]);
-          final body =
-              jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+          final body = await _readJsonObject(req);
           final dir = (body['direction'] as String?)?.trim() ?? '';
           final ok = orchestrator.moveQueueEntry(entryId, direction: dir);
           return _jsonOk({'ok': ok, ..._buildHostStateMap()});
@@ -687,8 +924,7 @@ class LanServer {
       }
 
       if (req.method == 'POST' && path == 'api/host/settings') {
-        final body =
-            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final body = await _readJsonObject(req);
         if (body['autoDjEnabled'] is bool) {
           orchestrator.setAutoDjEnabled(body['autoDjEnabled'] as bool);
         }
@@ -748,8 +984,7 @@ class LanServer {
       }
 
       if (req.method == 'POST' && path == 'api/host/soundboard') {
-        final body =
-            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final body = await _readJsonObject(req);
         final rawId = (body['jingleId'] as String?)?.trim() ?? '';
         final duck = body['duckAudio'] != false;
         SoundboardJingleId? match;
@@ -780,6 +1015,30 @@ class LanServer {
         }
       }
 
+      if (req.method == 'GET' &&
+          path.startsWith('api/host/photos/') &&
+          path.endsWith('/image')) {
+        final parts = path.split('/');
+        if (parts.length == 5) {
+          final photoId = Uri.decodeComponent(parts[3]);
+          final photo = database.getPartyPhotoById(photoId);
+          if (photo == null) return Response.notFound('Photo not found');
+          final file = File(photo.filePath);
+          if (!file.existsSync()) return Response.notFound('Photo missing');
+          final ext = p.extension(file.path).toLowerCase();
+          final contentType = ext == '.png'
+              ? 'image/png'
+              : (ext == '.webp' ? 'image/webp' : 'image/jpeg');
+          return Response.ok(
+            file.readAsBytesSync(),
+            headers: {
+              'Content-Type': contentType,
+              'Cache-Control': 'no-store',
+            },
+          );
+        }
+      }
+
       if (req.method == 'DELETE' && path.startsWith('api/host/photos/')) {
         final id = Uri.decodeComponent(path.substring('api/host/photos/'.length));
         orchestrator.deletePartyPhoto(id);
@@ -787,8 +1046,7 @@ class LanServer {
       }
 
       if (req.method == 'POST' && path == 'api/host/wishlist/search') {
-        final body =
-            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final body = await _readJsonObject(req);
         final query = (body['query'] as String?)?.trim() ?? '';
         final res = await orchestrator.searchWishListCandidates(query: query);
         return _jsonOk({
@@ -805,16 +1063,10 @@ class LanServer {
         if (parts.length == 5) {
           final id = int.tryParse(parts[3]);
           if (id == null) return _jsonError(400, 'Invalid wish list id');
-          final rawBody = await req.readAsString();
-          String? overrideQuery;
-          String? selectedUrl;
-          String? selectedTitle;
-          if (rawBody.trim().isNotEmpty) {
-            final body = jsonDecode(rawBody) as Map<String, dynamic>;
-            overrideQuery = body['query'] as String?;
-            selectedUrl = body['url'] as String?;
-            selectedTitle = body['title'] as String?;
-          }
+          final body = await _readJsonObject(req, allowEmpty: true);
+          final overrideQuery = body['query'] as String?;
+          final selectedUrl = body['url'] as String?;
+          final selectedTitle = body['title'] as String?;
           final res = await orchestrator.approveAndFetchWishListItem(
             id,
             overrideQuery: overrideQuery,
@@ -891,8 +1143,7 @@ class LanServer {
       }
 
       if (req.method == 'POST' && path == 'api/host/announce') {
-        final body =
-            jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+        final body = await _readJsonObject(req);
         final message = (body['message'] as String?)?.trim() ?? '';
         final dur = body['durationSec'] is num
             ? (body['durationSec'] as num).round()
@@ -941,6 +1192,16 @@ class LanServer {
     if (!orchestrator.snapshot.guestUploadsEnabled) {
       return _jsonError(403, 'Guest uploads are disabled by the host.');
     }
+    if (_activeUploads >= maxConcurrentUploads) {
+      return _jsonError(429, 'Too many uploads in progress. Try again shortly.');
+    }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!_checkAndRecordUploadRate(_remoteIp(req), nowMs)) {
+      return _jsonError(429, 'Upload rate limit reached. Wait a minute.');
+    }
+    if (_directorySizeBytes(uploadsDirectory) >= maxUploadsTotalBytes) {
+      return _jsonError(507, 'Guest upload storage quota reached.');
+    }
 
     final rawName = Uri.decodeComponent(
       req.headers['x-file-name'] ?? 'upload.mp3',
@@ -957,28 +1218,59 @@ class LanServer {
       return _jsonError(400, 'Unsupported or hidden audio filename: $rawName');
     }
 
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in req.read()) {
-      builder.add(chunk);
-      if (builder.length > maxUploadBytes) {
-        return _jsonError(413, 'File exceeds 50 MB limit.');
-      }
+    if (!uploadsDirectory.existsSync()) {
+      uploadsDirectory.createSync(recursive: true);
     }
-
-    final bytes = builder.takeBytes();
-    if (bytes.length < AudioFileValidator.minAudioBytes ||
-        !AudioFileValidator.hasValidAudioBytes(bytes, ext)) {
-      return _jsonError(400, 'Invalid or corrupted audio file.');
-    }
-
     final safeBase = p
         .basenameWithoutExtension(rawName)
         .replaceAll(RegExp(r'[^a-zA-Z0-9._ -]'), '_')
         .trim();
     final targetName =
-        '${DateTime.now().millisecondsSinceEpoch}_${safeBase.isEmpty ? 'track' : safeBase}$ext';
+        '${DateTime.now().millisecondsSinceEpoch}_${_secureRandom.nextInt(9999)}_${safeBase.isEmpty ? 'track' : safeBase}$ext';
     final targetFile = File(p.join(uploadsDirectory.path, targetName));
-    await targetFile.writeAsBytes(bytes, flush: true);
+    final tempFile = File('${targetFile.path}.tmp');
+
+    _activeUploads++;
+    try {
+      final headerBuf = BytesBuilder(copy: false);
+      var totalWritten = 0;
+      final sink = tempFile.openWrite();
+      try {
+        await for (final chunk in req.read()) {
+          totalWritten += chunk.length;
+          if (totalWritten > maxUploadBytes) {
+            await sink.close();
+            if (tempFile.existsSync()) tempFile.deleteSync();
+            return _jsonError(413, 'File exceeds 50 MB limit.');
+          }
+          if (headerBuf.length < 64) {
+            final need = 64 - headerBuf.length;
+            headerBuf.add(chunk.length <= need ? chunk : chunk.sublist(0, need));
+          }
+          sink.add(chunk);
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+
+      final headerBytes = headerBuf.takeBytes();
+      if (totalWritten < AudioFileValidator.minAudioBytes ||
+          !AudioFileValidator.hasValidAudioBytes(headerBytes, ext)) {
+        if (tempFile.existsSync()) tempFile.deleteSync();
+        return _jsonError(400, 'Invalid or corrupted audio file.');
+      }
+      await tempFile.rename(targetFile.path);
+    } catch (_) {
+      if (tempFile.existsSync()) {
+        try {
+          tempFile.deleteSync();
+        } catch (_) {}
+      }
+      return _jsonError(400, 'Could not process uploaded file.');
+    } finally {
+      _activeUploads = max(0, _activeUploads - 1);
+    }
 
     final track = await scanner.indexSingleFile(
       targetFile,
@@ -1043,6 +1335,16 @@ class LanServer {
     if (!orchestrator.snapshot.photoWallEnabled) {
       return _jsonError(403, 'Party Photo Wall is disabled by the host.');
     }
+    if (_activeUploads >= maxConcurrentUploads) {
+      return _jsonError(429, 'Too many uploads in progress. Try again shortly.');
+    }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!_checkAndRecordUploadRate(_remoteIp(req), nowMs)) {
+      return _jsonError(429, 'Upload rate limit reached. Wait a minute.');
+    }
+    if (_directorySizeBytes(photosDirectory) >= maxPhotosTotalBytes) {
+      return _jsonError(507, 'Party photo storage quota reached.');
+    }
     final rawName = Uri.decodeComponent(
       req.headers['x-file-name'] ?? 'photo.jpg',
     );
@@ -1060,25 +1362,54 @@ class LanServer {
       return _jsonError(400, 'Unsupported photo format ($ext). Use JPG, PNG, or WebP.');
     }
 
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in req.read()) {
-      builder.add(chunk);
-      if (builder.length > maxPhotoBytes) {
-        return _jsonError(413, 'Photo exceeds 10 MB limit.');
-      }
-    }
-    final bytes = builder.takeBytes();
-    if (!_hasValidImageMagicBytes(bytes, ext)) {
-      return _jsonError(400, 'Invalid or corrupted image file.');
-    }
-
     if (!photosDirectory.existsSync()) {
       photosDirectory.createSync(recursive: true);
     }
     final targetName =
         'photo_${DateTime.now().millisecondsSinceEpoch}_${_secureRandom.nextInt(9999)}$ext';
     final targetFile = File(p.join(photosDirectory.path, targetName));
-    await targetFile.writeAsBytes(bytes, flush: true);
+    final tempFile = File('${targetFile.path}.tmp');
+
+    _activeUploads++;
+    try {
+      final headerBuf = BytesBuilder(copy: false);
+      var totalWritten = 0;
+      final sink = tempFile.openWrite();
+      try {
+        await for (final chunk in req.read()) {
+          totalWritten += chunk.length;
+          if (totalWritten > maxPhotoBytes) {
+            await sink.close();
+            if (tempFile.existsSync()) tempFile.deleteSync();
+            return _jsonError(413, 'Photo exceeds 10 MB limit.');
+          }
+          if (headerBuf.length < 32) {
+            final need = 32 - headerBuf.length;
+            headerBuf.add(chunk.length <= need ? chunk : chunk.sublist(0, need));
+          }
+          sink.add(chunk);
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+
+      final headerBytes = headerBuf.takeBytes();
+      if (!_hasValidImageMagicBytes(headerBytes, ext)) {
+        if (tempFile.existsSync()) tempFile.deleteSync();
+        return _jsonError(400, 'Invalid or corrupted image file.');
+      }
+      await tempFile.rename(targetFile.path);
+    } catch (_) {
+      if (tempFile.existsSync()) {
+        try {
+          tempFile.deleteSync();
+        } catch (_) {}
+      }
+      return _jsonError(400, 'Could not process uploaded photo.');
+    } finally {
+      _activeUploads = max(0, _activeUploads - 1);
+    }
 
     final photo = orchestrator.addPartyPhoto(
       filePath: targetFile.path,
@@ -1324,24 +1655,56 @@ class LanServer {
     }
   }
 
-  Middleware _corsMiddleware() {
+  bool _isAllowedOrigin(String? origin) {
+    if (origin == null || origin.isEmpty) return false;
+    return origin == 'http://$_lanIp:$_port' ||
+        origin == 'http://127.0.0.1:$_port' ||
+        origin == 'http://localhost:$_port';
+  }
+
+  Map<String, String> _securityHeadersForRequest(
+    Request request, {
+    String? contentType,
+  }) {
+    final headers = <String, String>{
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+    };
+    final origin = request.headers['origin'];
+    if (_isAllowedOrigin(origin)) {
+      headers['Access-Control-Allow-Origin'] = origin!;
+      headers['Vary'] = 'Origin';
+      headers['Access-Control-Allow-Methods'] = 'GET, POST, DELETE, OPTIONS';
+      headers['Access-Control-Allow-Headers'] =
+          'Origin, Content-Type, Authorization, X-File-Name, X-Guest-Id, X-Guest-Name, X-Photo-Caption';
+    }
+    if (contentType != null && contentType.toLowerCase().contains('text/html')) {
+      headers['Content-Security-Policy'] =
+          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    }
+    return headers;
+  }
+
+  Middleware _securityHeadersMiddleware() {
     return (Handler innerHandler) {
       return (Request request) async {
         if (request.method == 'OPTIONS') {
-          return Response.ok('', headers: _corsHeaders);
+          return Response.ok(
+            '',
+            headers: _securityHeadersForRequest(request),
+          );
         }
         final response = await innerHandler(request);
-        return response.change(headers: _corsHeaders);
+        return response.change(
+          headers: _securityHeadersForRequest(
+            request,
+            contentType: response.headers['content-type'],
+          ),
+        );
       };
     };
   }
-
-  static const Map<String, String> _corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers':
-        'Origin, Content-Type, Authorization, X-File-Name, X-Guest-Id, X-Guest-Name, X-Photo-Caption',
-  };
 
   static Response _jsonOk(Map<String, Object?> data) => Response.ok(
         jsonEncode(data),
@@ -1368,4 +1731,10 @@ class LanServer {
     await _server?.close(force: true);
     _server = null;
   }
+}
+
+class _HttpError implements Exception {
+  const _HttpError(this.status, this.message);
+  final int status;
+  final String message;
 }
