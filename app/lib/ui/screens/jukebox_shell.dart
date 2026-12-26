@@ -841,7 +841,7 @@ class _JukeboxShellState extends State<JukeboxShell> {
     if (pendingUploads > 0) tooltipParts.add('$pendingUploads upload(s)');
     final tooltip = hasAlerts
         ? 'Pending: ${tooltipParts.join(', ')}'
-        : 'Photos & Requested Songs (no pending alerts)';
+        : 'Host Hub: Announcements, Soundboard, Photos & Requests';
 
     return Tooltip(
       message: tooltip,

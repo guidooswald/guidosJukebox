@@ -54,7 +54,7 @@ class AudioFrame {
 class _DeckHandle {
   AudioSource? source;
   SoundHandle? handle;
-  double baseGain = 1.0;
+  double logicalVolume = 1.0;
 }
 
 /// Dual-deck `flutter_soloud` engine supporting independent Deck A / B voices and real-time FFT.
@@ -74,9 +74,17 @@ class SoLoudAudioEngine {
   double _beatDecay = 0.0;
   bool _initialized = false;
   bool _loudnessEnhancerEnabled = false;
+  double _masterVolume = 0.85;
+  double _musicGainMultiplier = 1.0;
 
   bool get isInitialized => _initialized;
   bool get loudnessEnhancerEnabled => _loudnessEnhancerEnabled;
+
+  @visibleForTesting
+  double get masterVolume => _masterVolume;
+
+  @visibleForTesting
+  double get musicGainMultiplier => _musicGainMultiplier;
 
   Future<void> init() async {
     if (_initialized) return;
@@ -236,8 +244,11 @@ class SoLoudAudioEngine {
     if (source == null) return;
 
     final clampedVol = volume.clamp(0.0, 1.5);
-    deck.baseGain = clampedVol;
-    final handle = _soloud.play(source, volume: clampedVol);
+    deck.logicalVolume = clampedVol;
+    final handle = _soloud.play(
+      source,
+      volume: (clampedVol * _musicGainMultiplier).clamp(0.0, 1.5),
+    );
     deck.handle = handle;
     if (startAtMs > 0) {
       await _soloud.seek(handle, Duration(milliseconds: startAtMs));
@@ -245,16 +256,38 @@ class SoLoudAudioEngine {
   }
 
   void setDeckVolume(DeckSlot slot, double volume) {
-    final handle = _decks[slot]?.handle;
+    final deck = _decks[slot];
+    if (deck == null) return;
+    deck.logicalVolume = volume.clamp(0.0, 1.5);
+    final handle = deck.handle;
     if (handle == null) return;
     if (_soloud.getIsValidVoiceHandle(handle)) {
-      _soloud.setVolume(handle, volume.clamp(0.0, 1.5));
+      _soloud.setVolume(
+        handle,
+        (deck.logicalVolume * _musicGainMultiplier).clamp(0.0, 1.5),
+      );
     }
   }
 
   void setMasterVolume(double volume) {
+    _masterVolume = volume.clamp(0.0, 1.0);
     if (!_initialized) return;
-    _soloud.setGlobalVolume(volume.clamp(0.0, 1.0));
+    _soloud.setGlobalVolume(_masterVolume);
+  }
+
+  /// Scales only the music decks (Deck A & Deck B), leaving one-shot SFX/jingles un-ducked.
+  void setMusicGainMultiplier(double multiplier) {
+    _musicGainMultiplier = multiplier.clamp(0.0, 1.0);
+    if (!_initialized) return;
+    for (final deck in _decks.values) {
+      final handle = deck.handle;
+      if (handle != null && _soloud.getIsValidVoiceHandle(handle)) {
+        _soloud.setVolume(
+          handle,
+          (deck.logicalVolume * _musicGainMultiplier).clamp(0.0, 1.5),
+        );
+      }
+    }
   }
 
   /// Lists available OS playback output devices (safe before init or in tests).
@@ -370,7 +403,8 @@ class SoLoudAudioEngine {
   }
 
   /// Plays a short one-shot soundboard WAV/MP3 without interrupting Deck A or Deck B.
-  Future<bool> playOneShotFile(String filePath, {double volume = 0.85}) async {
+  /// Bypasses [_musicGainMultiplier] so jingles stay loud while music decks are ducked.
+  Future<bool> playOneShotFile(String filePath, {double volume = 1.0}) async {
     if (!_initialized) return false;
     try {
       var source = _sfxSources[filePath];
@@ -378,7 +412,7 @@ class SoLoudAudioEngine {
         source = await _soloud.loadFile(filePath, mode: LoadMode.memory);
         _sfxSources[filePath] = source;
       }
-      _soloud.play(source, volume: volume.clamp(0.0, 1.5));
+      _soloud.play(source, volume: volume.clamp(0.0, 2.0));
       return true;
     } catch (_) {
       return false;

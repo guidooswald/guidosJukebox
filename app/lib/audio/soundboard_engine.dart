@@ -14,7 +14,7 @@ class SoundboardEngine {
   static const int sampleRate = 44100;
 
   File jingleFileFor(SoundboardJingleId id) =>
-      File(p.join(cacheDirectory.path, 'jingle_${id.name}_v1.wav'));
+      File(p.join(cacheDirectory.path, 'jingle_${id.name}_v2.wav'));
 
   /// Generates (once) and returns the cached WAV file for [id].
   Future<File> ensureJingleFile(SoundboardJingleId id) async {
@@ -65,16 +65,36 @@ class SoundboardEngine {
   }
 
   Int16List _synthesize(SoundboardJingleId id) {
-    switch (id) {
-      case SoundboardJingleId.chime:
-        return _synthChime();
-      case SoundboardJingleId.fanfare:
-        return _synthFanfare();
-      case SoundboardJingleId.drumroll:
-        return _synthDrumroll();
-      case SoundboardJingleId.airhorn:
-        return _synthAirhorn();
+    final raw = switch (id) {
+      SoundboardJingleId.chime => _synthChime(),
+      SoundboardJingleId.fanfare => _synthFanfare(),
+      SoundboardJingleId.drumroll => _synthDrumroll(),
+      SoundboardJingleId.airhorn => _synthAirhorn(),
+    };
+    return _normalizeAndWarm(raw, drive: 1.45, targetPeak: 0.94);
+  }
+
+  /// Normalizes and softly saturates synthesized PCM for strong perceived loudness without clipping.
+  static Int16List _normalizeAndWarm(
+    Int16List pcm, {
+    double drive = 1.45,
+    double targetPeak = 0.94,
+  }) {
+    var peak = 0;
+    for (var i = 0; i < pcm.length; i++) {
+      final a = pcm[i].abs();
+      if (a > peak) peak = a;
     }
+    if (peak == 0) return pcm;
+    final norm = math.atan(drive);
+    final scale = targetPeak * 32767.0;
+    final out = Int16List(pcm.length);
+    for (var i = 0; i < pcm.length; i++) {
+      final x = pcm[i] / peak;
+      final warm = math.atan(x * drive) / norm;
+      out[i] = (warm * scale).round().clamp(-32767, 32767);
+    }
+    return out;
   }
 
   Int16List _synthChime() {

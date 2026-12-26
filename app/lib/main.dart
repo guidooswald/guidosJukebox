@@ -23,8 +23,15 @@ import 'ui/screens/jukebox_shell.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final supportDir = await getApplicationSupportDirectory();
-  final dataRoot = Directory(p.join(supportDir.path, 'guidos_jukebox'));
+  final envDataDir = Platform.environment['JUKEBOX_DATA_DIR']?.trim();
+  final dataRoot = (envDataDir != null && envDataDir.isNotEmpty)
+      ? Directory(envDataDir)
+      : Directory(
+          p.join(
+            (await getApplicationSupportDirectory()).path,
+            'guidos_jukebox',
+          ),
+        );
   if (!dataRoot.existsSync()) {
     dataRoot.createSync(recursive: true);
   }

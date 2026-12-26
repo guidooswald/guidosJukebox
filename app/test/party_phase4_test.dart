@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guidos_jukebox/audio/dual_deck_orchestrator.dart';
@@ -43,11 +44,52 @@ void main() {
       for (final jingle in SoundboardJingleId.values) {
         final file = await engine.ensureJingleFile(jingle);
         expect(file.existsSync(), isTrue);
+        expect(file.path, contains('_v2.wav'));
         final bytes = file.readAsBytesSync();
         expect(bytes.length, greaterThan(44));
         expect(String.fromCharCodes(bytes.sublist(0, 4)), 'RIFF');
         expect(String.fromCharCodes(bytes.sublist(8, 12)), 'WAVE');
+        final pcm = ByteData.sublistView(bytes, 44);
+        var peak = 0;
+        for (var i = 0; i < pcm.lengthInBytes; i += 2) {
+          final s = pcm.getInt16(i, Endian.little).abs();
+          if (s > peak) peak = s;
+        }
+        expect(peak, greaterThan(28000));
       }
+    });
+
+    test(
+        'Speech ducking lowers musicGainMultiplier while keeping masterVolume unchanged for jingles',
+        () async {
+      final audioEngine = SoLoudAudioEngine();
+      final orchestrator = DualDeckOrchestrator(
+        database: db,
+        audioEngine: audioEngine,
+        queueEngine: QueueGovernanceEngine(),
+        lyricsResolver: LyricsResolver(database: db),
+        artworkResolver: ArtworkResolver(
+          database: db,
+          artworkDirectory: Directory(p.join(tempDir.path, 'art')),
+        ),
+        trackAnalyzer: TrackAnalyzer(database: db),
+      );
+      orchestrator.setVolume(0.8);
+      final initialMaster = audioEngine.masterVolume;
+      expect(initialMaster, closeTo(0.8, 0.01));
+      expect(audioEngine.musicGainMultiplier, closeTo(1.0, 0.01));
+
+      orchestrator.setSpeechDucked(true, rampMs: 20);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(audioEngine.musicGainMultiplier, lessThanOrEqualTo(0.2));
+      expect(audioEngine.masterVolume, closeTo(initialMaster, 0.001));
+
+      orchestrator.setSpeechDucked(false, rampMs: 20);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(audioEngine.musicGainMultiplier, closeTo(1.0, 0.05));
+      expect(audioEngine.masterVolume, closeTo(initialMaster, 0.001));
+
+      await orchestrator.dispose();
     });
 
     test(
@@ -279,6 +321,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Requested by Sam'), findsOneWidget);
       expect(find.text('Bohemian Rhapsody'), findsOneWidget);
+
+      // Switch to Stage & Sound tab and test announcements + soundboard buttons.
+      await tester.tap(find.text('Stage & Sound'));
+      await tester.pumpAndSettle();
+      expect(find.text('TV Announcement (/stage)'), findsOneWidget);
+      expect(find.text('Soundboard Jingles'), findsOneWidget);
+      for (final jingle in SoundboardJingleId.values) {
+        expect(find.text(jingle.label), findsOneWidget);
+      }
+      await tester.enterText(find.byType(TextField).first, 'Cake is ready!');
+      final sendBtn = find.text('Send to TV');
+      await tester.ensureVisible(sendBtn);
+      await tester.tap(sendBtn);
+      await tester.pumpAndSettle();
+      expect(orchestrator.snapshot.activeStageAnnouncement, 'Cake is ready!');
+      expect(find.text('Live: Cake is ready!'), findsOneWidget);
+
+      final clearBtn = find.text('Clear');
+      await tester.ensureVisible(clearBtn);
+      await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+      expect(orchestrator.snapshot.activeStageAnnouncement, isNull);
 
       await orchestrator.dispose();
     });

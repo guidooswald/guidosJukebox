@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../audio/dual_deck_orchestrator.dart';
 import '../../core/models/party_curation.dart';
+import '../../core/models/playback_state.dart';
 import '../core/jukebox_themes.dart';
 import 'wishlist_dialog.dart';
 
@@ -187,11 +188,12 @@ Future<void> showPartyPhotoLightbox(
   );
 }
 
-enum _HostAlertTab { photos, wishes, uploads }
+enum _HostAlertTab { photos, wishes, stage, uploads }
 
-/// Host moderation hub opened from the Kiosk top-bar alert icon.
+/// Host moderation & stage hub opened from the Kiosk top-bar alert icon.
 /// Combines Party Photo approval (with click-to-enlarge preview), Requested Songs
-/// search/fetch (`WishListPanel`), and optional pending guest audio uploads.
+/// search/fetch (`WishListPanel`), TV Announcements & Soundboard Jingles, and
+/// optional pending guest audio uploads.
 class HostAlertsDialog extends StatefulWidget {
   const HostAlertsDialog({
     super.key,
@@ -205,9 +207,20 @@ class HostAlertsDialog extends StatefulWidget {
 }
 
 class _HostAlertsDialogState extends State<HostAlertsDialog> {
+  static const List<String> _annPresets = [
+    'Food is ready!',
+    'Cake time!',
+    'Cheers everyone!',
+    'Quick toast — eyes up!',
+  ];
+
   final TextEditingController _pinController = TextEditingController();
+  final TextEditingController _annController = TextEditingController();
   String? _pinError;
   late _HostAlertTab _activeTab;
+  int _annDurationSec = 15;
+  bool _annDuckAudio = false;
+  bool _jingleDuckMusic = true;
 
   @override
   void initState() {
@@ -222,14 +235,25 @@ class _HostAlertsDialogState extends State<HostAlertsDialog> {
     } else if (snap.pendingUploads.isNotEmpty) {
       _activeTab = _HostAlertTab.uploads;
     } else {
-      _activeTab = _HostAlertTab.wishes;
+      _activeTab = _HostAlertTab.stage;
     }
   }
 
   @override
   void dispose() {
     _pinController.dispose();
+    _annController.dispose();
     super.dispose();
+  }
+
+  void _sendAnnouncement() {
+    final text = _annController.text.trim();
+    if (text.isEmpty) return;
+    widget.orchestrator.showStageAnnouncement(
+      text,
+      durationSec: _annDurationSec,
+      duckAudio: _annDuckAudio,
+    );
   }
 
   static int _countPendingWishes(List<WishListItem> items) => items
@@ -564,6 +588,395 @@ class _HostAlertsDialogState extends State<HostAlertsDialog> {
     );
   }
 
+  static IconData _jingleIcon(SoundboardJingleId id) => switch (id) {
+        SoundboardJingleId.chime => Icons.notifications_active_outlined,
+        SoundboardJingleId.fanfare => Icons.celebration_outlined,
+        SoundboardJingleId.drumroll => Icons.graphic_eq,
+        SoundboardJingleId.airhorn => Icons.campaign_outlined,
+      };
+
+  Widget _buildStageTab(JukeboxPalette p, PlaybackSnapshot snap) {
+    final activeAnn = snap.activeStageAnnouncement?.trim();
+    final hasActiveAnn = activeAnn != null && activeAnn.isNotEmpty;
+
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: p.raised,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color:
+                    hasActiveAnn ? p.accent.withValues(alpha: 0.65) : p.border,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.campaign_outlined, size: 19, color: p.accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'TV Announcement (/stage)',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (hasActiveAnn)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.accent.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          'LIVE',
+                          style: TextStyle(
+                            color: p.accent,
+                            fontSize: 10,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                if (hasActiveAnn) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: p.accent.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Live: $activeAnn',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed:
+                              widget.orchestrator.clearStageAnnouncement,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: p.danger,
+                            side: BorderSide(
+                              color: p.danger.withValues(alpha: 0.55),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: const Text('Hide'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _annController,
+                  maxLength: 160,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _sendAnnouncement(),
+                  decoration: InputDecoration(
+                    hintText: 'e.g. Food is ready in the kitchen!',
+                    filled: true,
+                    fillColor: p.surface,
+                    counterStyle: TextStyle(color: p.textMuted, fontSize: 10.5),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: p.border),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final preset in _annPresets)
+                      ActionChip(
+                        label: Text(
+                          preset,
+                          style: TextStyle(fontSize: 12, color: p.textPrimary),
+                        ),
+                        backgroundColor: p.surface,
+                        side: BorderSide(color: p.border),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          setState(() {
+                            _annController.text = preset;
+                            _annController.selection = TextSelection.collapsed(
+                              offset: preset.length,
+                            );
+                          });
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Duration:',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: p.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: p.border),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<int>(
+                              value: _annDurationSec,
+                              dropdownColor: p.surface,
+                              isDense: true,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 12.5,
+                              ),
+                              items: const [
+                                DropdownMenuItem(value: 5, child: Text('5 sec')),
+                                DropdownMenuItem(value: 10, child: Text('10 sec')),
+                                DropdownMenuItem(value: 15, child: Text('15 sec')),
+                                DropdownMenuItem(value: 20, child: Text('20 sec')),
+                                DropdownMenuItem(value: 30, child: Text('30 sec')),
+                                DropdownMenuItem(value: 45, child: Text('45 sec')),
+                                DropdownMenuItem(value: 60, child: Text('60 sec')),
+                                DropdownMenuItem(value: 120, child: Text('2 min')),
+                                DropdownMenuItem(
+                                  value: 0,
+                                  child: Text('Until cleared'),
+                                ),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _annDurationSec = v);
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Duck music while shown',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Switch(
+                          value: _annDuckAudio,
+                          onChanged: (v) => setState(() => _annDuckAudio = v),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _sendAnnouncement,
+                        icon: const Icon(Icons.send, size: 16),
+                        label: const Text('Send to TV'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () {
+                        _annController.clear();
+                        widget.orchestrator.clearStageAnnouncement();
+                      },
+                      child: const Text('Clear'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: p.raised,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.volume_up_outlined, size: 19, color: p.accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Soundboard Jingles',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    FilterChip(
+                      selected: snap.isSpeechDucked,
+                      onSelected: widget.orchestrator.setSpeechDucked,
+                      avatar: Icon(
+                        snap.isSpeechDucked
+                            ? Icons.mic
+                            : Icons.mic_none_outlined,
+                        size: 16,
+                        color: snap.isSpeechDucked ? p.accent : p.textSecondary,
+                      ),
+                      label: Text(
+                        snap.isSpeechDucked
+                            ? 'Speech Duck ON (15%)'
+                            : 'Speech Duck (15%)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: snap.isSpeechDucked ? p.accent : p.textPrimary,
+                        ),
+                      ),
+                      selectedColor: p.accent.withValues(alpha: 0.18),
+                      backgroundColor: p.surface,
+                      side: BorderSide(
+                        color: snap.isSpeechDucked ? p.accent : p.border,
+                      ),
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Plays at full loudness while briefly ducking the music decks.',
+                  style: TextStyle(color: p.textSecondary, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    const gap = 8.0;
+                    final tileW = (constraints.maxWidth - gap) / 2;
+                    return Wrap(
+                      spacing: gap,
+                      runSpacing: gap,
+                      children: [
+                        for (final jingle in SoundboardJingleId.values)
+                          SizedBox(
+                            width: tileW,
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                widget.orchestrator.playSoundboardJingle(
+                                  jingle,
+                                  brieflyDuck: _jingleDuckMusic,
+                                );
+                              },
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: p.surface,
+                                foregroundColor: p.textPrimary,
+                                side: BorderSide(color: p.border),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 13,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                              ),
+                              icon: Icon(
+                                _jingleIcon(jingle),
+                                size: 18,
+                                color: p.accent,
+                              ),
+                              label: Text(
+                                jingle.label,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Duck music briefly during jingle',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                    Switch(
+                      value: _jingleDuckMusic,
+                      onChanged: (v) => setState(() => _jingleDuckMusic = v),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildUploadsTab(
     JukeboxPalette p,
     List<PendingGuestUpload> uploads,
@@ -668,7 +1081,7 @@ class _HostAlertsDialogState extends State<HostAlertsDialog> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Guest Requests & Photo Approval',
+                  'Host Hub — Stage, Requests & Photos',
                   style: TextStyle(
                     color: p.textPrimary,
                     fontWeight: FontWeight.w700,
@@ -742,6 +1155,18 @@ class _HostAlertsDialogState extends State<HostAlertsDialog> {
                             label: 'Requested Songs',
                             badgeCount: pendingWishes,
                           ),
+                          const SizedBox(width: 8),
+                          _buildTabButton(
+                            p,
+                            tab: _HostAlertTab.stage,
+                            icon: Icons.campaign_outlined,
+                            label: 'Stage & Sound',
+                            badgeCount:
+                                (snap.activeStageAnnouncement?.trim().isNotEmpty ??
+                                        false)
+                                    ? 1
+                                    : 0,
+                          ),
                           if (showUploadsTab) ...[
                             const SizedBox(width: 8),
                             _buildTabButton(
@@ -757,14 +1182,14 @@ class _HostAlertsDialogState extends State<HostAlertsDialog> {
                       const SizedBox(height: 12),
                       Expanded(
                         child: switch (effectiveTab) {
-                          _HostAlertTab.photos =>
-                            _buildPhotosTab(
+                          _HostAlertTab.photos => _buildPhotosTab(
                               p,
                               snap.partyPhotos,
                               snap.photoWallEnabled,
                             ),
                           _HostAlertTab.wishes =>
                             WishListPanel(orchestrator: widget.orchestrator),
+                          _HostAlertTab.stage => _buildStageTab(p, snap),
                           _HostAlertTab.uploads =>
                             _buildUploadsTab(p, snap.pendingUploads),
                         },

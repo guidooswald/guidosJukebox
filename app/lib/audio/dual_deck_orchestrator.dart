@@ -169,6 +169,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
   Timer? _pauseFadeTimer;
   Timer? _announcementTimer;
   bool _announcementAutoDucked = false;
+  bool _jingleAutoDucked = false;
   int _lastSessionSaveMs = 0;
 
   final Set<String> _skipVoterIds = <String>{};
@@ -193,10 +194,10 @@ class DualDeckOrchestrator extends ChangeNotifier {
 
   void _applyEffectiveMasterVolume() {
     final ceiling = _snapshot.maxVolumeCeiling.clamp(0.3, 1.0);
-    final effectiveBase = math.min(_snapshot.volume, ceiling);
-    final target =
-        (effectiveBase * _duckMultiplier * _pauseFadeMultiplier).clamp(0.0, 1.0);
-    audioEngine.setMasterVolume(target);
+    final effectiveBase = math.min(_snapshot.volume, ceiling).clamp(0.0, 1.0);
+    final musicMult = (_duckMultiplier * _pauseFadeMultiplier).clamp(0.0, 1.0);
+    audioEngine.setMasterVolume(effectiveBase);
+    audioEngine.setMusicGainMultiplier(musicMult);
   }
 
   void _persistSessionQueue() {
@@ -248,6 +249,15 @@ class DualDeckOrchestrator extends ChangeNotifier {
       );
       positionNotifier.value = clampedPos;
       _syncNextTrackPreview(notify: false);
+      if (restoredCurrent != null) {
+        _loadLyricsOffsetForTrack(restoredCurrent.id);
+        unawaited(
+          _resolveAndAttachCurrentLyrics(
+            restoredCurrent,
+            actualDurationMs: restoredCurrent.durationMs,
+          ),
+        );
+      }
     } catch (_) {}
   }
 
@@ -1013,6 +1023,15 @@ class DualDeckOrchestrator extends ChangeNotifier {
               storeTimer: (t) => _pauseFadeTimer = t,
             );
             unawaited(_ensureAnalysisForCurrentAndNext());
+            if (_snapshot.currentLyrics == null) {
+              _loadLyricsOffsetForTrack(track.id);
+              unawaited(
+                _resolveAndAttachCurrentLyrics(
+                  track,
+                  actualDurationMs: effDur,
+                ),
+              );
+            }
           } catch (_) {
             _evictUnplayableTrack(track);
           }
@@ -1107,8 +1126,12 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _events.add('state_sync');
   }
 
-  void setSpeechDucked(bool ducked) {
+  void setSpeechDucked(bool ducked, {int rampMs = 320}) {
     if (_snapshot.isSpeechDucked == ducked) return;
+    if (!ducked) {
+      _jingleAutoDucked = false;
+      _jingleDuckTimer?.cancel();
+    }
     _snapshot = _snapshot.copyWith(isSpeechDucked: ducked);
     _duckRampTimer?.cancel();
     final targetMult = ducked ? 0.15 : 1.0;
@@ -1116,7 +1139,7 @@ class DualDeckOrchestrator extends ChangeNotifier {
     _rampMultiplier(
       from: startMult,
       to: targetMult,
-      durationMs: 320,
+      durationMs: rampMs,
       onStep: (v) => _duckMultiplier = v,
       storeTimer: (t) => _duckRampTimer = t,
     );
@@ -1954,16 +1977,23 @@ class DualDeckOrchestrator extends ChangeNotifier {
     if (soundboardEngine == null) return false;
     try {
       final file = await soundboardEngine!.ensureJingleFile(id);
-      if (brieflyDuck && !_snapshot.isSpeechDucked && _snapshot.isPlaying) {
-        _jingleDuckTimer?.cancel();
-        setSpeechDucked(true);
-        _jingleDuckTimer = Timer(const Duration(milliseconds: 2200), () {
-          if (_snapshot.isSpeechDucked) {
-            setSpeechDucked(false);
-          }
-        });
+      if (brieflyDuck && _snapshot.isPlaying) {
+        if (!_snapshot.isSpeechDucked) {
+          _jingleAutoDucked = true;
+          setSpeechDucked(true, rampMs: 100);
+          await Future<void>.delayed(const Duration(milliseconds: 90));
+        }
+        if (_jingleAutoDucked) {
+          _jingleDuckTimer?.cancel();
+          _jingleDuckTimer = Timer(const Duration(milliseconds: 2100), () {
+            _jingleAutoDucked = false;
+            if (_snapshot.isSpeechDucked && !_announcementAutoDucked) {
+              setSpeechDucked(false, rampMs: 360);
+            }
+          });
+        }
       }
-      return await audioEngine.playOneShotFile(file.path, volume: 0.90);
+      return await audioEngine.playOneShotFile(file.path, volume: 1.25);
     } catch (_) {
       return false;
     }
