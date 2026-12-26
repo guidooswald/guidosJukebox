@@ -4,7 +4,7 @@ A cross-platform, local-first collaborative jukebox that plays music from a dyna
 
 **Target platforms:** Windows, macOS, and Android tablets (Host or Thin Remote), plus zero-install browser views for guest phones (`/`), TV displays (`/stage`), and the PIN-protected Host Console (`/host`).
 
-> **Status:** Windows Release `v0.1.0+37` built and tested (`app/`); macOS & Android tablet builds next. All 4 phases of the [Party-Ready Roadmap](./docs/PARTY_ROADMAP.md) are implemented.
+> **Status:** Windows Release `v0.1.0+38` (MSIX `0.1.38.0`) built and tested (`app/`); macOS & Android tablet builds next. All 4 phases of the [Party-Ready Roadmap](./docs/PARTY_ROADMAP.md) are implemented.
 
 ---
 
@@ -122,6 +122,7 @@ See [`docs/MICROSOFT_STORE.md`](./docs/MICROSOFT_STORE.md) for Product Identity 
 - **[Party-Ready Roadmap (`docs/PARTY_ROADMAP.md`)](./docs/PARTY_ROADMAP.md)** — Completed Phases 1–4 covering survival, curation, Wish List/DSP polish, and guest delight.
 - **[Security Audit & Hardening Report (`docs/SECURITY_REPORT.md`)](./docs/SECURITY_REPORT.md)** — Defensive security review findings and verified hardening controls.
 - **[Microsoft Store Packaging (`docs/MICROSOFT_STORE.md`)](./docs/MICROSOFT_STORE.md)** — Unsigned x64 MSIX build script, Product Identity, asset generator, and Partner Center upload guide.
+- **[Privacy Policy (`PRIVACY.md`)](./PRIVACY.md)** — Local-first privacy statement covering local library access, LAN web server, and optional metadata APIs.
 - **[Interactive Architecture Explorer (`docs/architecture-visualizer.html`)](./docs/architecture-visualizer.html)** — Self-contained offline HTML visualizer with interactive topology, blendover/FFT simulator, fair-queue simulator, and ADR cards.
 - **[Brand Identity & Theme Studio (`docs/brand-and-themes.html`)](./docs/brand-and-themes.html)** — Turntable app icon suite (`assets/branding/app-icon-*.svg`) and 6 Dark & Bright color schemes ([`assets/branding/theme-tokens.json`](./assets/branding/theme-tokens.json)).
 
