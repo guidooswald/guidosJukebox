@@ -232,6 +232,9 @@ void main() {
       expect(EmbeddedWebPages.stageHtml, contains('object-fit: contain'));
       expect(EmbeddedWebPages.stageHtml, contains('photo-wall-active'));
       expect(EmbeddedWebPages.stageHtml, contains('text-shadow:'));
+      expect(EmbeddedWebPages.stageHtml, contains('artLoadToken'));
+      expect(EmbeddedWebPages.stageHtml, contains('probe.onerror'));
+      expect(EmbeddedWebPages.guestHtml, contains('guestArtToken'));
 
       expect(EmbeddedWebPages.hostHtml, contains('soundboardCard'));
       expect(EmbeddedWebPages.hostHtml, contains('/api/host/soundboard'));

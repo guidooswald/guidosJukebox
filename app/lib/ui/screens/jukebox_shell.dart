@@ -3225,16 +3225,23 @@ class _JukeboxShellState extends State<JukeboxShell> {
 
   Widget _buildArtworkBox(JukeboxPalette pal, Track? track, double size) {
     final path = track?.artworkPath;
-    if (path != null && File(path).existsSync()) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: Image.file(
-          File(path),
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-        ),
-      );
+    if (path != null && path.isNotEmpty) {
+      final file = File(path);
+      if (file.existsSync()) {
+        final stat = file.statSync();
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.file(
+            file,
+            key: ValueKey(
+              '${track?.id ?? ''}:$path:${stat.modified.millisecondsSinceEpoch}:${stat.size}',
+            ),
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+          ),
+        );
+      }
     }
     return Container(
       width: size,

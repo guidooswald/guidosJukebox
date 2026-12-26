@@ -303,6 +303,30 @@ void main() {
       );
       expect(afterLogout.statusCode, 401);
 
+      // 6b. WebP artwork serves image/webp under nosniff.
+      final webpArt = File(p.join(tempDir.path, 'cover.webp'))
+        ..writeAsBytesSync([
+          0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00,
+          0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+        ]);
+      db.upsertTracks([
+        Track(
+          id: 't_webp',
+          filePath: p.join(tempDir.path, 'w.mp3'),
+          title: 'WebP Cover Track',
+          artist: 'Artist',
+          album: 'Album',
+          genre: 'Pop',
+          durationMs: 180000,
+          artworkPath: webpArt.path,
+          addedAtMs: 1000,
+        ),
+      ]);
+      final webpResp = await http.get(Uri.parse('$localBase/api/artwork/t_webp'));
+      expect(webpResp.statusCode, 200);
+      expect(webpResp.headers['content-type'], 'image/webp');
+      expect(webpResp.headers['x-content-type-options'], 'nosniff');
+
       // 7. Brute-force PIN lockout returns 429 on 5th failed attempt.
       for (var i = 0; i < 4; i++) {
         final badPin = await http.post(

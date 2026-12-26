@@ -1176,10 +1176,15 @@ class LanServer {
         return Response.notFound('No artwork');
       }
       final ext = p.extension(file.path).toLowerCase();
+      final contentType = switch (ext) {
+        '.png' => 'image/png',
+        '.webp' => 'image/webp',
+        _ => 'image/jpeg',
+      };
       return Response.ok(
         file.readAsBytesSync(),
         headers: {
-          'Content-Type': ext == '.png' ? 'image/png' : 'image/jpeg',
+          'Content-Type': contentType,
           'Cache-Control': 'no-store, no-cache, must-revalidate',
         },
       );

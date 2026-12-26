@@ -782,6 +782,8 @@ class EmbeddedWebPages {
     }
 
     let lastNpTrackId = '';
+    let lastGuestArtUrl = '';
+    let guestArtToken = 0;
     async function refreshState(forceArtworkBust = false) {
       const res = await fetch('/api/queue?guestId=' + encodeURIComponent(guestId));
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -800,9 +802,30 @@ class EmbeddedWebPages {
       const art = document.getElementById('npArt');
       if (np && np.hasArtwork) {
         const key = forceArtworkBust ? (String(np.artworkKey || '') + '_' + Date.now()) : (np.artworkKey || '');
-        art.src = '/api/artwork/' + encodeURIComponent(np.id) + '?v=' + encodeURIComponent(key);
-        art.style.visibility = 'visible';
+        const nextUrl = '/api/artwork/' + encodeURIComponent(np.id) + '?v=' + encodeURIComponent(key);
+        if (forceArtworkBust || nextUrl !== lastGuestArtUrl) {
+          lastGuestArtUrl = nextUrl;
+          const token = ++guestArtToken;
+          art.style.visibility = 'hidden';
+          art.removeAttribute('src');
+          const probe = new Image();
+          probe.onload = () => {
+            if (token !== guestArtToken) return;
+            art.src = nextUrl;
+            art.style.visibility = 'visible';
+          };
+          probe.onerror = () => {
+            if (token !== guestArtToken) return;
+            lastGuestArtUrl = '';
+            art.removeAttribute('src');
+            art.style.visibility = 'hidden';
+          };
+          probe.src = nextUrl;
+        }
       } else {
+        guestArtToken++;
+        lastGuestArtUrl = '';
+        art.removeAttribute('src');
         art.style.visibility = 'hidden';
       }
 
@@ -1763,6 +1786,9 @@ class EmbeddedWebPages {
     let lyricsOffsetMs = 0;
     let currentDurMs = 0;
     let lastArtUrl = '';
+    let artLoadToken = 0;
+    let failedArtUrl = '';
+    let artRetryAfterMs = 0;
     let announcementHideTimer = null;
     let photoWallEnabled = false;
     let photoList = [];
@@ -1883,15 +1909,35 @@ class EmbeddedWebPages {
       if (trackId && hasArtwork) {
         const nextUrl = '/api/artwork/' + encodeURIComponent(trackId) + '?v=' + encodeURIComponent(artworkKey || '');
         if (nextUrl !== lastArtUrl) {
+          if (nextUrl === failedArtUrl && Date.now() < artRetryAfterMs) {
+            return;
+          }
           lastArtUrl = nextUrl;
-          art.src = nextUrl;
-        }
-        art.style.visibility = 'visible';
-      } else {
-        if (lastArtUrl !== '') {
-          lastArtUrl = '';
+          failedArtUrl = '';
+          const token = ++artLoadToken;
+          art.style.visibility = 'hidden';
           art.removeAttribute('src');
+          const probe = new Image();
+          probe.onload = () => {
+            if (token !== artLoadToken) return;
+            art.src = nextUrl;
+            art.style.visibility = 'visible';
+          };
+          probe.onerror = () => {
+            if (token !== artLoadToken) return;
+            lastArtUrl = '';
+            failedArtUrl = nextUrl;
+            artRetryAfterMs = Date.now() + 2000;
+            art.removeAttribute('src');
+            art.style.visibility = 'hidden';
+          };
+          probe.src = nextUrl;
         }
+      } else {
+        artLoadToken++;
+        lastArtUrl = '';
+        failedArtUrl = '';
+        art.removeAttribute('src');
         art.style.visibility = 'hidden';
       }
     }
