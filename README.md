@@ -103,6 +103,15 @@ flutter build windows --release
 .\build\windows\x64\runner\Release\guidos_jukebox.exe
 ```
 
+### Microsoft Store Package (MSIX)
+
+```powershell
+# Builds unsigned x64 MSIX for Partner Center upload
+.\scripts\build-msix.ps1
+```
+
+See [`docs/MICROSOFT_STORE.md`](./docs/MICROSOFT_STORE.md) for Product Identity details, Store ID (`9NXKLCZSTP4L`), upload steps, and certification notes.
+
 > **Tip:** Set `JUKEBOX_DATA_DIR` to launch an isolated instance with its own database and caches without touching your main library.
 
 ---
@@ -112,6 +121,7 @@ flutter build windows --release
 - **[Architecture & Technical Specification (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md)** — Full design baseline, ADRs (`ADR-001` – `ADR-012`), Mermaid diagrams, SQLite schema, and LAN API contract.
 - **[Party-Ready Roadmap (`docs/PARTY_ROADMAP.md`)](./docs/PARTY_ROADMAP.md)** — Completed Phases 1–4 covering survival, curation, Wish List/DSP polish, and guest delight.
 - **[Security Audit & Hardening Report (`docs/SECURITY_REPORT.md`)](./docs/SECURITY_REPORT.md)** — Defensive security review findings and verified hardening controls.
+- **[Microsoft Store Packaging (`docs/MICROSOFT_STORE.md`)](./docs/MICROSOFT_STORE.md)** — Unsigned x64 MSIX build script, Product Identity, asset generator, and Partner Center upload guide.
 - **[Interactive Architecture Explorer (`docs/architecture-visualizer.html`)](./docs/architecture-visualizer.html)** — Self-contained offline HTML visualizer with interactive topology, blendover/FFT simulator, fair-queue simulator, and ADR cards.
 - **[Brand Identity & Theme Studio (`docs/brand-and-themes.html`)](./docs/brand-and-themes.html)** — Turntable app icon suite (`assets/branding/app-icon-*.svg`) and 6 Dark & Bright color schemes ([`assets/branding/theme-tokens.json`](./assets/branding/theme-tokens.json)).
 

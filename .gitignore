@@ -9,3 +9,11 @@ Thumbs.db
 # Environment & local overrides
 .env
 *.local
+
+# Packaged installers & signing certificates
+*.msix
+*.msixbundle
+*.appx
+*.appxbundle
+*.cer
+*.pfx
