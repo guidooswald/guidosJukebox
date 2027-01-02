@@ -4,7 +4,12 @@ A cross-platform, local-first collaborative jukebox that plays music from a dyna
 
 **Target platforms:** Windows, macOS, and Android tablets (Host or Thin Remote), plus zero-install browser views for guest phones (`/`), TV displays (`/stage`), and the PIN-protected Host Console (`/host`).
 
-> **Status:** Windows Release `v0.1.0+38` (MSIX `0.1.38.0`) built and tested (`app/`); macOS & Android tablet builds next. All 4 phases of the [Party-Ready Roadmap](./docs/PARTY_ROADMAP.md) are implemented.
+> **Status:** Available on the [Microsoft Store](https://apps.microsoft.com/detail/9NXKLCZSTP4L) (Windows Release `v0.1.0+38` / MSIX `0.1.38.0`); macOS & Android tablet builds next. All 4 phases of the [Party-Ready Roadmap](./docs/PARTY_ROADMAP.md) are implemented.
+
+### Install on Windows
+
+- **Microsoft Store (Web):** [Get Guido's Jukebox on Microsoft Store](https://apps.microsoft.com/detail/9NXKLCZSTP4L)
+- **Microsoft Store App (Direct URI):** [Open in Microsoft Store](ms-windows-store://pdp/?productid=9NXKLCZSTP4L) (`ms-windows-store://pdp/?productid=9NXKLCZSTP4L`)
 
 ---
 
@@ -110,7 +115,7 @@ flutter build windows --release
 .\scripts\build-msix.ps1
 ```
 
-See [`docs/MICROSOFT_STORE.md`](./docs/MICROSOFT_STORE.md) for Product Identity details, Store ID (`9NXKLCZSTP4L`), upload steps, and certification notes.
+See [`docs/MICROSOFT_STORE.md`](./docs/MICROSOFT_STORE.md) for Product Identity details, Store ID (`9NXKLCZSTP4L` — [Microsoft Store](https://apps.microsoft.com/detail/9NXKLCZSTP4L) / `ms-windows-store://pdp/?productid=9NXKLCZSTP4L`), upload steps, and certification notes.
 
 > **Tip:** Set `JUKEBOX_DATA_DIR` to launch an isolated instance with its own database and caches without touching your main library.
 
