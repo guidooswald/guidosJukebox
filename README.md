@@ -8,8 +8,13 @@ A cross-platform, local-first collaborative jukebox that plays music from a dyna
 
 ### Install on Windows
 
-- **Microsoft Store (Web):** [Get Guido's Jukebox on Microsoft Store](https://apps.microsoft.com/detail/9NXKLCZSTP4L)
-- **Microsoft Store App (Direct URI):** [Open in Microsoft Store](ms-windows-store://pdp/?productid=9NXKLCZSTP4L) (`ms-windows-store://pdp/?productid=9NXKLCZSTP4L`)
+<a href="https://apps.microsoft.com/detail/9NXKLCZSTP4L?launch=true&mode=full">
+  <img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" width="200" />
+</a>
+
+- **Open in Microsoft Store App:** [Launch Microsoft Store (`9NXKLCZSTP4L`)](https://apps.microsoft.com/detail/9NXKLCZSTP4L?launch=true&mode=full)
+- **Microsoft Store Web Page:** [apps.microsoft.com/detail/9NXKLCZSTP4L](https://apps.microsoft.com/detail/9NXKLCZSTP4L)
+- **Direct Windows URI (`Win+R`):** `ms-windows-store://pdp/?productid=9NXKLCZSTP4L`
 
 ---
 
